@@ -768,6 +768,7 @@ pub(crate) struct Observations<N: Number> {
     pub values: Vec<(Option<N>, bool)>,
     /// These all vanish when the solution ends within the steps.
     pub conditions: Vec<N>,
+    #[cfg(feature = "manifest")]
     pub names: N::Names,
 }
 
@@ -778,6 +779,7 @@ pub(crate) fn observe<N: Number>(e: &V) -> Result<Observations<N>> {
         return Ok(Observations {
             values,
             conditions,
+            #[cfg(feature = "manifest")]
             names: Default::default(),
         });
     };
@@ -826,6 +828,7 @@ pub(crate) fn observe<N: Number>(e: &V) -> Result<Observations<N>> {
     Ok(Observations {
         values,
         conditions,
+        #[cfg(feature = "manifest")]
         names: s.names.into_inner(),
     })
 }

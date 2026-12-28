@@ -137,6 +137,7 @@ pub(crate) fn grid<T>(f: &V, mut visit: impl FnMut(V, Model) -> Result<T>) -> Re
 }
 
 /// Produce one independent mathematical declaration per concrete question, in grid order.
+#[cfg(feature = "manifest")]
 pub fn manifests(f: &V) -> Result<Vec<V>> {
     collect(expand(f)?.iter().map(manifest::declaration))
 }

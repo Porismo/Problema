@@ -163,6 +163,7 @@ fn certifies_outside_questions() -> Result<()> {
     record("certified.jsonl", &parts, results)
 }
 
+#[cfg(feature = "manifest")]
 #[test]
 #[ignore = "needs OUTSIDE and NIETSLOV, the path of its executable"]
 fn gives_a_second_opinion_on_outside_questions() -> Result<()> {

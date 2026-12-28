@@ -1,5 +1,8 @@
 //! Generate and independently certify mathematical problems.
 //! All public release paths replay proofs in Lean and Nanoda.
+//!
+//! The feature `manifest`, on by default, adds declarations for other solvers.
+//! The feature `measure` adds the coverage standard.
 #![forbid(unsafe_code)]
 mod arithmetic;
 pub mod compression;
@@ -13,6 +16,7 @@ pub mod language;
 mod limits;
 mod linear;
 mod logic;
+#[cfg(feature = "manifest")]
 mod manifest;
 mod model;
 mod moments;
@@ -24,6 +28,7 @@ pub mod reformulation;
 mod regression;
 pub mod relate;
 mod replay;
+#[cfg(feature = "measure")]
 pub mod standard;
 mod systems;
 mod unions;
@@ -84,6 +89,7 @@ mod triangles;
 mod trigpoly;
 
 pub use diagnostics::{audit, compare};
+#[cfg(feature = "manifest")]
 pub use manifest::{manifest, manifest_answer, manifest_parts, manifest_parts_answer};
 pub use serde_json::Value;
 pub use verify::{Check, Judgment, Outcome, generate, verify};

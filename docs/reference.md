@@ -22,9 +22,20 @@ Every command reads JSON files and prints its report. `problema COMMAND --help` 
 | `compress REQUEST` | Prove shared continuation counts and recover optimal paths | `--check`, `--emit` |
 | `relate REQUEST` | Generate matched problems, exact boundaries and transfers | `--check`, `--emit` |
 | `orbits REQUEST` | Rank a loop with a resource counter, or construct an infinite run | `--check`, `--emit` |
-| `measure` | Replay the coverage standard | `--check`, `--write`, `--json`, `--summary` |
+| `measure` | Replay the coverage standard, in a build with [the `measure` switch](#build-switches) | `--check`, `--write`, `--json`, `--summary` |
 
 `--check FILE` replays an earlier report against the request before anything is released. `--emit FILE` writes the checked Lean source to a new path, and only on success. `--only` accepts `all`, `fidelity`, `coverage`, `coherence` or `validity`.
+
+## Build switches
+
+Two Cargo features choose what a build holds besides the core. Certificates are the same with every choice.
+
+| Feature | Default | Adds |
+| --- | --- | --- |
+| `manifest` | On | The command `manifest`. In the library, `manifest`, `manifest_answer`, `manifest_parts`, `manifest_parts_answer`, `family::manifests` and `reformulation::manifest` |
+| `measure` | Off | The command `measure`. In the library, the module `standard` |
+
+`cargo build --locked --features measure` adds the coverage standard. `cargo build --locked --no-default-features` builds the core alone.
 
 ## Question types
 

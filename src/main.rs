@@ -1,10 +1,9 @@
 #![forbid(unsafe_code)]
 use anyhow::{Result, ensure};
 use clap::{Parser, Subcommand};
-use problema::{
-    Check, Judgment, family, language, read,
-    standard::{self, Mode},
-};
+#[cfg(feature = "measure")]
+use problema::standard::{self, Mode};
+use problema::{Check, Judgment, family, language, read};
 use serde_json::json;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -21,6 +20,7 @@ struct Cli {
 #[derive(Subcommand)]
 enum Action {
     /// Export a mathematical declaration without solving or certifying it.
+    #[cfg(feature = "manifest")]
     Manifest {
         file: PathBuf,
         /// Expand a family into one standalone JSON document per line.
@@ -137,6 +137,7 @@ enum Action {
         emit: Option<PathBuf>,
     },
     /// Replay the coverage standard and check or publish the register.
+    #[cfg(feature = "measure")]
     Measure {
         #[arg(long, group = "mode")]
         check: bool,
@@ -150,6 +151,7 @@ enum Action {
 }
 fn run(cmd: Action) -> Result<bool> {
     match cmd {
+        #[cfg(feature = "manifest")]
         Action::Manifest {
             file,
             family,
@@ -363,6 +365,7 @@ fn run(cmd: Action) -> Result<bool> {
                 problema::orbits::certify(&read(request)?, expected.as_ref(), emit.as_deref())?
             );
         }
+        #[cfg(feature = "measure")]
         Action::Measure {
             check,
             write,
@@ -396,8 +399,10 @@ fn main() -> ExitCode {
         }
     };
     let label = match &cli.command {
+        #[cfg(feature = "manifest")]
         Action::Manifest { .. } => "manifest export failed",
         Action::Compare { .. } => "inconclusive",
+        #[cfg(feature = "measure")]
         Action::Measure { .. } => "coverage check failed",
         _ => "unverified",
     };

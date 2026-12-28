@@ -83,6 +83,7 @@ impl Ring {
     }
 
     /// The modulus every coordinate is reduced by, if any.
+    #[cfg(feature = "manifest")]
     pub(crate) fn characteristic(&self) -> Option<Z> {
         match self {
             Ring::Integers => None,

@@ -761,6 +761,7 @@ fn agreement_accepts_other_witnesses_but_not_other_values() {
 
 /// Start Nietslov and return a function that solves one question and replays
 /// the certificate, or returns nothing if the question stays open.
+#[cfg(feature = "manifest")]
 pub(super) fn nietslov() -> Result<impl FnMut(&V) -> Result<Option<V>>> {
     use std::io::{BufRead, BufReader, Write};
     use std::process::{Command, Stdio};
@@ -802,6 +803,7 @@ pub(super) fn nietslov() -> Result<impl FnMut(&V) -> Result<Option<V>>> {
 /// Nietslov is the consumer the manifests are written for. CI runs this test
 /// against a pinned build. The coverage job certifies the same proposals, so
 /// this one needs no Lean.
+#[cfg(feature = "manifest")]
 #[test]
 #[ignore = "needs NIETSLOV, the path of a Nietslov executable"]
 fn nietslov_reads_every_question_and_agrees_on_answers() -> Result<()> {

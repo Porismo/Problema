@@ -19,6 +19,7 @@ fn cli(args: &[&str], code: i32) -> Output {
     output
 }
 
+#[cfg(feature = "manifest")]
 #[test]
 fn manifest_before_search_and_atomic_family_failure() {
     let output = Command::new(env!("CARGO_BIN_EXE_problema"))
@@ -54,6 +55,29 @@ fn manifest_before_search_and_atomic_family_failure() {
     let file = dir.path().join("bad.json");
     fs::write(&file,r#"{"parameters":{},"where":["square",9],"questions":[{"ask":"count"},{"ask":"prove-le"}]}"#).unwrap();
     cli(&["manifest", "--family", file.to_str().unwrap()], 1);
+}
+
+#[test]
+fn optional_commands_follow_the_build_switches() {
+    let help = String::from_utf8(cli(&["--help"], 0).stdout).unwrap();
+    let listed = |name| {
+        help.lines()
+            .any(|l| l.split_whitespace().next() == Some(name))
+    };
+    assert!(listed("generate") && listed("verify"));
+    assert_eq!(listed("manifest"), cfg!(feature = "manifest"));
+    assert_eq!(listed("measure"), cfg!(feature = "measure"));
+    // CI runs these tests with other choices, so check the default where it is stated.
+    let package = fs::read_to_string("Cargo.toml").unwrap();
+    assert!(package.contains("\ndefault = [\"manifest\"]\n"));
+}
+
+#[cfg(feature = "measure")]
+#[test]
+fn coverage_modes_exclude_each_other() {
+    let refused = cli(&["measure", "--check", "--write"], 1);
+    let reason = String::from_utf8(refused.stderr).unwrap();
+    assert!(reason.contains("cannot be used with"), "{reason}");
 }
 
 #[test]
@@ -116,7 +140,6 @@ fn intent_and_atomic_failure() {
         1,
     );
     cli(&["family", "examples/family.json", "--require-coverage"], 1);
-    cli(&["measure", "--check", "--write"], 1);
     let broken = Command::new(env!("CARGO_BIN_EXE_problema"))
         .env("PATH", dir.path())
         .args(["generate", "examples/roots.json"])
@@ -282,6 +305,7 @@ fn estimation_point_probability_roundtrip() {
     cli(&["verify", p, b], 1);
 }
 
+#[cfg(feature = "manifest")]
 #[test]
 fn manifest_series_continues_across_grids() {
     let file = "examples/coordinate.json";
@@ -303,6 +327,7 @@ fn manifest_series_continues_across_grids() {
     cli(&[&args[..], &["2", "--family"]].concat(), 1);
 }
 
+#[cfg(feature = "manifest")]
 #[test]
 fn ordered_manifest_parts_round_trip() {
     let dir = tempfile::tempdir().unwrap();

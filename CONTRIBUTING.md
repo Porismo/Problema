@@ -24,12 +24,15 @@ lake build
 lake env leanchecker -v Problema
 lake env lean -DwarningAsError=true examples/Compositions.lean
 lake env lean -DwarningAsError=true tests/Composition.lean
-cargo test --locked -- --test-threads=4
-cargo run --locked -- measure --check
+cargo test --locked --features measure -- --test-threads=4
+cargo run --locked --features measure -- measure --check
 ```
 
 CI runs them once for each pull request, on the merge result, and again on
-`main`. It also [compares every published question with Nietslov](docs/guide.md#manifest).
+`main`. It also [compares every published question with Nietslov](docs/guide.md#manifest),
+compiles every choice of [build switches](docs/reference.md#build-switches) and tests
+the command line with both of them off. Without `--features measure` the tests of
+the coverage standard are left out, and the rest still pass.
 
 The suite independently rechecks the library, exercises 192 integer cases,
 checks every binary Boolean relation and every three-bit truth table with a

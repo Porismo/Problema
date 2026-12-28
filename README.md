@@ -47,7 +47,7 @@ cargo build --locked
 export PATH="$PWD/target/debug:$PATH"
 ```
 
-Run Problema from this checkout. The binary uses the Lean modules built in it, so rebuild if you move it.
+Run Problema from this checkout. The binary uses the Lean modules built in it. If you move the checkout, run `cargo clean -p problema` and build again.
 
 ## Quickstart
 

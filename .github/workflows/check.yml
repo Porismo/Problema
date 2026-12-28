@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [proofs, coverage]
+        suite: [proofs, coverage, builds]
     runs-on: ubuntu-24.04
     # Each proof process retains its own 90-second limit in src/replay.rs.
     timeout-minutes: 30
@@ -44,17 +44,33 @@ jobs:
         run: |
           lake env lean -DwarningAsError=true examples/Compositions.lean
           lake env lean -DwarningAsError=true tests/Composition.lean
-      - name: Check the Rust package
-        if: matrix.suite == 'proofs'
+      - name: Check the Rust package with every choice of build switches
+        if: matrix.suite == 'builds'
         run: |
           cargo fmt --all --check
-          cargo clippy --locked --all-targets -- -D warnings
+          for switches in "" manifest measure manifest,measure; do
+            cargo clippy --locked --all-targets --no-default-features --features "$switches" -- -D warnings
+          done
+      - name: Test the core alone
+        if: matrix.suite == 'builds'
+        run: cargo test --locked --no-default-features --test cli -- --test-threads=4
+      # The solver for evolution equations holds a part of the exporter.
+      - name: Compare certificates from the core with those from the default build
+        if: matrix.suite == 'builds'
+        run: |
+          certify() {
+            cargo run --locked "$@" -- generate examples/roots.json
+            cargo run --locked "$@" -- family examples/evolution.json
+          }
+          certify --no-default-features > "$RUNNER_TEMP/core.jsonl"
+          certify > "$RUNNER_TEMP/default.jsonl"
+          cmp "$RUNNER_TEMP/core.jsonl" "$RUNNER_TEMP/default.jsonl"
       - name: Recheck proofs and run falsification suite
         if: matrix.suite == 'proofs'
-        run: cargo test --locked -- --test-threads=4
+        run: cargo test --locked --features measure -- --test-threads=4
       - name: Replay mathematical coverage and check the published register
         if: matrix.suite == 'coverage'
-        run: cargo run --locked -- measure --check --summary "$GITHUB_STEP_SUMMARY"
+        run: cargo run --locked --features measure -- measure --check --summary "$GITHUB_STEP_SUMMARY"
   nietslov:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -76,7 +92,7 @@ jobs:
       - name: Read, solve and compare every published question
         shell: bash # Report a failed test through the pipe.
         run: |
-          NIETSLOV=~/nietslov/bin/nietslov cargo test --locked --lib -- --ignored --nocapture nietslov | tee "$RUNNER_TEMP/nietslov.log"
+          NIETSLOV=~/nietslov/bin/nietslov cargo test --locked --features measure --lib -- --ignored --nocapture nietslov | tee "$RUNNER_TEMP/nietslov.log"
           # A missing total means that the comparison did not run.
           grep -o "Nietslov reads .*" "$RUNNER_TEMP/nietslov.log" >> "$GITHUB_STEP_SUMMARY"
   kani:

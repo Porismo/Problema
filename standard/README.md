@@ -333,9 +333,9 @@ from the reproducible snapshots.
 Run from the root of a built checkout.
 
 ```sh
-cargo run --locked -- measure --write
+cargo run --locked --features measure -- measure --write
 git diff -- docs/coverage.md standard/results.json
-cargo run --locked -- measure --check
+cargo run --locked --features measure -- measure --check
 ```
 
 Every invocation reruns the workload. Use `--json` for live results or no
