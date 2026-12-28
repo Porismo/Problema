@@ -2,16 +2,13 @@
 //! All public release paths replay proofs in Lean and Nanoda.
 #![forbid(unsafe_code)]
 mod arithmetic;
-pub mod collatz;
 pub mod compression;
-pub mod dependencies;
 mod diagnostics;
 mod exact;
 pub mod family;
 mod fractions;
 mod fragments;
 mod generate;
-pub mod history;
 pub mod language;
 mod limits;
 mod linear;

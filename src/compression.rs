@@ -294,96 +294,6 @@ theorem faithful (c : Nat) : c ∈ costs input {steps} {start} ↔
     Ok((answer, src, names))
 }
 
-fn cutoff(d: usize) -> usize {
-    if d == 0 { 0 } else { d * 306 / 485 + 1 }
-}
-
-// Adjacent digits count histories with adjacent odd-step totals. Each
-// level can at most double the mass, so no digit can carry into the next.
-fn packed(bins: &[usize], bits: usize, steps: usize) -> BigUint {
-    let width = steps + 2;
-    let mut row = bins
-        .iter()
-        .rev()
-        .fold(BigUint::zero(), |a, &n| (a << width) + n);
-    for d in bits..steps {
-        if cutoff(d + 1) > cutoff(d) {
-            row += &row >> width;
-        } else {
-            row += &row << width;
-        }
-    }
-    row % ((BigUint::one() << width) - 1u32)
-}
-
-fn prefix(input: &V) -> Result<Proposal> {
-    fields(input, &["dependencies", "steps"])?;
-    let q = &input["dependencies"];
-    let steps = nat(&input["steps"])?;
-    ensure!(
-        steps <= 2048 && q["mul"] == 3 && q["add"] == 1 && q["split"] == 2,
-        "expected binary Collatz page and depth at most 2048"
-    );
-    let (parent, mut source, mut names) = dependencies::propose(q)?;
-    let p = nat(&parent["period"])?;
-    ensure!(p.is_power_of_two(), "expected a power-of-two period");
-    let bits = p.ilog2() as usize;
-    let steps = steps as usize;
-    ensure!(steps >= bits, "depth precedes the input page");
-    let extra = steps - bits;
-    let mut bins = vec![];
-    for value in array(&parent["pending"])? {
-        let mut x = nat(value)? as u128;
-        let mut h = 0usize;
-        for _ in 0..bits {
-            if x % 2 == 1 {
-                h += 1;
-                x = 3 * x + 1;
-            }
-            x /= 2;
-        }
-        let slot = h
-            .checked_sub(cutoff(bits))
-            .context("prefix below starting cutoff")?;
-        if bins.len() <= slot {
-            bins.resize(slot + 1, 0usize);
-        }
-        bins[slot] += 1;
-    }
-    let count = packed(&bins, bits, steps);
-    let period = BigUint::one() << steps;
-    let width = steps + 2;
-    let start = cutoff(bits);
-    let b = nat(&q["base"])?;
-    let w = nat(&q["stride"])?;
-    let answer = j!({"page":parent,"first_height":start,"histogram":bins,
-        "count":count.to_string(),"period":period.to_string(),"separate_below":100000});
-    source += &format!(
-        r#"
-namespace Compressed
-open Discovered Problema.Profile Problema.Prefix
-set_option exponentiation.threshold 4096
-set_option maxHeartbeats 6000000
-set_option maxRecDepth 16384
-theorem grouping : cut {bits} = {start} ∧ bins {bits} plan.todo = {bins:?} ∧
-    aligned {bits} plan.todo := by decide +kernel
-theorem correct : (representatives plan.todo {bits} {extra}).length = {count} ∧
-    2^({bits}+{extra}) = {period} := by
-  refine ⟨?_,by decide +kernel⟩
-  rw [sum_count,Packed.correct grouping.2.1 grouping.2.2 (2^{width}) _ (by decide +kernel)]
-  decide +kernel
-theorem reduction : (∀ n, 0 < n → Reaches n) ↔
-    ∀ n, 0 < n → (¬ (2 ≤ n ∧ n%{w} = {b}%{w}) ∨
-      (Pending {p} plan.todo n ∧
-        (n < 100000 ∨ Pending {period} (representatives plan.todo {bits} {extra}) n))) → Reaches n :=
-  local_reduction (d := {bits}) checked {extra}
-end Compressed
-"#
-    );
-    names.extend(["grouping", "correct", "reduction"].map(|n| format!("Compressed.{n}")));
-    Ok((answer, source, names))
-}
-
 /// Reconstruct both facets from the independent request. Every successful
 /// generation or replay requires both proof checkers.
 pub fn certify(input: &V, expected: Option<&V>, emit: Option<&Path>) -> Result<V> {
@@ -392,11 +302,7 @@ pub fn certify(input: &V, expected: Option<&V>, emit: Option<&Path>) -> Result<V
         input.to_string().len() <= limits::BYTES,
         "oversized request"
     );
-    let (answer, source, names) = if has(input, "dependencies") {
-        prefix(input)?
-    } else {
-        automaton(input)?
-    };
+    let (answer, source, names) = automaton(input)?;
     replay::report(input, expected, emit, answer, &source, &names)
 }
 
@@ -457,32 +363,6 @@ mod tests {
     }
 
     #[test]
-    fn prefix_matches_explicit_branches() {
-        // Enumerate each history separately. Batch several equal starting heights.
-        for d in 0..=18 {
-            let bins = [2, 0, 3, 1];
-            for extra in 0..=9 {
-                let mut total = 0usize;
-                for (i, &n) in bins.iter().enumerate() {
-                    for w in 0usize..(1 << extra) {
-                        let mut h = cutoff(d) + i;
-                        if (0..extra).all(|j| {
-                            h += (w >> j) & 1;
-                            h >= cutoff(d + j + 1)
-                        }) {
-                            total += n;
-                        }
-                    }
-                }
-                // The chosen radix must be strictly larger than the maximum mass.
-                if (1usize << (d + extra + 2)) > 6 * (1 << extra) + 1 {
-                    assert_eq!(packed(&bins, d, d + extra), BigUint::from(total));
-                }
-            }
-        }
-    }
-
-    #[test]
     fn certify_multiplicity_emptiness_and_rank() -> Result<()> {
         for depth in [0, 5] {
             let input = j!({"states":[[true,[[0,3],[0,3]]]],"steps":depth,"start":0,"rank":"0"});
@@ -520,16 +400,8 @@ mod tests {
             q[key] = bad;
             assert!(automaton(&q).is_err());
         }
-        let p = crate::tests::example("compression/collatz");
-        for (field, v) in [("mul", 5), ("split", 3), ("stride", 3), ("add", 3)] {
-            let mut q = p.clone();
-            q["dependencies"][field] = j!(v);
-            assert!(prefix(&q).is_err());
-        }
-        for v in [0, 2049] {
-            let mut q = p.clone();
-            q["steps"] = j!(v);
-            assert!(prefix(&q).is_err());
-        }
+        // A request of the research repository.
+        let page = j!({"base":2,"stride":1,"mul":3,"add":1,"split":2,"depth":1});
+        assert!(automaton(&j!({"dependencies":page,"steps":1})).is_err());
     }
 }

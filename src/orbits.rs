@@ -1,10 +1,7 @@
 //! Discovery is untrusted. Only the original input and freshly synthesized
 //! proof obligations reach the two checkers.
 use super::*;
-use num_bigint::BigUint;
 
-mod blocks;
-pub(crate) mod delayed;
 mod ranking;
 
 struct Proof {
@@ -35,16 +32,6 @@ fn nat(x: &V) -> Result<u64> {
     x.as_u64().context("expected a natural machine integer")
 }
 
-fn propose(input: &V) -> Result<Proof> {
-    if has(input, "edges") {
-        ranking::discover(input)
-    } else if has(input, "mul") {
-        blocks::discover(input)
-    } else {
-        delayed::discover(input)
-    }
-}
-
 /// Generate or replay a certificate. A rejected search, timeout or mismatch
 /// releases neither a theorem nor a report.
 pub fn certify(input: &V, expected: Option<&V>, emit: Option<&Path>) -> Result<V> {
@@ -53,7 +40,7 @@ pub fn certify(input: &V, expected: Option<&V>, emit: Option<&Path>) -> Result<V
         input.to_string().len() <= limits::BYTES,
         "oversized request"
     );
-    let result = propose(input)?;
+    let result = ranking::discover(input)?;
     replay::report(
         input,
         expected,

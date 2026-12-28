@@ -48,13 +48,9 @@ Each row runs from the repository root. Follow the link for the method, its limi
 | [Intersect lines and certify nearest points](#coordinate-geometry) | `problema family examples/coordinate.json` |
 | [Compute matrix powers and inverses](#rational-matrices) | `problema family examples/matrices.json` |
 | [Test exact multivariate identities](#multivariate-polynomial-identities) | `problema family examples/polynomial.json` |
-| [Design two histories and certify the exact cost limits](#design-two-histories-together) | `problema history examples/history/powers.json` |
-| [Prescribe observations and construct infinite families](#design-a-history) | `problema history examples/history/tower.json` |
 | [Vary one parameter, locate changes and certify transfers](#design-matched-problems) | `problema relate examples/relate/count.json` |
-| [Synthesize ranks, analyze loops and construct delayed descents](#inductive-proofs-for-repeated-processes) | `problema orbits examples/orbits/late.json` |
+| [Rank a loop or construct an infinite run](#inductive-proofs-for-repeated-processes) | `problema orbits examples/orbits/resource.json` |
 | [Count paths, certify extrema and recover a ranked witness](#compressing-a-search) | `problema compress examples/compression/routing.json` |
-| [Discover dependencies and certify remaining cases](#discovering-dependencies) | `problema dependencies examples/dependencies/binary.json` |
-| [Certify Collatz descent and generate follow-up problems](#collatz-descent) | `problema collatz examples/collatz/start.json` |
 | [Jump to a term of an affine recurrence](#affine-recurrences) | `problema family examples/recurrence.json` |
 | [Count words that hit overlapping groups](#counting-by-inclusion-exclusion) | `problema family examples/counting.json` |
 | [Extract generating function coefficients](#ordinary-generating-functions) | `problema family examples/generating.json` |
@@ -662,20 +658,13 @@ exists, the optimum improves by three to five units, even if the best
 route changes. Either endpoint is possible when only one state can finish.
 An unpriced shortcut around both states can invalidate the comparison.
 
-The [exhaustive Collatz example](../examples/dependencies/exhaustive.json)
-leaves 16 classes. Suppose a method requires a separate proof for each,
-costing one unit per submission plus the work inside it, with no sharing.
-The [completion theorem](../Problema/Completion.lean) makes any one of these
-class proofs sufficient for the entire conjecture. Charge one more unit
-for applying that theorem. From any old completion costing $n$, there is
-one costing at most $1+\lfloor n/16\rfloor$, saving at least 14 units.
-The bound needs no class proof as input. Certifying the conjecture still
-requires evidence. An unrestricted proof could already use the shortcut.
-
-The same file compares $16t+3$ and $1024t+227$. They reach $9t+2$ after
-four and ten accelerated steps respectively, with no earlier visit to 1.
-If either reaches 1, the second takes exactly six steps longer. Here the
-unit is a trajectory step, distinct from work to prove convergence.
+Suppose a claim splits into 16 cases and a method requires a separate
+proof for each, costing one unit per submission plus the work inside it,
+with no sharing. A new theorem makes any one of these proofs sufficient
+for the whole claim. Charge one more unit for applying that theorem.
+From any old completion costing $n$, there is one costing at most
+$1+\lfloor n/16\rfloor$, saving at least 14 units. The bound needs no
+case proof as input. Certifying the claim still requires evidence.
 
 **Direction.** Which missing fact is worth seeking? Three methods have
 entry prices $(1,20)$, $(20,1)$ and $(4,4)$. Committing to the third
@@ -684,22 +673,6 @@ Learning which exit occurs on an optimal route lets us pick the right
 specialist. A fee of one cuts the worst extra cost to one. At four,
 skipping the discovery wins. The ranking compares the supplied tests.
 Using a result requires evidence that the observation is correct.
-
-### Can a whole proof method fail?
-
-For [Collatz descent](#collatz-descent), split the positive integers into
-any finite number of classes. Choose a natural-number rank that, within
-each class, never decreases as the numbers get larger beyond some cutoff.
-Can we guarantee a strictly lower rank within a fixed number of accelerated
-steps from every sufficiently large start?
-
-`Hardness.Descent.blocked` proves that no such rank exists. For example,
-127 climbs to 1457 in six accelerated steps. With three classes and a
-two-step deadline, three successive rank drops would visit four increasing
-numbers. Two must share a class, contradicting the rank condition if the
-climb is above the cutoff. Starts one below powers of two give arbitrarily
-long climbs above any cutoff. The impossibility concerns this method.
-The conjecture remains open.
 
 Run the examples through Lean and Nanoda with
 `cargo test --locked --lib 'replay_' -- --test-threads=2` after `lake build`.
@@ -2024,200 +1997,6 @@ ring multiplications and key comparisons, and a functional identity to
 12 s of CPU. Rational functions, power series and localizations such
 as $\mathbb{Z}[1/2]$ are not available.
 
-## Design a history
-
-Use `problema history` or `problema::history::certify` to prescribe a
-behavior and get its parameter set. Both modes require the original
-request for replay. A failed replay releases no answer or proof file.
-
-```sh
-problema history examples/history/tower.json > report.json
-problema history examples/history/tower.json --check report.json --emit HistoryProof.lean
-problema history examples/history/mixed.json
-problema history examples/history/complete.json
-problema history examples/history/transfer.json
-```
-
-The [tower design](../examples/history/tower.json) asks for twelve alternating
-steps after a long rise and three halvings.
-
-```json
-{"stages":[["tower",2048,6561],["collatz","OEOEOEOEOEOE"]]}
-```
-
-Every natural parameter $x$ works exactly when $x=609\pmod{4096}$.
-Stages run from left to right, passing a natural value to the next stage.
-
-| Stage | Effect on $x$ |
-| --- | --- |
-| `["affine",a,b]` | Return $ax+b$ with odd $a$. |
-| `["bits","01"]` | Read a zero then a one, removing each low bit. |
-| `["collatz","OE"]` | Require an odd step $(3x+1)/2$ then an even step $x/2$. |
-| `["tower",m,q]` | Set $k=2(m+qx)$ with odd $q$. Start at $2^k-1$ and return the value after $k+3$ accelerated steps. |
-| `["repeat",n,stages]` | Run this nonempty block $n>0$ times. Blocks can nest. |
-
-Every observed bit or parity contributes one to `observations`. The
-answer gives the sole `residue` modulo `period` for all matching inputs.
-The [mixed example](../examples/history/mixed.json) composes all five
-operations. Its certificate also covers every finite repetition count.
-
-### Complete a trajectory
-
-Supply a chronological `word` of E and O, a `residue` modulo $3^m$
-where $m$ is `power`, and a positive `target`. This asks for a family of
-starts with those observations that join the target trajectory. For any
-natural index $t$, use the following exact formula.
-
-$$
-E=\text{exponent}+\text{period}\cdot t,\qquad
-N=\text{base}+2^{\text{depth}}3^m
-\frac{2^E\cdot\text{join}-\text{endpoint}}{3^{\text{gain\_power}}}.
-$$
-
-The division is exact. After the word, $N$ has value $2^E\cdot\text{join}$.
-After $E$ further halvings it meets the target at `target_steps`.
-Each prescribed endpoint has exactly one such start. The starts increase
-strictly. The design makes no claim about the first meeting or the set
-of all possible meeting times.
-
-The [completion](../examples/history/complete.json) matches the first
-23 steps of 27 and its residue modulo 19,683. Every generated start
-reaches 1. The [transfer](../examples/history/transfer.json) joins 54 at 41
-after two steps of 54. Transfer proves equal convergence outcomes.
-It can carry an open obligation. The emitted `sufficient` theorem
-concerns the **whole** observed class, which includes starts outside
-the constructed family.
-
-Inputs use unsigned 64-bit integers. Plans allow 1–4,096 expanded stages
-and require an observation. An odd Collatz step uses two stages.
-Completion accepts 1–4,096 letters including at least one O, $0\le m\le40$,
-and a canonical residue. Large outputs are decimal strings. The usual
-64 KiB and proof replay limits apply independently of these input bounds.
-The [formal results](specification.md#history-design) quantify over
-unbounded natural parameters.
-
-## Design two histories together
-
-Choose a family and two independent step limits. The question asks which
-parameters admit a positive smaller start whose history meets the original
-one. The answer gives a formula for each smaller start and an exact test
-for **every** pair of budgets inside the window.
-
-```sh
-problema history examples/history/window.json
-problema history examples/history/powers.json > report.json
-problema history examples/history/powers.json --check report.json --emit Powers.lean
-```
-
-The [line example](../examples/history/window.json) uses the following input.
-
-```json
-{"map":[3,1],"line":[6099,78732],"window":[2,32]}
-```
-
-The start is $6099+78732t$ for natural $t$. The map halves even inputs
-and takes odd $n$ to $(3n+1)/2$. For instance, one rule has
-`index = [1828,59049]`, `steps = [2,32]` and
-`smaller = [132966399,4294967296]`. Substitute any natural $u$.
-At $t=1828+59049u$ the second step of the original start agrees with
-step 32 of $132966399+4294967296u$.
-
-To apply a smaller budget, retain the rows whose two costs both fit.
-An index pair $[r,s]$ means $t=r+su$. A miss across all retained rows
-rules out **every** smaller start in that window. Rows may overlap.
-For a given parameter, keep the matching pairs for which no other matching
-pair improves one cost without increasing the other.
-
-The [power example](../examples/history/powers.json) uses
-`{"powers":[4096,8],"window":[31,32]}`. Here $k=4096+2·3^8t$
-and the starting number is $2^k-1$. Each row's `parameter` selects $t$
-directly. The output `line` gives the underlying progression $b+sv$.
-Use $v=(2^k-1-b)/s$ in the row's `index` to obtain $u$ for the smaller
-start. No expansion of $2^k$ is needed for classification.
-
-The 29-step test on the smaller side covers three residues per 59,049.
-At 31 steps it covers twelve. A second meeting point raises that to
-thirteen at 32 steps. All thirteen classes are excluded as sources of a
-**least** Collatz counterexample. Convergence of each smaller premise
-remains a separate question.
-
-Two larger, reproducible requests use the same command.
-
-| Input | Meaning |
-| --- | --- |
-| `{"powers":[4096,8],"window":[34,35]}` | Extend the same question to 35 smaller-side steps. |
-| `{"powers":[52203412,17],"window":[42,43]}` | Restrict to $t=3978+19683u$ and allow 43 smaller-side steps. Here `parameter` refers to $u$. |
-
-The emitted `remainder` proof works on any prior parameter domain.
-`reduction` and `recursive` apply the rules to the underlying line inside
-the positive integers. They preserve any invariant and can follow smaller
-premises all the way to a residual case. See the
-[proof contracts](specification.md#two-sided-history-design).
-
-Inputs use unsigned 64-bit integers. Each step limit is at most 64.
-
-- For `map = [m,c]`, $m$ is 3, 5, 7 or 9 and $c$ is positive, odd and
-  smaller than $m$. Both line coefficients must be positive and the
-  stride divisible by $2^A$ for source limit $A$.
-- For `powers = [e,d]`, $e$ is even, $1≤A≤e$, $0≤d≤64$ and
-  $k=e+2·3^dt$. This form uses the accelerated Collatz map.
-  The decimal strings `covered` and `period` give the exact count per
-  common period, including when multiple witnesses overlap.
-- Generation stops if an inverse crosses zero, ordering changes within
-  a line, or the proposal exceeds 32,768 branch visits or 256 rules.
-  Refine the family or reduce the window in that case. The standard
-  report size and replay limits also apply. No partial result is released.
-
-### Generalize a verified history
-
-Add `"generalize":true` to either window form. This asks which input
-restrictions can be dropped while keeping the same solution formulas.
-
-```sh
-problema history examples/history/generalize.json
-problema history examples/history/threshold.json > report.json
-problema history examples/history/threshold.json --check report.json --emit Threshold.lean
-```
-
-The [threshold example](../examples/history/threshold.json) uses
-`{"powers":[52203412,25],"window":[2,57],"generalize":true}`.
-There is a match exactly when $t≡9615\pmod{19683}$. Nine low ternary
-digits of $t$ suffice. The pair 9,615 and 16,176 agrees on eight digits
-and gives opposite answers.
-
-The entire family below satisfies $T^2(n)=T^{57}(w)$ and $0<w<n$ for every
-natural $u$. Its members need only satisfy the displayed affine formula.
-
-$$
-n=120326771115473487+200126180395998828u,\qquad
-w=86649908650400767+144115188075855872u.
-$$
-
-Even inputs and inputs above one congruent to 1 modulo 4 descend in at
-most two steps. Combining these cases with the formula excludes every
-$n≡20263680917474073\pmod{3^{35}}$ as a least Collatz counterexample.
-Convergence for each smaller premise remains open in this design.
-
-| Field under `answer.generalization` | How to read it |
-| --- | --- |
-| `extensions` | One pair of wider progressions per original rule, in the same order and with the same step counts. |
-| `source`, `smaller` | Each pair denotes base plus stride times the same new parameter. |
-| `embed` | Offset and multiplier mapping the old rule parameter to the new one. |
-| `ordinary` | Optional residue and modulus giving a sufficient condition for all starts above one, with at most two source steps and the stated smaller-side budget. |
-| `repeat` | Optional certificate for arbitrarily many successive applications on suitably refined progressions. The starting progression can depend on the requested length. |
-| `precision` | The fewest low digits in the stated radix that determine whether the **full** window has any match. `classes` lists the disjoint accepted residues. `twins` distinguishes the last required digit when at least one is needed. |
-
-For a power window with exactly two source steps, `answer.ordinaryModulus`
-is a sufficient modulus on the starting **number**. At the same residue
-as a tower, any start above one that is 3 modulo 4 shares all its subwindow
-answers. The other three binary cases admit direct descent. The minimal
-digit claim concerns the input **parameter**, separately from this modulus.
-
-Generalization retains the original work and replay limits. A large
-request can be split into subfamilies. The
-[proof contracts](specification.md#generalizing-histories) describe the
-scope of each minimality and transfer guarantee.
-
 ## Design matched problems
 
 Use `problema relate` to design problems and solutions together with a
@@ -2258,37 +2037,6 @@ reformulation steps also retain their symbolic checks. One release fits
 one batch of up to 32 cases, 4,096 combined states and 64 KiB each for
 request, generated proof source and report including provenance.
 
-### Design a common history with two first descent times
-
-```sh
-problema relate examples/relate/transfer.json
-problema relate examples/relate/survivors.json
-```
-
-In the [small design](../examples/relate/transfer.json), every $15+64t$
-reaches $20+81t$ after six accelerated steps without descending. The
-smaller $13+54t$ reaches the same point in one. Both reach one together
-or both fail. This rules out the entire family as **least** counterexamples.
-Exactly the even indices descend next. Two generated subfamilies first
-descend at steps 7 and 59 (11 and 96 ordinary steps).
-
-Use the [delayed descent](#construct-a-family-with-a-late-first-descent)
-prefix fields under `collatz`. Set `shared` for the minimum number of
-additional odd steps in the common parity history and `gap` for a strict
-lower bound on the difference in accelerated first descent times. Both
-accept 0 through 4,096. The [long design](../examples/relate/survivors.json)
-shares 6,482 steps and first descends at 6,483 and 12,977.
-
-Read each line as intercept plus stride times a natural parameter.
-The parent gives starts, junctions and smaller predecessors. Each branch
-gives its parent index (`index`, `step`), start (`start`, `stride`),
-and first lower value (`endpoint`, `gain`). Large integers use decimal
-strings. Parameters are independent. To vary just the lowest parent-index
-bit, take a late index $j$ and use $\lfloor j/2\rfloor$ as the early
-branch parameter. A separate theorem permits arbitrarily long delays
-inside this same parent, beyond any finite example. The certificates
-establish first descent and transfer. Convergence of all starts stays open.
-
 ## Inductive proofs for repeated processes
 
 `problema orbits` generates a problem and its checked answer together.
@@ -2298,77 +2046,6 @@ Use `--check` with the original request to replay an answer. Use
 `faithful`, `coherent`, `correct`, `released` and the supporting theorems.
 Lean and Nanoda must accept every target. The usual 64 KiB limits and
 90-second checker timeouts apply. Failed proof search leaves the question open.
-
-### Construct a family with a late first descent
-
-```sh
-problema orbits examples/orbits/small.json > result.json
-problema orbits examples/orbits/small.json --check result.json --emit Family.lean
-```
-
-```json
-{"base":2,"bits":0,"modulus":1,"residue":0,"odd_steps":6}
-```
-
-An accelerated step sends an even input to $n/2$ and an odd input to
-$(3n+1)/2$. The [small example](../examples/orbits/small.json) asks for six
-consecutive odd updates before a descent. For **every** $t≥0$ the start
-$575+1024t$ first falls below itself after 10 accelerated steps, or 16
-ordinary steps, at $410+729t$. The first six updates are odd and the
-last four are even. The output encodes the two lines as decimal strings
-`start + stride*t` and `endpoint + gain*t`.
-
-Set `bits` to $d$ between 0 and 63 and `base` to the least integer above
-one in the desired class modulo $2^d$. At each prefix of length $i≤d$
-the number $h$ of odd updates must satisfy $3^h≥2^i$. Choose any odd
-`modulus` up to $2^{32}-1$ and a nonnegative `residue` smaller than it.
-`odd_steps` requests $k$ additional odd updates, from 0 to 4,096. The
-generator chooses the final halving run. It gives one infinite family.
-Other solutions can exist.
-
-The [long example](../examples/orbits/late.json) combines the class of 27
-modulo $2^{23}$ with its class modulo 19,683. After 4,073 more odd steps,
-the starts are still above their initial values. They first descend at
-accelerated step **6,483**, ordinary step **10,573**. The first
-representative has 1,956 decimal digits.
-
-The theorem `Synthesized.family` also covers **arbitrary** $k$ and any
-lower bound on the starting integer. It proves existence of starts in
-the same two classes with first accelerated descent strictly after $d+k$
-and by $2(d+k)+1$. The start can depend on $k$. A first descent rules
-out a least counterexample. Convergence of every surviving start remains
-an open question.
-
-### Which patterns can repeat forever?
-
-```sh
-problema orbits examples/orbits/escape.json
-problema orbits examples/orbits/five.json
-```
-
-```json
-{"mul":3,"add":1,"word":"O","at":"575"}
-```
-
-The general odd step is `(mul*n+add)/2` with positive odd coefficients
-up to 255. Read the word in execution order. Use 1 to 128 letters
-`O` for an odd update and `E` for halving. `affine` gives $[A,B,D]$
-for the guarded block $(Ax+B)/D$. `repeats_forever` contains **all**
-positive starts that repeat the given word indefinitely. Optional `at`
-is a positive decimal string with at most 4,096 digits and no leading
-zeros. It adds the exact number of complete repetitions or `"infinite"`.
-The example above gives six repetitions. The [cycle](../examples/orbits/cycle.json)
-`OE` repeats forever from 1. The [mixed block](../examples/orbits/mixed.json)
-`OOEO` has no such start.
-
-Replace `word` and `at` by `seed` (positive unsigned 64-bit integer)
-and `budget` (1 through 128) to discover a repeating block.
-For [5n+1](../examples/orbits/five.json) starting from 5, one step reaches 13.
-The word `OOOEEEE` returns to 13 and the orbit never visits 1.
-`visit_one` gives a checked visit time or null for a proof of avoidance.
-If no return occurs in the budget, the only claim is `distinct_prefix`,
-the number of distinct visited states including the seed. See the
-[finite window](../examples/orbits/window.json).
 
 ### Discover a ranking function or an infinite run
 
@@ -2399,14 +2076,13 @@ the reserve gained per lap. The proof constructs a single infinite
 execution from that initial state. Other runs can still terminate.
 
 See [the mathematical specification](specification.md#inductive-orbit-certificates)
-for the ranking, repetition and construction proofs.
+for the ranking proofs.
 
 ## Compressing a search
 
-`problema compress` accepts a weighted machine or a binary Collatz
-dependency request. The two forms use different proofs. Supply `--check`
-to replay a report against its original input and `--emit` to save the
-checked Lean source to a new file.
+`problema compress` counts and prices the paths of a weighted machine.
+Supply `--check` to replay a report against its original input and
+`--emit` to save the checked Lean source to a new file.
 
 ### Paths with prices
 
@@ -2450,192 +2126,6 @@ The limits are 64 states, 256 edges, 128 steps and prices up to
 4,294,967,295. Steps times the sum of states and edges must fit 4,096.
 The 64 KiB wire and generated source limits and the usual proof checker
 timeouts can require smaller requests.
-
-### Counting Collatz continuations
-
-```sh
-problema compress examples/compression/collatz.json --emit Continuations.lean
-```
-
-The [input](../examples/compression/collatz.json) runs binary dependency
-discovery from the root to depth 12. It groups the 144 remaining
-progressions by number of odd updates. The group sizes are
-38, 60, 35, 10 and 1 starting at eight odd updates. The additional test
-checks every subsequent prefix through 1,024 accelerated steps. Its
-answer is an exact count of the retained binary classes.
-
-`dependencies` must specify a binary 3n+1 page whose final period is a
-power of two. `steps` is the absolute depth, from the end of that page
-through 2,048. Every starting class must meet the initial cutoff.
-The theorem retains obligations outside the page and handles starts
-below 100,000 separately. The answer gives a necessary filter for a
-least counterexample. A surviving progression may still converge.
-
-The [composition rules](../Problema/Prefix.lean) let a larger experiment
-join independently certified pages, discharge the small cases and
-combine the result with a coprime filter. The command checks one page.
-The [specification](specification.md#certified-compression) explains the
-arithmetic and the meaning of the counts.
-
-## Discovering dependencies
-
-`problema dependencies` looks for whole progressions whose answers follow
-from smaller inputs. Its map halves even numbers and takes
-$(a n + c)/2$ on odd numbers. Set `mul` to $a$ and `add` to $c$.
-Both coefficients must be odd integers from 1 to 9.
-
-```sh
-problema dependencies examples/dependencies/fifteen.json --emit Join.lean
-```
-
-For Collatz, the [request](../examples/dependencies/fifteen.json) starts at
-$64k+15$ for all natural $k$. Six accelerated steps lead to $81k+20$.
-One step from $54k+13$ reaches the same value. Since $54k+13<64k+15$,
-no member of the first progression can be the least counterexample.
-In particular, 15 reaches 20 before it ever drops below 15. The
-certificate works even when the shared value exceeds the start.
-
-For each rule, read `base + stride*k` as the original input and
-`smaller_base + smaller_stride*k` as its premise. The two paths meet
-after `steps` and `smaller_steps` accelerated steps respectively.
-Zero steps on the smaller side certify direct descent. Each rule handles
-`period / stride` classes in the output period. The generator tries
-a rule before subdividing, allowing one lemma to replace many searches.
-
-### Continue only the remaining problems
-
-```sh
-q=examples/dependencies/binary.json
-problema dependencies "$q" > checked.json
-problema dependencies "$q" --check checked.json --next 8 > next.jsonl
-head -n 1 next.jsonl > first.json
-problema dependencies first.json
-```
-
-The first report contains 56 rules and 144 pending classes modulo 4,096.
-The third command replays the original request and report before writing
-one JSON request per pending class. Each request covers eight additional
-binary splits. Together these leave 15,870 classes modulo 1,048,576.
-Direct first-descent testing alone leaves 27,328 at the same horizon.
-The difference of 11,458 counts classes removed by smaller premises.
-It does not count new proofs of first descent by that horizon.
-
-The [ternary request](../examples/dependencies/ternary.json) finds 13 rules
-and leaves 1,174 classes modulo 2,187. A least counterexample must pass
-both filters. The product bound is at most 18,631,380 candidates per
-2,293,235,712 consecutive numbers. These rules restrict the possible
-location of a least counterexample. They give no probability that the
-conjecture holds. The [composition example](../tests/Dependencies.lean)
-shows how to certify a combined statement and an upper bound in Lean.
-
-The same composition works with a symbolic bound. For every $p>0$ the
-ternary rules and the [weighted mask](#bound-the-exceptions-without-listing-them)
-together leave at most $(1174/2187)\cdot 10^{-p}$ of each block of
-$2187\cdot 2^{82p}$ consecutive integers. The [filter theorems](../Problema/Filters.lean)
-also allow every positive precision to be required simultaneously.
-
-### What the minimum means
-
-`pending` lists the least starts above one, with common stride `period`.
-The list is necessary and sufficient for covering the requested progression
-using the returned rules. When solving a restricted request, obligations
-outside its scope remain in force. A reduction does not independently
-prove a premise in another progression.
-
-For a stronger test, set `exhaustive` to true. The
-[example](../examples/dependencies/exhaustive.json) leaves 16 classes out of
-256 and proves that none of the 16 admits **any** strictly smaller
-positive-stride affine premise with a uniform parity path on both sides.
-`excluded` counts those negative proofs. Subdivision can still help.
-The separate Collatz `obstruction` is a global example that defeats the
-stated time window when the smaller path is no longer than the original.
-The witness need not belong to a restricted request.
-
-Other maps, such as [5n+1](../examples/dependencies/other.json), receive a
-reduction for every property invariant under one step. The property and
-its invariance proof are explicit parameters. In the Collatz case the
-tool supplies the proof for reaching one under the ordinary map as well.
-
-Use a positive `stride` and the least representative `base` from 2 through
-`stride + 1`. Each split divides the progression into two or three children.
-Depth ranges from 0 to 12, with at most 4,096 classes and final period
-at most $2^{30}$. The proposer allows two million inverse visits per
-request. The existing 64 KiB report and proof replay limits apply.
-Exhaustive checking can cost considerably more. Use smaller pages if a
-check exceeds a limit. A failure certifies nothing.
-
-## Collatz descent
-
-For an even integer take $n/2$, and for an odd integer take $3n+1$.
-A **first descent** is the first ordinary step at which the value falls
-strictly below the start. Showing that every $n>1$ eventually descends
-would prove the Collatz conjecture by strong induction. The universal
-question remains open.
-
-### Generate classes and follow up on the remainder
-
-```sh
-problema collatz examples/collatz/start.json > start-proof.json
-problema collatz examples/collatz/start.json --check start-proof.json --emit Start.lean
-```
-
-[The request](../examples/collatz/start.json) is `{"base":2,"bits":0,"depth":4}`.
-It covers all starts $n≥2$. The search uses accelerated steps. `E` means
-one halving. `O` means an odd update followed by the forced halving.
-The `steps` field counts ordinary steps.
-
-Of the 16 classes modulo 16, **13 descend within four accelerated steps**.
-The open classes start at 7, 11 and 15. For example, the `OOEE` row has
-base 3, stride 16, height 2 and gain 9. Every $16k+3$ first drops to
-$9k+2$ at ordinary step 6 for $k≥0$. Even starts descend at once and
-occupy eight classes. The totals count classes at the requested horizon.
-The [12-step scan](../examples/collatz/twelve.json) resolves 3,870 of
-4,096 classes and generates 226 follow-up problems.
-
-Each open row includes a `next` request while another bit fits. Copy it
-directly or extract it with jq. For instance, refine the class of 11.
-
-```sh
-jq '.answer.classes[] | select(.base == 11) | .next' start-proof.json > next.json
-problema collatz next.json
-```
-
-The two subclasses start at 11 and 27 modulo 32. The former descends at
-step 8. The latter remains open at this horizon. Increase `depth` to
-follow several levels at once. The [late example](../examples/collatz/late.json)
-jumps directly to a surviving prefix. It certifies the first descent of
-**every** $27 + 2^{59} k$ at ordinary step 96, including $27 → 23$.
-
-For a new request, `base` is the least integer ≥2 in its class modulo
-$2^{\mathrm{bits}}$. That class must still be open. The next `depth`
-accelerated steps split it into $2^{\mathrm{depth}}$ subclasses. For
-each returned row, start at `base + stride*k` with $k≥0$. The endpoint is
-`height + gain*k`. If `first_drop` is false, the orbit
-stayed at or above the start through the endpoint. Nothing is asserted about later steps.
-
-Depth is 1–12, and prefix length plus depth is at most 64. Use exact
-integers when handling large JSON numbers. The 64 KiB report limit
-can require splitting a large request. A mixed comparison or failed
-replay leaves the result unverified.
-
-### Bound the exceptions without listing them
-
-```sh
-problema collatz examples/collatz/bound.json --emit Bound.lean
-```
-
-Request `{"digits":1000}` to certify that in **any block of**
-$2^{82000}$ consecutive integers the fraction of starts above 1 that
-have not descended within 164,000 ordinary steps, measured against the
-whole block, is at most $10^{-1000}$. This is a uniform upper bound.
-It gives no exact count for a smaller sample. The theorem works for every
-positive precision $p$ with block length $2^{82p}$ and time $164p$.
-The CLI accepts 1–1,000,000 decimal places.
-
-The [proof](specification.md#collatz-descent) also establishes natural
-density one for eventual descent. A density-zero exception set could
-still contain a counterexample. The fraction that eventually reaches
-1 is a separate question.
 
 ## Affine recurrences
 

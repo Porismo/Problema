@@ -1,5 +1,5 @@
 #![forbid(unsafe_code)]
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
 use clap::{Parser, Subcommand};
 use problema::{
     Check, Judgment, family, language, read,
@@ -120,14 +120,6 @@ enum Action {
         #[arg(long)]
         emit: Option<PathBuf>,
     },
-    /// Design histories, completions and exact two-sided step budgets.
-    History {
-        request: PathBuf,
-        #[arg(long)]
-        check: Option<PathBuf>,
-        #[arg(long)]
-        emit: Option<PathBuf>,
-    },
     /// Generate matched problems, exact boundaries and transfer certificates.
     Relate {
         request: PathBuf,
@@ -136,32 +128,11 @@ enum Action {
         #[arg(long)]
         emit: Option<PathBuf>,
     },
-    /// Synthesize inductive invariants, repetition proofs or delayed descents.
+    /// Rank a loop with a resource counter, or construct an infinite run.
     Orbits {
         request: PathBuf,
         #[arg(long)]
         check: Option<PathBuf>,
-        #[arg(long)]
-        emit: Option<PathBuf>,
-    },
-    /// Discover and certify reductions to smaller instances of a recurrence.
-    Dependencies {
-        request: PathBuf,
-        /// Replay the checked parent and emit a request per surviving class.
-        #[arg(long, requires = "check", conflicts_with = "emit")]
-        next: Option<u32>,
-        #[arg(long)]
-        check: Option<PathBuf>,
-        #[arg(long)]
-        emit: Option<PathBuf>,
-    },
-    /// Certify a Collatz descent partition or a uniform exception bound.
-    Collatz {
-        request: PathBuf,
-        /// Recheck a report against the independently supplied request.
-        #[arg(long)]
-        check: Option<PathBuf>,
-        /// Write the checked Lean source to a new file.
         #[arg(long)]
         emit: Option<PathBuf>,
     },
@@ -370,17 +341,6 @@ fn run(cmd: Action) -> Result<bool> {
                 )?
             );
         }
-        Action::History {
-            request,
-            check,
-            emit,
-        } => {
-            let expected = check.map(read).transpose()?;
-            println!(
-                "{}",
-                problema::history::certify(&read(request)?, expected.as_ref(), emit.as_deref())?
-            );
-        }
         Action::Relate {
             request,
             check,
@@ -401,40 +361,6 @@ fn run(cmd: Action) -> Result<bool> {
             println!(
                 "{}",
                 problema::orbits::certify(&read(request)?, expected.as_ref(), emit.as_deref())?
-            );
-        }
-        Action::Dependencies {
-            request,
-            check,
-            emit,
-            next,
-        } => {
-            let request = read(request)?;
-            let expected = check.map(read).transpose()?;
-            if let Some(depth) = next {
-                for child in problema::dependencies::followups(
-                    &request,
-                    expected.as_ref().context("missing parent")?,
-                    depth,
-                )? {
-                    println!("{child}");
-                }
-            } else {
-                println!(
-                    "{}",
-                    problema::dependencies::certify(&request, expected.as_ref(), emit.as_deref())?
-                );
-            }
-        }
-        Action::Collatz {
-            request,
-            check,
-            emit,
-        } => {
-            let expected = check.map(read).transpose()?;
-            println!(
-                "{}",
-                problema::collatz::certify(&read(request)?, expected.as_ref(), emit.as_deref())?
             );
         }
         Action::Measure {
