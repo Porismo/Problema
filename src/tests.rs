@@ -2945,6 +2945,7 @@ fn proportion_input_limits() -> Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "manifest")]
 #[test]
 #[ignore = "needs NIETSLOV, the path of a Nietslov executable"]
 fn nietslov_reads_proportions_in_several_unknowns() -> Result<()> {
@@ -3129,6 +3130,7 @@ fn published_ratio_and_regression_suites_keep_their_results() -> Result<()> {
 
 /// Problems outside the published suites that the pinned Nietslov reads.
 /// It may leave any of them unknown but must agree where it answers.
+#[cfg(feature = "manifest")]
 fn nietslov_agrees(problems: &[V]) -> Result<usize> {
     use std::io::{BufRead, BufReader, Write};
     use std::process::{Command, Stdio};
@@ -3186,6 +3188,7 @@ fn nietslov_agrees(problems: &[V]) -> Result<usize> {
     Ok(solved)
 }
 
+#[cfg(feature = "manifest")]
 #[test]
 #[ignore = "needs NIETSLOV, the path of a Nietslov executable"]
 fn nietslov_reads_designs_with_several_predictors() -> Result<()> {

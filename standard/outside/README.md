@@ -228,7 +228,7 @@ python3.9 -m venv "$OUTSIDE/venv"
 cd standard/outside
 PYTHONHASHSEED=0 "$OUTSIDE/venv/bin/python" sample.py "$OUTSIDE/generator" 20261224 20 "$OUTSIDE"
 python3 translate.py "$OUTSIDE/questions.jsonl" > "$OUTSIDE/stated.jsonl"
-cargo test --locked --lib outside -- --ignored
+cargo test --locked --features measure --lib outside -- --ignored
 python3 compare.py "$OUTSIDE"
 ```
 

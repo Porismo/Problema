@@ -531,6 +531,7 @@ fn invalid_inputs_and_resource_limits() -> Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "manifest")]
 #[test]
 fn manifests_reduce_in_the_declaration() -> Result<()> {
     for p in family::expand(&example("ringpoly"))? {

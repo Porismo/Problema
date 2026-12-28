@@ -5,6 +5,13 @@ edition = "2024"
 rust-version = "1.89"
 publish = false
 
+[features]
+default = ["manifest"]
+# Declarations for other solvers: `problema manifest` and its library functions.
+manifest = []
+# The coverage standard: `problema measure` and the module `standard`.
+measure = []
+
 [dependencies]
 anyhow = "1"
 num-bigint = "0.4"
@@ -21,3 +28,11 @@ sha2 = "0.10"
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
+
+[[example]]
+name = "nietslov"
+required-features = ["manifest"]
+
+[[test]]
+name = "manifest"
+required-features = ["manifest"]

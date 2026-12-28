@@ -1,6 +1,8 @@
 use super::*;
+#[cfg(feature = "manifest")]
 mod declaration;
 mod graph;
+#[cfg(feature = "manifest")]
 mod graph_count;
 mod network;
 

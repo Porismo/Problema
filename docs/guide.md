@@ -107,7 +107,7 @@ Each row runs from the repository root. Follow the link for the method, its limi
 | Prove the same family for every integer parameter | `problema family examples/split.json --symbolic` |
 | Compare [certified routes for all eight question types](../examples/reformulation/README.md) | `problema reformulate examples/balanced.json --baseline` |
 | Generate a problem and proof from a formula | `problema synthesize examples/reformulation/product.json` |
-| Replay the coverage register | `problema measure --check` |
+| Replay the coverage register | `cargo run --locked --features measure -- measure --check` |
 
 ## Run
 
@@ -115,7 +115,10 @@ Use rustup and the full [Lean 4.37.1 distribution](https://github.com/leanprover
 on Linux or macOS. With elan installed, `lake build` selects the pinned version.
 Cargo selects Rust 1.100.0 from [rust-toolchain.toml](../rust-toolchain.toml).
 Build and run from a clean, trusted checkout. The binary and library use the
-built Lean modules and Nanoda policy in that checkout. Rebuild after moving it.
+built Lean modules and Nanoda policy in that checkout. After moving it, run
+`cargo clean -p problema` and build again, because Cargo does not notice the move.
+[Build switches](reference.md#build-switches) add the coverage standard or leave
+out the exporter.
 
 ```sh
 lake build
@@ -309,7 +312,7 @@ certifies. The others return `unknown`. To repeat the check on the current
 register with your own build, run
 
 ```sh
-NIETSLOV=/path/to/nietslov cargo test --locked --lib -- --ignored --nocapture nietslov
+NIETSLOV=/path/to/nietslov cargo test --locked --features measure --lib -- --ignored --nocapture nietslov
 ```
 
 A valid declaration can return `unknown`. Export rejects masks above

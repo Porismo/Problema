@@ -136,6 +136,7 @@ fn design(formula: &V) -> Result<V> {
 }
 
 /// Declare the problem constructed from a counting formula, before planning or proof.
+#[cfg(feature = "manifest")]
 pub fn manifest(formula: &V) -> Result<V> {
     crate::manifest(&design(formula)?)
 }

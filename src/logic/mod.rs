@@ -288,6 +288,7 @@ mod tests;
 
 // Reuse the primary circuit, before diagram construction or search. Each
 // conditional has exactly one value for each input assignment.
+#[cfg(feature = "manifest")]
 pub(crate) fn manifest_space(p: &V) -> Result<manifest::Space> {
     let pr = Program::new(p)?;
     let mut s = if matches!(
@@ -311,6 +312,7 @@ pub(crate) fn manifest_space(p: &V) -> Result<manifest::Space> {
     }
     Ok(s)
 }
+#[cfg(feature = "manifest")]
 fn selector_space(pr: &Program) -> Result<manifest::Space> {
     let mut s = manifest::Space::default();
     for i in 0..pr.names.len() {

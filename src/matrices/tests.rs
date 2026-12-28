@@ -212,6 +212,7 @@ fn every_order_certifies() -> Result<()> {
 // definition names, its only numbers are entries, at most 6 in a singular
 // table, and the witness constant. It holds no determinant, minor or
 // singularity decision that Problema computed.
+#[cfg(feature = "manifest")]
 #[test]
 fn declarations_hold_only_entries() -> Result<()> {
     let numbers = |doc: &V| {

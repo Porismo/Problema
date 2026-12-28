@@ -6,6 +6,15 @@ What changed, newest first. Dates are those of the merge.
 
 ## Unreleased
 
+### 2026-12-29
+
+- The coverage standard is no longer in the default build. `problema measure` and
+  the library module `problema::standard`, with `run` and `Mode`, need the
+  [switch `measure`](docs/reference.md#build-switches), as in
+  `cargo run --locked --features measure -- measure --check`. The exporter has a
+  switch too, `manifest`, which is on by default.
+  `cargo build --locked --no-default-features` builds the core without either.
+
 ### 2026-12-28
 
 - The Collatz research now has its own repository,
@@ -131,7 +140,9 @@ What changed, newest first. Dates are those of the merge.
 ### 2026-12-21
 
 - Added [inductive orbit certificates](docs/guide.md#inductive-proofs-for-repeated-processes)
-  for counter systems, exact repetition limits, infinite paths and
+  for counter systems,
+  [exact repetition limits](https://github.com/Porismo/Problema-research/blob/main/docs/guide.md#which-patterns-can-repeat-forever),
+  infinite paths and
   [families of arbitrarily late first descents](https://github.com/Porismo/Problema-research/blob/main/docs/guide.md#construct-a-family-with-a-late-first-descent).
 
 - Added [certified compression](docs/guide.md#compressing-a-search) for

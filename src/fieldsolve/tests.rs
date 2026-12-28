@@ -394,6 +394,7 @@ fn invalid_inputs_and_resource_limits() -> Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "manifest")]
 #[test]
 fn manifests_expand_over_the_base_field_without_answers() -> Result<()> {
     // x + √2 y = 1 and √2 x - y = 0 have x = 1/3 and y = √2/3.

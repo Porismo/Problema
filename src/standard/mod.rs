@@ -587,7 +587,7 @@ pub fn run(mode: Mode, summary: Option<&Path>) -> Result<()> {
             Mode::Write => fs::write(file, text)?,
             Mode::Check => ensure!(
                 fs::read(file)? == text.as_bytes(),
-                "stale {name}, run problema measure --write"
+                "stale {name}, run cargo run --locked --features measure -- measure --write"
             ),
             _ => (),
         }
