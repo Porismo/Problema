@@ -70,7 +70,7 @@ fn invalid_designs() {
         *p.pointer_mut(path).unwrap() = value;
         assert!(design(&p).is_err(), "{p}");
     }
-    // A request of the research repository.
+    // A request that moved to Problema-research.
     let p = j!({"collatz":{"base":2,"bits":0,"modulus":1,"residue":0},"shared":1,"gap":1});
     assert!(design(&p).is_err());
 }

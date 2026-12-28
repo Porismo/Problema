@@ -363,7 +363,7 @@ fn compression_replays_original_problems() {
 }
 
 #[test]
-fn inductive_research_checks_both_outcomes_and_rejects_tampering() {
+fn inductive_reports_check_both_outcomes_and_reject_tampering() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("report.json");
     let file = path.to_str().unwrap();
@@ -435,7 +435,9 @@ fn matched_designs_replay_and_refuse_tampering() {
         ),
     ] {
         let input = format!("examples/relate/{name}.json");
-        let out = cli(&["relate", &input], 0);
+        let out = cli(&["relate", &input, "--emit", path], 0);
+        let released = fs::read_to_string(path).unwrap();
+        fs::remove_file(&proof).unwrap();
         let mut b: Value = serde_json::from_slice(&out.stdout).unwrap();
         assert_eq!(b["answer"].pointer(key), Some(&expected));
         assert!(b["provenance"]["axioms"]["Matched.transfer"].is_array());
@@ -452,10 +454,10 @@ fn matched_designs_replay_and_refuse_tampering() {
             assert!(!proof.exists());
             fs::write(&file, &out.stdout).unwrap();
             assert_eq!(cli(&args, 0).stdout, out.stdout);
-            let source = fs::read_to_string(path).unwrap();
-            assert!(source.contains("theorem boundaries"));
+            assert!(released.contains("theorem boundaries"));
+            assert_eq!(fs::read_to_string(path).unwrap(), released);
             cli(&args, 1);
-            assert_eq!(fs::read_to_string(path).unwrap(), source);
+            assert_eq!(fs::read_to_string(path).unwrap(), released);
             fs::remove_file(&proof).unwrap();
         }
     }

@@ -23,3 +23,4 @@ Everything about Problema beyond the [README](../README.md), one page per purpos
 
 - [Changelog](../CHANGELOG.md)
 - [Contributing](../CONTRIBUTING.md)
+- [Problema-research](https://github.com/Porismo/Problema-research): the Collatz research that used to be part of Problema, with its commands, guide and proofs.

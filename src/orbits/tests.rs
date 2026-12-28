@@ -55,7 +55,7 @@ fn invalid_requests_are_not_proofs() {
         j!({"states":0,"start":0,"edges":[]}),
         j!({"states":2,"start":0,"edges":[[0,2,1,1]]}),
         j!({"states":2,"start":0,"edges":[[0,1,0,4294967296u64]]}),
-        // Requests of the research repository.
+        // Requests that moved to Problema-research.
         j!({"mul":3,"add":1,"word":"O"}),
         j!({"mul":3,"add":1,"seed":1,"budget":1}),
         j!({"bits":0,"base":2,"residue":0,"modulus":1,"odd_steps":6}),

@@ -243,7 +243,7 @@ fn export_must_agree_on_targets_and_axioms() {
     assert!(report_export(data, &j!(1), &["absent".into()], &deps).is_err());
 }
 
-/// Reconstruct both facets before checking a generated research report.
+/// Reconstruct both facets before checking a generated report.
 pub(crate) fn report(
     input: &V,
     expected: Option<&V>,

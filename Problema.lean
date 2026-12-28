@@ -1,4 +1,3 @@
-import Problema.Orbit
 import Problema.Core
 import Problema.Evidence
 import Problema.Linear
@@ -71,6 +70,7 @@ import Problema.Induction
 import Problema.Conjecture
 import Problema.Compression
 import Problema.Ranking
+import Problema.Orbit
 import Problema.Relation
 import Problema.Progress
 import Problema.Text

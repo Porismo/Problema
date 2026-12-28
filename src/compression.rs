@@ -400,7 +400,7 @@ mod tests {
             q[key] = bad;
             assert!(automaton(&q).is_err());
         }
-        // A request of the research repository.
+        // A request that moved to Problema-research.
         let page = j!({"base":2,"stride":1,"mul":3,"add":1,"split":2,"depth":1});
         assert!(automaton(&j!({"dependencies":page,"steps":1})).is_err());
     }

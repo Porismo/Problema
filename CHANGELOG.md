@@ -125,17 +125,20 @@ What changed, newest first. Dates are those of the merge.
 
 - Added [matched problem designs](docs/guide.md#design-matched-problems)
   with controlled parameter changes, exact outcome comparisons, boundary
-  and transfer certificates, and pairs of infinite Collatz families.
+  and transfer certificates, and
+  [pairs of infinite Collatz families](https://github.com/Porismo/Problema-research/blob/main/docs/guide.md#design-a-common-history-with-two-first-descent-times).
 
 ### 2026-12-21
 
 - Added [inductive orbit certificates](docs/guide.md#inductive-proofs-for-repeated-processes)
   for counter systems, exact repetition limits, infinite paths and
-  families of arbitrarily late first descents.
+  [families of arbitrarily late first descents](https://github.com/Porismo/Problema-research/blob/main/docs/guide.md#construct-a-family-with-a-late-first-descent).
 
 - Added [certified compression](docs/guide.md#compressing-a-search) for
-  weighted paths and Collatz continuations. It preserves multiplicities,
-  verifies price extrema and recovers original paths by rank.
+  weighted paths and
+  [Collatz continuations](https://github.com/Porismo/Problema-research/blob/main/docs/guide.md#counting-collatz-continuations).
+  It preserves multiplicities, verifies price extrema and recovers original
+  paths by rank.
 
 - Added [ranked dependencies](https://github.com/Porismo/Problema-research/blob/main/docs/guide.md#discovering-dependencies) with
   automatic affine lemma discovery, certified follow-up problems,
