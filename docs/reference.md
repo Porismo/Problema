@@ -20,11 +20,8 @@ Every command reads JSON files and prints its report. `problema COMMAND --help` 
 | `synthesize FORMULA` | Construct and certify a problem from a counting formula | |
 | `reformulate PROBLEM` | Compare certified solution strategies | `--runs`, `--baseline` |
 | `compress REQUEST` | Prove shared continuation counts and recover optimal paths | `--check`, `--emit` |
-| `history REQUEST` | Design histories, completions and exact step budgets | `--check`, `--emit` |
 | `relate REQUEST` | Generate matched problems, exact boundaries and transfers | `--check`, `--emit` |
-| `orbits REQUEST` | Synthesize inductive invariants, repetition proofs or delayed descents | `--check`, `--emit` |
-| `dependencies REQUEST` | Reduce a recurrence to smaller instances of itself | `--next`, `--check`, `--emit` |
-| `collatz REQUEST` | Certify a Collatz descent partition or a uniform exception bound | `--check`, `--emit` |
+| `orbits REQUEST` | Rank a loop with a resource counter, or construct an infinite run | `--check`, `--emit` |
 | `measure` | Replay the coverage standard | `--check`, `--write`, `--json`, `--summary` |
 
 `--check FILE` replays an earlier report against the request before anything is released. `--emit FILE` writes the checked Lean source to a new path, and only on success. `--only` accepts `all`, `fidelity`, `coverage`, `coherence` or `validity`.

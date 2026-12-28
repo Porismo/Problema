@@ -4,28 +4,6 @@ pub const STATES: usize = 4096;
 pub const LIST: usize = 256;
 pub const BATCH: usize = 32;
 
-/// Check a nonempty repeated block before expanding it, including prior stages.
-pub fn fits_history(used: usize, len: usize, count: usize) -> bool {
-    used < STATES
-        && len > 0
-        && len <= STATES
-        && count > 0
-        && count <= STATES
-        && used + len * count <= STATES
-}
-
-/// Split only when the endpoint stride changes the residue of an odd inverse.
-/// Inputs are the multiplier and the stride reduced modulo that multiplier.
-pub fn inverse_factor(mul: u32, residue: u32) -> u32 {
-    if residue == 0 { 1 } else { mul }
-}
-
-/// A two-step descent handles all starts above one except 3 modulo 4.
-/// Check that this last case has the low bits required by the link.
-pub fn lift_parity(steps: u32, bits: u32) -> bool {
-    steps <= 2 && bits < 4 && (bits + 1).is_multiple_of(1 << steps)
-}
-
 pub fn volume(previous: usize, n: usize) -> Option<usize> {
     let factor = n.max(1);
     if previous > STATES || factor > STATES || previous * factor > STATES {
@@ -120,40 +98,6 @@ pub fn peers(i: usize, j: usize, width: usize, tail: usize) -> bool {
 #[cfg(kani)]
 mod proofs {
     use super::*;
-
-    #[kani::proof]
-    fn projected_parity() {
-        let (steps, low, n): (u32, u32, u8) = kani::any();
-        let ok = lift_parity(steps, low);
-        if steps <= 2 && low < 4 {
-            let m = 1u32 << steps;
-            assert_eq!(ok, low % m == 3 % m);
-            if ok && n % 4 == 3 {
-                assert_eq!(u32::from(n) % m, low % m);
-            }
-        } else {
-            assert!(!ok);
-        }
-    }
-
-    #[kani::proof]
-    fn inverse_partition() {
-        let (m, s, t): (u8, u8, u8) = kani::any();
-        kani::assume((3..=9).contains(&m) && m % 2 == 1 && s < m && t < m);
-        let width = inverse_factor(m.into(), s.into()) as u8;
-        assert!(width > 0 && width <= m);
-        assert_eq!((s * width) % m, 0);
-        assert_eq!((s * t) % m, (s * (t % width)) % m);
-    }
-
-    #[kani::proof]
-    fn history_expansion() {
-        let (used, len, count): (usize, usize, usize) = kani::any();
-        if fits_history(used, len, count) {
-            assert!(len > 0 && count > 0);
-            assert!(used < used + len * count && used + len * count <= STATES);
-        }
-    }
 
     #[kani::proof]
     fn controlled_variation() {

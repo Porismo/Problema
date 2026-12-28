@@ -70,69 +70,7 @@ fn invalid_designs() {
         *p.pointer_mut(path).unwrap() = value;
         assert!(design(&p).is_err(), "{p}");
     }
-    for (key, n) in [("gap", -1), ("gap", 4097), ("shared", 4097)] {
-        let mut p = example("relate/transfer");
-        p[key] = j!(n);
-        assert!(design(&p).is_err());
-    }
-}
-
-fn num(v: &V) -> u128 {
-    v.as_str().unwrap().parse().unwrap()
-}
-
-#[test]
-fn compare_orbits() -> Result<()> {
-    for (base, bits) in [(2, 0), (3, 2), (7, 3), (27, 5)] {
-        for residue in 0..5 {
-            for gap in [0, 1, 7, 16] {
-                let p = j!({"collatz":{"base":base,"bits":bits,"modulus":5,"residue":residue},"shared":gap,"gap":gap});
-                let a = design(&p)?.answer;
-                let b = &a["parent"];
-                let depth = b["shared"].as_u64().unwrap();
-                assert!(depth >= gap + bits);
-                assert!(a["late"]["accelerated_first"].as_u64().unwrap() > depth + 1 + gap);
-                for t in [0u128, 1, 7] {
-                    let n = num(&b["start"]) + num(&b["stride"]) * t;
-                    let w = num(&b["prior"]) + num(&b["prior_stride"]) * t;
-                    let mut x = n;
-                    assert_eq!(n % 5, residue);
-                    assert_eq!(n % (1 << bits), base % (1 << bits));
-                    for _ in 0..depth {
-                        x = if x.is_multiple_of(2) {
-                            x / 2
-                        } else {
-                            (3 * x).div_ceil(2)
-                        };
-                        assert!(x >= n);
-                    }
-                    assert!(0 < w && w < n && 3 * w + 1 == 2 * x);
-                    assert_eq!(
-                        x.is_multiple_of(2),
-                        t % 2 == u128::from(b["drop_next_index_parity"].as_u64().unwrap())
-                    );
-                    for side in [&a["early"], &a["late"]] {
-                        let n = num(&side["start"]) + num(&side["stride"]) * t;
-                        let idx = num(&side["index"]) + num(&side["step"]) * t;
-                        assert_eq!(n, num(&b["start"]) + num(&b["stride"]) * idx);
-                        let mut x = n;
-                        let time = side["accelerated_first"].as_u64().unwrap();
-                        let mut ordinary = time;
-                        for _ in 0..time {
-                            assert!(x >= n);
-                            if x % 2 == 1 {
-                                ordinary += 1;
-                                x = 3 * x + 1;
-                            }
-                            x /= 2;
-                        }
-                        assert!(x < n);
-                        assert_eq!(x, num(&side["endpoint"]) + num(&side["gain"]) * t);
-                        assert_eq!(side["ordinary_first"], ordinary);
-                    }
-                }
-            }
-        }
-    }
-    Ok(())
+    // A request that moved to Problema-research.
+    let p = j!({"collatz":{"base":2,"bits":0,"modulus":1,"residue":0},"shared":1,"gap":1});
+    assert!(design(&p).is_err());
 }

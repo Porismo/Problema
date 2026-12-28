@@ -2,7 +2,6 @@
 //! problem. Their relationship is a separate, independently replayed question.
 use super::*;
 
-mod fork;
 mod grid;
 
 struct Design {
@@ -23,11 +22,7 @@ impl Design {
 fn design(input: &V) -> Result<Design> {
     external(input)?;
     ensure!(input.to_string().len() <= limits::BYTES, "oversized design");
-    if has(input, "family") {
-        grid::generate(input)
-    } else {
-        fork::generate(input)
-    }
+    grid::generate(input)
 }
 
 /// Generate or replay a design. The original request is always required.

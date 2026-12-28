@@ -70,7 +70,7 @@ fn replay_public_library_and_foundations() -> Result<()> {
         assert!(scope.is_empty());
     }
     names.sort();
-    assert_eq!(names.len(), 1837);
+    assert_eq!(names.len(), 1613);
     let r = replay::independent("Problema", &names, None)?;
     let deps = obj(&r["axioms"])?;
     let mut foundation = j!({});
@@ -224,18 +224,6 @@ theorem switchCheck (d : Nat) :
   ⟨ReadOnce.separation true true d, ReadOnce.separation false true d,
     ReadOnce.separation true false d, ReadOnce.separation false false d⟩
 
-#guard Collatz.run 127 6 == 1457
-theorem descentCheck (m window cutoff : Nat) (color : Nat → Fin m) (rank : Nat → Nat)
-    (mono : ∀ x y, cutoff ≤ x → x ≤ y → color x = color y → rank x ≤ rank y) (start : Nat) :
-    ∃ n ≥ start, ∀ i ≤ window, rank n ≤ rank (Collatz.run n i) := by
-  apply Classical.byContradiction
-  intro no
-  apply Descent.blocked m window (max start cutoff) color
-  refine ⟨rank,fun x y hx => mono x y (by omega),fun n hn => ?_⟩
-  apply Classical.byContradiction
-  intro miss
-  exact no ⟨n,by omega,fun i hi => Nat.le_of_not_gt fun lt => miss ⟨i,hi,lt⟩⟩
-
 -- Without symmetry, observing 01 leaves 10 undetermined.
 def directed (cmp : Bool → Bool → Bool) : Probe → Prop
   | .same b => cmp b b
@@ -267,7 +255,6 @@ theorem observationLimits :
         "switchCheck",
         "Hardness.Cases.Verification.checkable_iff",
         "Hardness.Cases.Verification.Bounded.refute",
-        "descentCheck",
         "Hardness.Cases.Words.Discovery.finds_iff",
         "Hardness.Cases.Words.Discovery.missed",
         "Hardness.Cases.Words.Discovery.hints",
@@ -294,33 +281,20 @@ theorem observationLimits :
 
 #[test]
 fn replay_progress_examples() -> Result<()> {
-    // Use the actual exhaustive certificate, including its checked pending list.
-    let (_, generated, _) = dependencies::propose(&example("dependencies/exhaustive"))?;
-    let mut source = String::from(concat!(
-        "import Problema\n",
-        include_str!("../examples/Progress.lean")
-    ));
-    source.push_str(generated.strip_prefix("import Problema\n").unwrap());
-    source.push_str(
+    let source = concat!(
+        include_str!("../examples/Progress.lean"),
         r#"
 open Progress Progress.Direction ProgressExample
 theorem savingCheck (work : Nat → Costs) :
-    let xs := Discovered.plan.todo
+    let xs := List.range 16
     Saves (separate xs work) (single xs work) 14 ∧
-    ∀ n, separate xs work n → ∃ m, single xs work m ∧ 16 * (m-1) ≤ n := by
-  have count : Discovered.plan.todo.length = 16 := Discovered.counts.2.2.1
-  exact ⟨saving count work,fun _ h => factor (by decide) work h⟩
+    ∀ n, separate xs work n → ∃ m, single xs work m ∧ 16 * (m-1) ≤ n :=
+  ⟨saving (by decide) work,fun _ h => factor (xs := List.range 16) (by decide) work h⟩
 
-theorem submissionCheck (work : Nat → Costs)
-    (ok : ∀ i ∈ Discovered.plan.todo, ∀ k, work i k → resolves i 8)
-    (n) (done : single Discovered.plan.todo work n) :
-    Certified (Ask.prove (∀ m, 0 < m → ∃ j, Collatz.orbit m j = 1)) () :=
-  release (by decide) ok done
-
-theorem sharpCheck : ¬ Saves (separate Discovered.plan.todo (fun _ => exactly 0))
-    (single Discovered.plan.todo (fun _ => exactly 0)) 15 := by
+theorem sharpCheck : ¬ Saves (separate (List.range 16) (fun _ => exactly 0))
+    (single (List.range 16) (fun _ => exactly 0)) 15 := by
   intro h
-  have cheap : separate Discovered.plan.todo (fun _ => exactly 0) 16 :=
+  have cheap : separate (List.range 16) (fun _ => exactly 0) 16 :=
     ⟨fun _ => 0,fun _ _ => rfl,rfl⟩
   obtain ⟨_,⟨_,_,_,_,rfl⟩,le⟩ := h _ cheap
   omega
@@ -343,31 +317,23 @@ theorem emptyCheck : Coverage (Via (fun i => exactly (old i)) (fun _ _ => False)
   rintro ⟨_,_,_,_,_,h,_⟩
   exact h
 
-theorem timeCheck (t b : Nat) :
-    Distance (fun k => Collatz.run (1024*t+227) k = 1) (b+6) ↔
-      Distance (fun k => Collatz.run (16*t+3) k = 1) b :=
-  shift (six t).1 (six t).2
-
 theorem discoveryCheck :
     score prices (tests 0) = 3 ∧ score prices (tests 1) = 1 ∧ score prices (tests 2) = 4 ∧
     choose prices tests = 1 ∧ respond prices (tests 0) false = 2 ∧
     respond prices (tests 1) false = 0 ∧ respond prices (tests 1) true = 1 ∧
     risk prices (tests 1) (fun b => if b then 0 else 1) = 20 := by decide +kernel
-"#,
+"#
     );
     let targets = [
         "savingCheck",
-        "submissionCheck",
         "sharpCheck",
         "rangeCheck",
         "bypassCheck",
         "emptyCheck",
-        "timeCheck",
         "discoveryCheck",
         "ProgressExample.bounds",
-        "ProgressExample.sufficient",
     ];
-    replay::check(&source, &targets.map(String::from))?;
+    replay::check(source, &targets.map(String::from))?;
     Ok(())
 }
 

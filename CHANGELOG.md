@@ -6,6 +6,29 @@ What changed, newest first. Dates are those of the merge.
 
 ## Unreleased
 
+### 2026-12-28
+
+- The Collatz research now has its own repository,
+  [Problema-research](https://github.com/Porismo/Problema-research). It is a full
+  copy of Problema before this change, so all of the following still runs there.
+  - The commands `collatz`, `dependencies` and `history` are gone, with the
+    library modules `problema::collatz`, `problema::dependencies` and
+    `problema::history`.
+  - `orbits` takes only counter systems (`states`, `start` and `edges`). It
+    refuses requests for repeating patterns (`mul` and `add`) and for late first
+    descents (`odd_steps`).
+  - `relate` takes only designs on a `family`. It refuses pairs of histories
+    (`collatz`).
+  - `compress` takes only weighted machines (`states`). It refuses counts of
+    Collatz continuations (`dependencies`).
+  - 19 Lean modules are gone: `Block`, `Collatz`, `Completion`, `Delayed`,
+    `Dependency`, `Exclusion`, `Filters`, `Fork`, `Generalize`, `History`,
+    `Links`, `Packed`, `Pages`, `PowerWindow`, `Precision`, `Prefix`, `Profile`,
+    `Transport` and `Window`. `Orbit` keeps the contract for counter systems. A
+    Lean project that imports the rest can require Problema-research instead.
+  - In a checkout you already have, run `lake clean && lake build`. After
+    `lake build` alone, the old build still lets you import the removed modules.
+
 ### 2026-12-25
 
 - Lean now reads the wording itself. Every certificate that checks fidelity
@@ -83,7 +106,7 @@ What changed, newest first. Dates are those of the merge.
 
 ### 2026-12-22
 
-- Added [history generalization](docs/guide.md#generalize-a-verified-history).
+- Added [history generalization](https://github.com/Porismo/Problema-research/blob/main/docs/guide.md#generalize-a-verified-history).
   Widen matched families, certify minimum observation precision, transport
   witnesses and design arbitrarily long finite chains of reductions.
 
@@ -91,34 +114,37 @@ What changed, newest first. Dates are those of the merge.
   certified remaining cost, sharp comparisons across undisclosed
   continuations and a worst-case ranking of proposed discoveries.
 
-- Added [two-sided history design](docs/guide.md#design-two-histories-together).
+- Added [two-sided history design](https://github.com/Porismo/Problema-research/blob/main/docs/guide.md#design-two-histories-together).
   Generate inverse families with exact step budgets, certified exclusions,
   composable residuals and recursive reductions. Power families include
   direct parameter formulas and bounded counts.
 
-- Added [history design](docs/guide.md#design-a-history) with exact inverse
+- Added [history design](https://github.com/Porismo/Problema-research/blob/main/docs/guide.md#design-a-history) with exact inverse
   parameter classes, nested repetition, and infinite families of positive
   starts that join a prescribed Collatz trajectory.
 
 - Added [matched problem designs](docs/guide.md#design-matched-problems)
   with controlled parameter changes, exact outcome comparisons, boundary
-  and transfer certificates, and pairs of infinite Collatz families.
+  and transfer certificates, and
+  [pairs of infinite Collatz families](https://github.com/Porismo/Problema-research/blob/main/docs/guide.md#design-a-common-history-with-two-first-descent-times).
 
 ### 2026-12-21
 
 - Added [inductive orbit certificates](docs/guide.md#inductive-proofs-for-repeated-processes)
   for counter systems, exact repetition limits, infinite paths and
-  families of arbitrarily late first descents.
+  [families of arbitrarily late first descents](https://github.com/Porismo/Problema-research/blob/main/docs/guide.md#construct-a-family-with-a-late-first-descent).
 
 - Added [certified compression](docs/guide.md#compressing-a-search) for
-  weighted paths and Collatz continuations. It preserves multiplicities,
-  verifies price extrema and recovers original paths by rank.
+  weighted paths and
+  [Collatz continuations](https://github.com/Porismo/Problema-research/blob/main/docs/guide.md#counting-collatz-continuations).
+  It preserves multiplicities, verifies price extrema and recovers original
+  paths by rank.
 
-- Added [ranked dependencies](docs/guide.md#discovering-dependencies) with
+- Added [ranked dependencies](https://github.com/Porismo/Problema-research/blob/main/docs/guide.md#discovering-dependencies) with
   automatic affine lemma discovery, certified follow-up problems,
   composition and optional exhaustive exclusion of alternatives.
 
-- Added [Collatz descent](docs/guide.md#collatz-descent) with exact first
+- Added [Collatz descent](https://github.com/Porismo/Problema-research/blob/main/docs/guide.md#collatz-descent) with exact first
   descents on residue classes, follow-up problems and a uniform bound
   on the fraction of starts still unresolved at a given horizon.
 
