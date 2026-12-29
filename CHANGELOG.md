@@ -11,13 +11,19 @@ What changed, newest first. Dates are those of the merge.
 - The Lean library has one [general language](docs/specification.md#the-general-language)
   for questions with named unknowns. Domains, rules, costs and claims are
   expressions with exact numbers, truth values and labels. A question about other
-  unknowns and the result of any of the 55 mathematical families are values, so
-  they can stand wherever a number can. A cost can be a list of numbers, and an
-  expression can have no value, as in a division by zero.
+  unknowns and the result of any of the 55 mathematical families are values too. A
+  cost can be a list of numbers, and an expression can have no value, as in a
+  division by zero.
+  - A question has a meaning only if it is well-formed: its parts have the right
+    kind, its names do not depend on each other in a circle, and every family can
+    read its arguments. The English text states the rules about missing values.
   - `General.check` settles such a question in one calculation in the kernel, and
     `General.check_correct` proves that its verdict is true.
+  - `General.whole` is one meaning for every question, general or not. `Posed` says
+    in a certificate that both of its texts have this meaning.
   - `Agree.agreement` proves that the general language and the earlier reading of
-    named unknowns never disagree.
+    named unknowns never disagree: they have the same solutions and the same correct
+    answers.
   - The commands do not use it yet.
   - The earlier reading refuses `["mod", a, b]` unless `b` is a positive number, as
     the commands always did.

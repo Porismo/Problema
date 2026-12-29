@@ -394,7 +394,8 @@ theorem walk_listed {cs : List Choice} {ps : List Part} {ss : List Step}
     (h : plan cs.length cs ps = some ss) (hc : ∀ c ∈ cs, c.Sound) (hp : ∀ p ∈ ps, p.Sound)
     (nd : (cs.map Choice.name).Nodup) (r : Env) :
     Listed (cs.map Choice.name)
-      (fun x => Row cs (x ++ r) x ∧ ∀ p ∈ ps, p.value (x ++ r) = some (.bit true)) r (walk ss r) := by
+      (fun x => Row cs (x ++ r) x ∧ ∀ p ∈ ps, p.value (x ++ r) = some (.bit true)) r (walk ss r) :=
+        by
   let ns := cs.map Choice.name
   have names := plan_names _ _ _ h
   have mem := mem_walk _ _ _ h hc hp nd r
@@ -441,7 +442,8 @@ theorem walk_listed {cs : List Choice} {ps : List Part} {ss : List Step}
         · rfl
         · next hn => rw [lookup_none fun h => hn ((names n).mpr (nm ▸ h))]
       have hy : arrange (chosen ss) x ++ r ∈ walk ss r := by
-        refine (mem _).mpr ⟨⟨_, rfl, named_arrange x _ has⟩, Holds.agree hc hp agree ⟨fun c hc => ?_, tests⟩⟩
+        refine (mem _).mpr ⟨⟨_, rfl, named_arrange x _ has⟩,
+          Holds.agree hc hp agree ⟨fun c hc => ?_, tests⟩⟩
         obtain ⟨v, hv, hd⟩ := all c hc
         exact ⟨v, by rw [List.lookup_append, hv]; rfl, hd⟩
       refine ⟨_, hy, ?_⟩

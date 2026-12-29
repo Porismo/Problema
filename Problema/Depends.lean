@@ -15,7 +15,8 @@ theorem of_lookup {α β : Type} [BEq α] [LawfulBEq α] {k : α} {v : β} :
     · next e => cases h; exact eq_of_beq e ▸ .head _
     · exact .tail _ (of_lookup h)
 
-theorem values_agree {a b : Env} : (fs : List Fun) → (∀ f ∈ fs, f a = f b) → values fs a = values fs b
+theorem values_agree {a b : Env} : (fs : List Fun) → (∀ f ∈ fs, f a = f b) →
+    values fs a = values fs b
   | [], _ => rfl
   | f :: fs, h => by
     rw [values, values, h f (.head _), values_agree fs fun g hg => h g (.tail _ hg)]
@@ -161,7 +162,8 @@ theorem Agree.entries {es : Items} {a b : Env} (h : Agree (mentions (.list es)) 
 
 /-- The operations whose first argument does not declare names. -/
 theorem plain_agree {w : Nat} (x : Data) {xs : Items} {f : Fun}
-    (h : operation library w (.cons x xs) = some f) (hx : ∀ ds, x ≠ .object ds) {a b : Env} (e : Agree (mentioned (.cons x xs)) a b)
+    (h : operation library w (.cons x xs) = some f) (hx : ∀ ds, x ≠ .object ds) {a b : Env}
+      (e : Agree (mentioned (.cons x xs)) a b)
     (one : ∀ {f}, term library x = some f → Agree (mentions x) a b → f a = f b)
     (many : ∀ {fs}, terms library xs = some fs → Agree (mentioned xs) a b → ∀ f ∈ fs, f a = f b)
     (row : ∀ es, x = .list es → ∀ {fs}, terms library es = some fs → Agree (mentioned es) a b →

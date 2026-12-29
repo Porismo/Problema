@@ -41,7 +41,8 @@ theorem calculate_none {whole exact} {a b : Value} (h : a.rational = none) :
 
 /-! ### The only value -/
 
-theorem the_eq {p : Value → Prop} {v : Value} (h : p v) (u : ∀ w, p w → w = v) : the p = some v := by
+theorem the_eq {p : Value → Prop} {v : Value} (h : p v) (u : ∀ w, p w → w = v) : the p = some v :=
+  by
   have e : ∃ v, p v ∧ ∀ w, p w → w = v := ⟨v, h, u⟩
   rw [the, dite_eq_left e]
   exact congrArg some (u _ e.choose_spec.1)
@@ -193,12 +194,14 @@ theorem total_perm {op : Rat → Rat → Rat} (swap : ∀ a b c, op (op a b) c =
 
 /-- A list of solutions, with the values of an expression at them. -/
 theorem Listed.observe {ns : List Nat} {s : Env → Prop} {r : Env} {ys : List Env}
-    (h : Listed ns s r ys) {e : Fun} (he : ∀ a b : Env, (∀ n, a.lookup n = b.lookup n) → e a = e b) :
+    (h : Listed ns s r ys) {e : Fun} (he : ∀ a b : Env, (∀ n, a.lookup n = b.lookup n) →
+      e a = e b) :
     (ys.map (arrange ns)).map (fun x => e (x ++ r)) = ys.map e := by
   rw [List.map_map]
   exact List.map_congr_left fun y hy => he _ _ (h.same y hy)
 
-theorem combined {op : Rat → Rat → Rat} (swap : ∀ a b c, op (op a b) c = op (op a c) b) {start : Rat}
+theorem combined {op : Rat → Rat → Rat} (swap : ∀ a b c, op (op a b) c = op (op a c) b)
+    {start : Rat}
     {whole : Int → Int → Int} (same : ∀ i j : Int, ((whole i j : Int) : Rat) = op i j)
     {s : Env → Prop} {e : Fun} {xs : List Env} (h : Complete s xs) :
     the (Combined op start s e) = fold (calculate whole op) (.number start) (xs.map e) := by
@@ -428,7 +431,8 @@ def compute (w : Nat) : Items → Option Fun
   | .cons x xs =>
     if w = w!"table" then
       match x, xs with
-      | .list es, .cons (.list rs) .nil => (runs es).bind fun fs => (rows rs).map fun rs => table fs rs
+      | .list es, .cons (.list rs) .nil => (runs es).bind fun fs => (rows rs).map fun rs =>
+          table fs rs
       | _, _ => none
     else
       match operators.lookup w with
@@ -459,7 +463,8 @@ def pool : Data → Option (Env → List Value)
       | [a, b] => some fun r => span (a r) (b r)
       | _ => none
     else if n = w!"from" then
-      (source library xs).bind fun (f, ys) => (results f.run ys).map fun vs r => once ((vs r).getD [])
+      (source library xs).bind fun (f, ys) => (results f.run ys).map fun vs r => once
+        ((vs r).getD [])
     else none
   | _ => none
 
@@ -525,14 +530,16 @@ theorem reckon_correct {w : Nat} {cs : List Choice} {ps : List Part} {es : List 
     (h : reckon w cs ps es = some f) (hc : ∀ c ∈ cs, c.Sound) (hp : ∀ p ∈ ps, p.Sound) {rule : Fun}
     (hr : ∀ y, rule y = some (.bit true) ↔ ∀ p ∈ ps, p.value y = some (.bit true))
     (he : ∀ e ∈ es, ∀ a b : Env, (∀ n, a.lookup n = b.lookup n) → e a = e b)
-    {row : Env → Env → Prop} (hrow : ∀ r x, row r x ↔ Row cs r x) : ask w row (rule :: es) = some f := by
+    {row : Env → Env → Prop} (hrow : ∀ r x, row r x ↔ Row cs r x) : ask w row
+      (rule :: es) = some f := by
   unfold reckon at h
   split at h
   · next nd =>
     obtain ⟨ss, plan, h⟩ := Option.bind_eq_some_iff.mp h
     have listed : ∀ r, Listed (cs.map Choice.name) (solutions row rule r) r (walk ss r) := by
       intro r
-      have : solutions row rule r = fun x => Row cs (x ++ r) x ∧ ∀ p ∈ ps, p.value (x ++ r) = some (.bit true) := by
+      have : solutions row rule r = fun x => Row cs (x ++ r) x ∧ ∀ p ∈ ps, p.value (x ++ r) = some
+        (.bit true) := by
         funext x
         exact propext (and_congr (hrow _ _) (hr _))
       exact this ▸ walk_listed plan hc hp nd r
@@ -557,11 +564,13 @@ theorem chain_both : (fs : List Fun) → {f : Fun} → chain both fs = some f �
   | [_], _, h, _ => by simp [chain] at h
   | f :: g :: fs, _, h, y => by
     cases h
-    have both_iff : ∀ a b, both a b = some (.bit true) ↔ a = some (.bit true) ∧ b = some (.bit true) := by
+    have both_iff : ∀ a b, both a b = some (.bit true) ↔ a = some (.bit true) ∧ b = some
+      (.bit true) := by
       intro a b
       unfold both
       split <;> simp_all
-    have : ∀ (gs : List Fun) (f : Fun), gs.foldl (fun f g r => both (f r) (g r)) f y = some (.bit true) ↔
+    have : ∀ (gs : List Fun) (f : Fun), gs.foldl (fun f g r => both (f r) (g r)) f y = some
+      (.bit true) ↔
         f y = some (.bit true) ∧ ∀ g ∈ gs, g y = some (.bit true) := by
       intro gs
       induction gs with
@@ -784,7 +793,8 @@ theorem pool_correct : (d : Data) → {vs : Env → List Value} → pool library
         obtain ⟨⟨F, ys⟩, hs, h⟩ := Option.bind_eq_some_iff.mp h
         obtain ⟨vs, hv, rfl⟩ := Option.map_eq_some_iff.mp h
         rw [hs]
-        refine ⟨_, by rw [Option.bind_some]; dsimp only; rw [F.exact, hv]; rfl, fun r v => ?_, fun r => nodup_once _, fun a b e => ?_⟩
+        refine ⟨_, by rw [Option.bind_some]; dsimp only; rw [F.exact, hv]; rfl, fun r v => ?_,
+          fun r => nodup_once _, fun a b e => ?_⟩
         · rw [mem_once]
           cases e : vs r <;> simp [e]
         · rw [mentions, mentionedIn, mentionedIn] at e

@@ -3,12 +3,12 @@ import Problema.Posed
 The dictionary has its own reading for named unknowns with finite domains. It knows integers,
 truth values and labels only, and its certificates are shorter. This file proves that it says
 the same as the general language wherever both can read a question: the rows have the same
-values, and the same answers are correct.
+values, the same rows are solutions and the same answers are correct.
 -/
 
 namespace Problema.Agree
 open Reading (Kind Entry Choice Row)
-open General hiding Choice Row
+open General hiding Choice Row Kind Entry kinds
 
 /-- The dictionary for questions without parameters. -/
 local instance plain : Parameters := ⟨[]⟩
@@ -1122,7 +1122,8 @@ abbrev places (as : List Choice) : List (Nat × Entry (Row (kinds as))) :=
   Reading.coordinates (as.map (·.name)) (kinds as) fun r => r
 
 /-- The dictionary and the general language ask the same question, if both can read it. The
-names have the same values in the rows of both, and the same answers are correct. -/
+names have the same values in the rows of both, the same rows are solutions, and the same
+answers are correct. The question has no parameters. -/
 theorem agreement {ds : Fields} {rule : Data} {a : Request} {R : Reference}
     {n : Meaning Env (Reply a)}
     (old : Reading.domains ⟨.named ds, rule, a⟩ = some R)
@@ -1130,7 +1131,8 @@ theorem agreement {ds : Fields} {rule : Data} {a : Request} {R : Reference}
     ∃ (ks : List Kind) (m : Meaning (Row ks) (Replies (Row ks) a)),
       R = ⟨Row ks, Replies (Row ks) a, m⟩ ∧
       Single (Written (Fields.names ds) ks) ∧ Matches
-        (Written (Fields.names ds) ks) m.inScope n.inScope ∧
+        (Written (Fields.names ds) ks) m.inScope n.inScope ∧ Matches
+        (Written (Fields.names ds) ks) m.feasible n.feasible ∧
       (m.problem.coherent ↔ n.problem.coherent) ∧
       ∀ x y, Answers (Written (Fields.names ds) ks) a x y →
         (m.problem.valid x ↔ n.problem.valid y) := by
@@ -1188,21 +1190,21 @@ theorem agreement {ds : Fields} {rule : Data} {a : Request} {R : Reference}
   cases a with
   | one =>
     cases old; cases new
-    exact ⟨_, _, rfl, single, rows, both.exists_iff, fun _ _ s => both.iff s⟩
+    exact ⟨_, _, rfl, single, rows, both, both.exists_iff, fun _ _ s => both.iff s⟩
   | unique =>
     cases old; cases new
-    exact ⟨_, _, rfl, single, rows, both.unique_iff single, fun _ _ s => both.iff s⟩
+    exact ⟨_, _, rfl, single, rows, both, both.unique_iff single, fun _ _ s => both.iff s⟩
   | all =>
     cases old; cases new
-    exact ⟨_, _, rfl, single, rows, Iff.rfl, fun _ _ ⟨h, h'⟩ => all_iff single both h h'⟩
+    exact ⟨_, _, rfl, single, rows, both, Iff.rfl, fun _ _ ⟨h, h'⟩ => all_iff single both h h'⟩
   | count =>
     cases old; cases new
-    refine ⟨_, _, rfl, single, rows, Iff.rfl, fun c _ h => ?_⟩
+    refine ⟨_, _, rfl, single, rows, both, Iff.rfl, fun c _ h => ?_⟩
     cases h
     exact (both.reduction single).count_iff c
   | classify =>
     cases old; cases new
-    refine ⟨_, _, rfl, single, rows, Iff.rfl, fun t _ h => ?_⟩
+    refine ⟨_, _, rfl, single, rows, both, Iff.rfl, fun t _ h => ?_⟩
     cases h
     refine (classify_iff (l := l) (fun x h => hl x h.1) t).trans ?_
     exact exists_congr fun c => and_congr_left fun _ => (both.reduction single).count_iff c
@@ -1211,7 +1213,7 @@ theorem agreement {ds : Fields} {rule : Data} {a : Request} {R : Reference}
     obtain ⟨F, hF, new⟩ := Option.map_eq_some_iff.mp new
     cases old; cases new
     have best := (able hc hF).least (order hc hF)
-    exact ⟨_, _, rfl, single, rows, best.exists_iff, fun _ _ s => best.iff s⟩
+    exact ⟨_, _, rfl, single, rows, able hc hF, best.exists_iff, fun _ _ s => best.iff s⟩
   | max c =>
     obtain ⟨g, hc, old⟩ := Option.map_eq_some_iff.mp old
     obtain ⟨F, hF, new⟩ := Option.map_eq_some_iff.mp new
@@ -1220,7 +1222,7 @@ theorem agreement {ds : Fields} {rule : Data} {a : Request} {R : Reference}
     have left := Ask.greatest_iff (fun x => Reading.within as x ∧ p x = true) g
     have right := Ask.greatest_iff (fun y => row y y ∧ f y = some (.bit true) ∧ (F y).isSome = true)
       fun y => (F y).getD []
-    exact ⟨_, _, rfl, single, rows, (exists_congr left).trans
+    exact ⟨_, _, rfl, single, rows, able hc hF, (exists_congr left).trans
       (best.exists_iff.trans (exists_congr right).symm),
       fun x y s => (left x).trans ((best.iff (show Written _ _ x y from s)).trans (right y).symm)⟩
   | prove c =>
@@ -1230,6 +1232,6 @@ theorem agreement {ds : Fields} {rule : Data} {a : Request} {R : Reference}
     obtain ⟨F, hF, new⟩ := Option.map_eq_some_iff.mp new
     cases old; cases new
     have claim := both.forall_iff (test hk hg hF)
-    exact ⟨_, _, rfl, single, rows, claim, fun _ _ _ => claim⟩
+    exact ⟨_, _, rfl, single, rows, both, claim, fun _ _ _ => claim⟩
 
 end Problema.Agree

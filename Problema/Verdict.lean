@@ -60,7 +60,10 @@ def fits : Fields → Option (Env → Env → Bool)
     | (m, v) :: y => Nat.beq m n && d r v && row r y
     | [] => false
 
-/-! ### Solutions -/
+/-! ### Solutions
+
+`hints` are rows that settle something without a search. They count only if each of them
+is what it has to be: a certificate shows them to its reader. -/
 
 /-- A test for solutions, and all of them if they can be listed. The names in a listed row
 can have another order. -/
@@ -72,7 +75,8 @@ def space (ds : Fields) (rule : Data) : Option Space :=
   (fits library ds).bind fun row => (run library rule).map fun f => {
     test := fun x => row x x && yes (f x)
     found := (choices library ds).bind fun cs =>
-      (plan cs.length cs ((split library rule).getD [⟨mentions rule, f⟩])).map fun ss => walk ss [] }
+      (plan cs.length cs ((split library rule).getD [⟨mentions rule, f⟩])).map fun ss => walk ss
+        [] }
 
 namespace Space
 variable (s : Space)
@@ -87,49 +91,68 @@ def covers : Option Env → Option Bool
   | some w => some (s.test w)
   | none => s.found.map List.isEmpty
 
-/-- There is a solution. -/
-def any (hints : List Env) : Option Bool :=
-  if hints.any s.test then some true else s.found.map fun ys => !ys.isEmpty
+/-- There is a solution, such as the one in `hints`. -/
+def any : List Env → Option Bool
+  | [] => s.found.map fun ys => !ys.isEmpty
+  | [x] => if s.test x then some true else none
+  | _ => none
+
+/-- Two different solutions. -/
+def two (x y : Env) : Bool := s.test x && s.test y && decide (x ≠ y)
 
 /-- There is exactly one solution. Two different ones in `hints` refute it. -/
-def single (hints : List Env) : Option Bool :=
-  match hints with
-  | [x, y] => if s.test x && s.test y && decide (x ≠ y) then some false else none
-  | _ => s.found.map fun
+def single : List Env → Option Bool
+  | [] => s.found.map fun
     | [_] => true
     | _ => false
+  | [x, y] => if s.two x y then some false else none
+  | _ => none
 
 /-- The list has all solutions, in the order of the search, and nothing else. A row in
 `hints` that is only a solution or only in the list refutes it. -/
-def lists (ns : List Nat) (hints xs : List Env) : Option Bool :=
-  if hints.any fun x => s.test x != decide (x ∈ xs) then some false
-  else s.found.bind fun ys => if ys.map (arrange ns) = xs then some true else none
+def lists (ns : List Nat) (xs : List Env) : List Env → Option Bool
+  | [] => s.found.bind fun ys => if ys.map (arrange ns) = xs then some true else none
+  | [x] => if s.test x != decide (x ∈ xs) then some false else none
+  | _ => none
 
 /-- There are exactly this many solutions. -/
 def count (n : Option Nat) : Option Bool :=
   s.found.bind fun ys => if n = some (size 0 ys) then some true else none
 
-/-- The number of solutions is of this kind. -/
-def shape (t : Ask.Shape) : Option Bool :=
-  s.found.bind fun ys =>
-    match ys, t with
-    | [], .empty | [_], .singleton | _ :: _ :: _, .boundedMany => some true
-    | _, _ => none
+/-- Whether `hints` is empty or has two different solutions. -/
+def pair : List Env → Bool
+  | [] => true
+  | [x, y] => s.two x y
+  | _ => false
 
-/-- `x` is a solution, and no other solution has a better cost. A row in `hints` can refute it. -/
+/-- The number of solutions is of this kind. -/
+def shape (t : Ask.Shape) (hints : List Env) : Option Bool :=
+  if s.pair hints then
+    s.found.bind fun ys =>
+      match ys, t with
+      | [], .empty | [_], .singleton | _ :: _ :: _, .boundedMany => some true
+      | _, _ => none
+  else none
+
+/-- `x` is a solution, and no other solution has a better cost. A row in `hints` with a
+better cost refutes it. -/
 def best (le : List Rat → List Rat → Bool) (c : Env → Option (List Rat)) (hints : List Env)
     (x : Env) : Option Bool :=
   match c x with
   | none => some false
   | some v =>
     let fine (y : Env) := match c y with | some w => le v w | none => true
-    if !s.test x || hints.any fun y => s.test y && !fine y then some false
-    else s.found.map fun ys => ys.all fine
+    if !s.test x then some false else
+    match hints with
+    | [] => s.found.map fun ys => ys.all fine
+    | [y] => if s.test y && !fine y then some false else none
+    | _ => none
 
-/-- The claim is true at every solution. A row in `hints` can refute it. -/
-def always (hints : List Env) (f : Fun) : Option Bool :=
-  if hints.any fun x => s.test x && !yes (f x) then some false
-  else s.found.map fun ys => ys.all fun y => yes (f y)
+/-- The claim is true at every solution. A solution in `hints` at which it is not refutes it. -/
+def always (f : Fun) : List Env → Option Bool
+  | [] => s.found.map fun ys => ys.all fun y => yes (f y)
+  | [x] => if s.test x && !yes (f x) then some false else none
+  | _ => none
 
 end Space
 
@@ -161,23 +184,32 @@ def judge (ns : List Nat) (s : Space) (w : Option Env) (hints : List Env) :
     (a : Request) → Option (Answer a) → Option Verdict
   | .one, a => some ⟨s.covers w, s.any hints, a.map s.test⟩
   | .unique, a => some ⟨s.covers w, s.single hints, a.map s.test⟩
-  | .all, a => some ⟨s.covers w, some true, a.bind (s.lists ns hints)⟩
+  | .all, a => some ⟨s.covers w, some true, a.bind fun xs => s.lists ns xs hints⟩
   | .count, a => some ⟨s.covers w, some true, a.bind s.count⟩
-  | .classify, a => some ⟨s.covers w, some true, a.bind s.shape⟩
+  | .classify, a => some ⟨s.covers w, some true, a.bind fun t => s.shape t hints⟩
   | .min c, a => (price library c).map fun c => optimum s (fun v w => decide (v ≤ w)) c w hints a
   | .max c, a => (price library c).map fun c => optimum s (fun v w => decide (w ≤ v)) c w hints a
   | .prove c, a => (run library c).map fun f =>
-    match s.always hints f with
+    match s.always f hints with
     | some b => ⟨s.covers w, some b, a.map fun _ => b⟩
     | none => ⟨s.covers w, none, none⟩
 
+/-- A family can read its arguments at some row in `samples`. -/
+def readable (samples : List Env) : Data → Bool
+  | .list (.cons (.word w) xs) =>
+    (mentioned xs).isEmpty || (family library w).any fun f =>
+      samples.any fun r => ((fills r xs).bind f.run).isSome
+  | _ => false
+
 /-- Settle a question: test the witness, find out whether there is an answer and check the
-given one. `hints` are rows that decide something without a search. -/
-def check (q : Statement) (w : Option Env) (a : Option (Answer q.request)) (hints : List Env) :
-    Option Verdict :=
+given one. For each family with names in its arguments, `samples` has a row that makes them
+readable. -/
+def check (samples : List Env) (q : Statement) (w : Option Env) (a : Option (Answer q.request))
+    (hints : List Env) : Option Verdict :=
   match q.scope with
   | .named ds =>
-    if declared ds q.rule q.request then
+    if declared ds q.rule q.request && (used ds q.rule q.request).all
+      (readable library samples) then
       (space library ds q.rule).bind fun s => judge library (Fields.names ds) s w hints q.request a
     else none
   | _ => none
@@ -347,7 +379,8 @@ theorem Exact.only {α : Type} {c : Env → Option α} (e : s.Exact ns p)
   refine ⟨fun x => by simp only [Space.only, Bool.and_eq_true, e.test], fun zs h => ?_⟩
   obtain ⟨ys, hy, rfl⟩ := Option.map_eq_some_iff.mp h
   have l := e.found ys hy
-  refine ⟨l.once.sublist (List.filter_sublist.map _), fun x => ?_, fun y m => l.same y (List.mem_filter.mp m).1⟩
+  refine ⟨l.once.sublist (List.filter_sublist.map _), fun x => ?_, fun y m => l.same y
+    (List.mem_filter.mp m).1⟩
   rw [← l.mem]
   simp only [List.mem_map, List.mem_filter]
   constructor
@@ -366,23 +399,19 @@ theorem Exact.covers (e : s.Exact ns p) (w : Option Env) : Tells (s.covers w) (C
 theorem Exact.any (e : s.Exact ns p) (hints : List Env) : Tells (s.any hints) (∃ x, p x) := by
   unfold Space.any
   split
-  · next h =>
-    obtain ⟨x, -, hx⟩ := List.any_eq_true.mp h
-    exact .some ⟨fun _ => rfl, fun _ => ⟨x, (e.test x).mp hx⟩⟩
   · intro c h
     obtain ⟨ys, hy, rfl⟩ := Option.map_eq_some_iff.mp h
     rw [(e.found ys hy).nonempty, Bool.not_eq_true']
+  · next x =>
+    split
+    · next h => exact .some ⟨fun _ => rfl, fun _ => ⟨x, (e.test x).mp h⟩⟩
+    · exact .none
+  · exact .none
 
 theorem Exact.single (e : s.Exact ns p) (hints : List Env) :
     Tells (s.single hints) (∃ x, p x ∧ ∀ y, p y → y = x) := by
   unfold Space.single
   split
-  · next x y =>
-    split
-    · next h =>
-      simp only [Bool.and_eq_true, decide_eq_true_iff, e.test] at h
-      refine .some ⟨fun ⟨z, _, only⟩ => absurd ((only x h.1.1).trans (only y h.1.2).symm) h.2, nofun⟩
-    · exact .none
   · intro c h
     obtain ⟨ys, hy, rfl⟩ := Option.map_eq_some_iff.mp h
     have l := e.found ys hy
@@ -393,17 +422,19 @@ theorem Exact.single (e : s.Exact ns p) (hints : List Env) :
     | [] => simp
     | [_] => simp
     | _ :: _ :: _ => simp
+  · next x y =>
+    split
+    · next h =>
+      simp only [two, Bool.and_eq_true, decide_eq_true_iff, e.test] at h
+      refine .some ⟨fun ⟨z, _, only⟩ => absurd ((only x h.1.1).trans (only y h.1.2).symm) h.2,
+        nofun⟩
+    · exact .none
+  · exact .none
 
-theorem Exact.lists (e : s.Exact ns p) (hints xs : List Env) :
-    Tells (s.lists ns hints xs) (∀ x, List.Mem x xs ↔ p x) := by
+theorem Exact.lists (e : s.Exact ns p) (xs hints : List Env) :
+    Tells (s.lists ns xs hints) (∀ x, List.Mem x xs ↔ p x) := by
   unfold Space.lists
   split
-  · next h =>
-    obtain ⟨x, -, hx⟩ := List.any_eq_true.mp h
-    refine .some ⟨fun all => ?_, nofun⟩
-    have : s.test x = decide (x ∈ xs) := by
-      rw [Bool.eq_iff_iff, decide_eq_true_iff, e.test]; exact (all x).symm
-    simp [this] at hx
   · intro c h
     obtain ⟨ys, hy, h⟩ := Option.bind_eq_some_iff.mp h
     split at h
@@ -411,8 +442,18 @@ theorem Exact.lists (e : s.Exact ns p) (hints xs : List Env) :
       cases h
       exact ⟨fun _ => rfl, fun _ x => eq ▸ (e.found ys hy).mem x⟩
     · contradiction
+  · next x =>
+    split
+    · next hx =>
+      refine .some ⟨fun all => ?_, nofun⟩
+      have : s.test x = decide (x ∈ xs) := by
+        rw [Bool.eq_iff_iff, decide_eq_true_iff, e.test]; exact (all x).symm
+      simp [this] at hx
+    · exact .none
+  · exact .none
 
-theorem Exact.count (e : s.Exact ns p) (n : Option Nat) : Tells (s.count n) ((Ask.count p).valid n) := by
+theorem Exact.count (e : s.Exact ns p) (n : Option Nat) : Tells (s.count n)
+    ((Ask.count p).valid n) := by
   intro c h
   obtain ⟨ys, hy, h⟩ := Option.bind_eq_some_iff.mp h
   split at h
@@ -423,8 +464,11 @@ theorem Exact.count (e : s.Exact ns p) (n : Option Nat) : Tells (s.count n) ((As
     exact (e.found ys hy).domain.count _ rfl
   · contradiction
 
-theorem Exact.shape (e : s.Exact ns p) (t : Ask.Shape) :
-    Tells (s.shape t) ((classifySize p).valid t) := by
+theorem Exact.shape (e : s.Exact ns p) (t : Ask.Shape) (hints : List Env) :
+    Tells (s.shape t hints) ((classifySize p).valid t) := by
+  unfold Space.shape
+  split
+  case isFalse => exact .none
   intro c h
   obtain ⟨ys, hy, h⟩ := Option.bind_eq_some_iff.mp h
   have n := (e.found ys hy).domain.count _ rfl
@@ -437,7 +481,8 @@ theorem Exact.shape (e : s.Exact ns p) (t : Ask.Shape) :
   · contradiction
 
 /-- The relation between two costs that `le` decides, at solutions that have a cost. -/
-theorem Exact.best (e : s.Exact ns p) {le : List Rat → List Rat → Bool} {c : Env → Option (List Rat)}
+theorem Exact.best (e : s.Exact ns p) {le : List Rat → List Rat → Bool}
+    {c : Env → Option (List Rat)}
     (hc : ∀ a b : Env, (∀ n, a.lookup n = b.lookup n) → c a = c b) (hints : List Env) (x : Env) :
     Tells (s.best le c hints x) ((p x ∧ (c x).isSome) ∧ ∀ y, p y ∧ (c y).isSome →
       le ((c x).getD []) ((c y).getD []) = true) := by
@@ -451,39 +496,39 @@ theorem Exact.best (e : s.Exact ns p) {le : List Rat → List Rat → Bool} {c :
     dsimp only
     split
     · next bad =>
-      refine .some ⟨fun ⟨ok, all⟩ => ?_, nofun⟩
-      rw [Bool.or_eq_true, Bool.not_eq_true', ← Bool.not_eq_true, e.test] at bad
-      rcases bad with bad | bad
-      · exact absurd ok.1 bad
-      · obtain ⟨y, -, hy⟩ := List.any_eq_true.mp bad
-        rw [Bool.and_eq_true, Bool.not_eq_true', ← Bool.not_eq_true, fine, e.test] at hy
-        exact absurd (fun k => by have := all y ⟨hy.1, k⟩; rwa [h] at this) hy.2
+      rw [Bool.not_eq_true', ← Bool.not_eq_true, e.test] at bad
+      exact .some ⟨fun ⟨ok, _⟩ => absurd ok.1 bad, nofun⟩
     · next good =>
-      rw [Bool.or_eq_true, not_or, Bool.not_eq_true', Bool.not_eq_false, e.test] at good
-      intro b hb
-      obtain ⟨ys, hy, rfl⟩ := Option.map_eq_some_iff.mp hb
-      have l := e.found ys hy
-      rw [List.all_eq_true]
-      simp only [fine, h, Option.isSome_some, and_true, good.1, true_and, Option.getD_some]
-      constructor
-      · intro all y m k
-        have := l.entry hc m
-        have := all (arrange ns y) ⟨(l.mem _).mp (List.mem_map_of_mem m), by rwa [this]⟩
-        rwa [l.entry hc m] at this
-      · rintro all x ⟨hx, k⟩
-        obtain ⟨y, m, rfl⟩ := List.mem_map.mp ((l.mem x).mpr hx)
-        rw [l.entry hc m] at k ⊢
-        exact all y m k
+      rw [Bool.not_eq_true', Bool.not_eq_false, e.test] at good
+      split
+      · intro b hb
+        obtain ⟨ys, hy, rfl⟩ := Option.map_eq_some_iff.mp hb
+        have l := e.found ys hy
+        rw [List.all_eq_true]
+        simp only [fine, h, Option.isSome_some, and_true, good, true_and, Option.getD_some]
+        constructor
+        · intro all y m k
+          have := l.entry hc m
+          have := all (arrange ns y) ⟨(l.mem _).mp (List.mem_map_of_mem m), by rwa [this]⟩
+          rwa [l.entry hc m] at this
+        · rintro all x ⟨hx, k⟩
+          obtain ⟨y, m, rfl⟩ := List.mem_map.mp ((l.mem x).mpr hx)
+          rw [l.entry hc m] at k ⊢
+          exact all y m k
+      · next y =>
+        split
+        · next hy =>
+          rw [Bool.and_eq_true, Bool.not_eq_true', ← Bool.not_eq_true, fine, e.test] at hy
+          exact .some ⟨fun ⟨_, all⟩ =>
+            absurd (fun k => by have := all y ⟨hy.1, k⟩; rwa [h] at this) hy.2, nofun⟩
+        · exact .none
+      · exact .none
 
 theorem Exact.always (e : s.Exact ns p) (hints : List Env) {f : Fun}
     (hf : ∀ a b : Env, (∀ n, a.lookup n = b.lookup n) → f a = f b) :
-    Tells (s.always hints f) (∀ x, p x → f x = some (.bit true)) := by
+    Tells (s.always f hints) (∀ x, p x → f x = some (.bit true)) := by
   unfold Space.always
   split
-  · next h =>
-    obtain ⟨x, -, hx⟩ := List.any_eq_true.mp h
-    rw [Bool.and_eq_true, Bool.not_eq_true', ← Bool.not_eq_true, yes_iff, e.test] at hx
-    exact .some ⟨fun all => absurd (all x hx.1) hx.2, nofun⟩
   · intro b hb
     obtain ⟨ys, hy, rfl⟩ := Option.map_eq_some_iff.mp hb
     have l := e.found ys hy
@@ -497,6 +542,13 @@ theorem Exact.always (e : s.Exact ns p) (hints : List Env) {f : Fun}
       obtain ⟨y, m, rfl⟩ := List.mem_map.mp ((l.mem x).mpr hx)
       rw [l.entry hf m]
       exact all y m
+  · next x =>
+    split
+    · next hx =>
+      rw [Bool.and_eq_true, Bool.not_eq_true', ← Bool.not_eq_true, yes_iff, e.test] at hx
+      exact .some ⟨fun all => absurd (all x hx.1) hx.2, nofun⟩
+    · exact .none
+  · exact .none
 
 end Space
 
@@ -590,14 +642,13 @@ theorem optimum_correct {s : Space} {ns : List Nat} {p : Env → Prop} (e : s.Ex
   · refine ⟨only.covers w, fun b hb => ?_, fun x hx => ?_⟩
     · refine Iff.trans ?_ (only.any [] b hb)
       refine ⟨fun h => ((hP q).mp h).elim fun x hx => ⟨x, ((valid q x).mp hx).1⟩, fun h => ?_⟩
-      unfold Space.any at hb
-      rw [ite_eq_right (by simp)] at hb
       obtain ⟨ys, hy, -⟩ := Option.map_eq_some_iff.mp hb
       exact exist (only.found ys hy).domain h
     · subst hx; exact right x
 
 theorem judge_correct {s : Space} {ns : List Nat} {row : Env → Prop} {rule : Fun}
-    (e : s.Exact ns fun x => row x ∧ rule x = some (.bit true)) {w : Option Env} {hints : List Env} :
+    (e : s.Exact ns fun x => row x ∧ rule x = some (.bit true)) {w : Option Env}
+      {hints : List Env} :
     (r : Request) → {a : Option (Answer r)} → {v : Verdict} →
     judge library ns s w hints r a = some v →
     ∃ m, request library row (fun x => rule x = some (.bit true)) r = some m ∧
@@ -617,7 +668,7 @@ theorem judge_correct {s : Space} {ns : List Nat} {row : Env → Prop} {rule : F
     cases h
     refine ⟨_, rfl, e.covers w, .some ⟨fun _ => rfl, fun _ => trivial⟩, ?_⟩
     rintro b rfl
-    exact e.lists hints b
+    exact e.lists b hints
   | .count, a, _, h => by
     cases h
     refine ⟨_, rfl, e.covers w, .some ⟨fun _ => rfl, fun _ => trivial⟩, ?_⟩
@@ -627,12 +678,13 @@ theorem judge_correct {s : Space} {ns : List Nat} {row : Env → Prop} {rule : F
     cases h
     refine ⟨_, rfl, e.covers w, .some ⟨fun _ => rfl, fun _ => trivial⟩, ?_⟩
     rintro b rfl
-    exact e.shape b
+    exact e.shape b hints
   | .min d, a, _, h => by
     obtain ⟨c, hc, rfl⟩ := Option.map_eq_some_iff.mp h
     obtain ⟨hc, same⟩ := price_correct hc
     refine ⟨_, by rw [request, hc]; rfl, ?_⟩
-    have := optimum_correct e (le := fun v w => decide (v ≤ w)) same (w := w) (hints := hints) (a := a)
+    have := optimum_correct e (le := fun v w => decide (v ≤ w)) same (w := w) (hints := hints)
+      (a := a)
       (fun q => Ask.optimize q fun x => (c x).getD []) (fun _ => Iff.rfl)
       (fun q x => and_congr_right fun _ => forall_congr' fun y => imp_congr_right fun _ =>
         decide_eq_true_iff.symm) (fun d => least_exists d _)
@@ -642,7 +694,8 @@ theorem judge_correct {s : Space} {ns : List Nat} {row : Env → Prop} {rule : F
     obtain ⟨c, hc, rfl⟩ := Option.map_eq_some_iff.mp h
     obtain ⟨hc, same⟩ := price_correct hc
     refine ⟨_, by rw [request, hc]; rfl, ?_⟩
-    have := optimum_correct e (le := fun v w => decide (w ≤ v)) same (w := w) (hints := hints) (a := a)
+    have := optimum_correct e (le := fun v w => decide (w ≤ v)) same (w := w) (hints := hints)
+      (a := a)
       (fun q => Ask.greatest q fun x => (c x).getD []) (fun _ => Iff.rfl)
       (fun q x => (Ask.greatest_iff _ _ _).trans <| and_congr_right fun _ => forall_congr' fun y =>
         imp_congr_right fun _ => decide_eq_true_iff.symm) (fun d => greatest_exists d _)
@@ -660,9 +713,40 @@ theorem judge_correct {s : Space} {ns : List Nat} {row : Env → Prop} {rule : F
       exact .some (ok b hb)
     · exact ⟨e.covers w, .none, fun _ _ => .none⟩
 
+theorem readable_correct {samples : List Env} {c : Data} (h : readable library samples c = true) :
+    Readable library c := by
+  unfold readable at h
+  unfold Readable
+  split at h
+  · rcases Bool.or_eq_true _ _ |>.mp h with h | h
+    · exact .inl (List.isEmpty_iff.mp h)
+    · obtain ⟨f, hf, h⟩ := Option.any_eq_true _ _ |>.mp h
+      obtain ⟨r, -, h⟩ := List.any_eq_true.mp h
+      exact .inr ⟨f, r, hf, by rwa [f.exact]⟩
+  · contradiction
+
+theorem entries_names : (ds : Fields) → (entries ds).map Entry.name = Fields.names ds
+  | .nil => rfl
+  | .cons _ _ ds => by rw [entries, List.map_cons, entries_names ds, Fields.names]
+
+theorem declared_nodup {ds : Fields} {rule : Data} {a : Request} (h : declared ds rule a = true) :
+    (Fields.names ds).Nodup := by
+  unfold declared at h
+  split at h
+  · next s hs =>
+    unfold Scope.open at hs
+    dsimp only at hs
+    split at hs
+    · next new =>
+      rw [entries_names, Scope.new, Bool.and_eq_true] at new
+      exact distinct_nodup new.1
+    · contradiction
+  · contradiction
+
 /-- Everything that `check` settles is true of the meaning of the question. -/
-theorem check_correct {q : Statement} {w : Option Env} {a : Option (Answer q.request)}
-    {hints : List Env} {v : Verdict} (h : check library q w a hints = some v) :
+theorem check_correct {samples : List Env} {q : Statement} {w : Option Env}
+    {a : Option (Answer q.request)} {hints : List Env} {v : Verdict}
+    (h : check library samples q w a hints = some v) :
     ∃ m, meaning library q = some m ∧ Tells v.covered (Coverage m.feasible w) ∧
       Tells v.coherent m.problem.coherent ∧
       ∀ b, a = some b → Tells v.valid (m.problem.valid b.means) := by
@@ -672,13 +756,11 @@ theorem check_correct {q : Statement} {w : Option Env} {a : Option (Answer q.req
   · next ds hs =>
     split at h
     · next ok =>
+      rw [Bool.and_eq_true, List.all_eq_true] at ok
       simp only [hs]
-      rw [ite_eq_left ok]
+      rw [ite_eq_left ⟨ok.1, fun c hc => readable_correct (ok.2 c hc)⟩]
       obtain ⟨s, hs, h⟩ := Option.bind_eq_some_iff.mp h
-      have nd : (Fields.names ds).Nodup := by
-        unfold declared at ok
-        simp only [Bool.and_eq_true] at ok
-        exact distinct_nodup ok.1.1.1
+      have nd := declared_nodup ok.1
       obtain ⟨row, f, hrow, hf, e⟩ := space_correct hs nd
       rw [hrow, Option.bind_some, hf, Option.bind_some]
       exact judge_correct e _ h

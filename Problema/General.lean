@@ -234,7 +234,8 @@ end
 
 /-- The results of a family that are defined. Arguments that the family cannot read
 give no results. If they mention no name, the question itself is refused. -/
-def results (read : Items → Option Reading.Values) (xs : Items) : Option (Env → Option (List Value)) :=
+def results (read : Items → Option Reading.Values) (xs : Items) : Option
+    (Env → Option (List Value)) :=
   let defined (vs : Reading.Values) := vs.filterMap fun q => q.map Value.number
   match mentioned xs with
   | [] => (read xs).map fun vs _ => some (defined vs)
@@ -335,7 +336,8 @@ noncomputable def operation (w : Nat) : Items → Option Fun
   | .cons x xs =>
     if w = w!"table" then
       match x, xs with
-      | .list es, .cons (.list rs) .nil => (terms es).bind fun fs => (rows rs).map fun rs => table fs rs
+      | .list es, .cons (.list rs) .nil => (terms es).bind fun fs => (rows rs).map fun rs =>
+          table fs rs
       | _, _ => none
     else
       match operators.lookup w with
@@ -372,32 +374,236 @@ noncomputable def frame : Fields → Option (Env → Env → Prop)
     ∃ v y, x = (n, v) :: y ∧ d r v ∧ row r y
 end
 
-/-! ### Whole questions -/
+/-! ### Well-formed questions
+
+A question means something only if each name is new, if the values of the names do not depend
+on each other in a circle, if every part is of the right kind and if every family can read its
+arguments. This excludes questions that would mean something else than they seem to say, such
+as a condition that is a number. -/
+
+/-- Letters from a to z, digits and `_`, up to 32 of them and no digit at first. -/
+def spelled (w : Nat) : Bool :=
+  let letter (c : Nat) := (Nat.ble 97 c && Nat.ble c 122) ||
+    (Nat.ble 65 c && Nat.ble c 90) || Nat.beq c 95
+  let digit (c : Nat) := Nat.ble 48 c && Nat.ble c 57
+  match Word.bytes w with
+  | [] => false
+  | c :: cs => letter c && cs.all (fun c => letter c || digit c) && Nat.ble cs.length 31
+
+/-- Up to 32 letters and signs that everyone can tell apart. `$` at first is for parameters. -/
+def printable (w : Nat) : Bool :=
+  match Word.bytes w with
+  | [] => false
+  | c :: cs => !Nat.beq c 36 && (c :: cs).all (fun c => Nat.ble 32 c && Nat.ble c 126) &&
+    Nat.ble cs.length 31
+
+/-- What an expression calculates. `nothing` fits everywhere. It is the kind of a name that has
+no values. -/
+inductive Kind where
+  | number | truth | label | nothing
+  deriving DecidableEq
+
+def Kind.join : Kind → Kind → Option Kind
+  | .nothing, k | k, .nothing => some k
+  | j, k => if j = k then some j else none
+
+/-- The common kind of several expressions and of the place where they stand. -/
+def Kind.all : Kind → List Kind → Option Kind
+  | k, [] => some k
+  | k, j :: js => (k.join j).bind fun k => all k js
+
+def Kind.is (k : Kind) (found : Option Kind) : Bool := (found.bind k.join).isSome
+
+def Value.kind : Value → Option Kind
+  | .int _ | .ratio _ => some .number
+  | .bit _ => some .truth
+  | .word w => if printable w then some .label else none
+
+/-- The kind of the parts of an operator, and of its value. -/
+def signatures : List (Nat × Kind × Kind) := [
+  (w!"add", .number, .number), (w!"mul", .number, .number), (w!"sub", .number, .number),
+  (w!"div", .number, .number), (w!"mod", .number, .number), (w!"pow", .number, .number),
+  (w!"min", .number, .number), (w!"max", .number, .number), (w!"neg", .number, .number),
+  (w!"abs", .number, .number), (w!"floor", .number, .number), (w!"le", .number, .truth),
+  (w!"lt", .number, .truth), (w!"ge", .number, .truth), (w!"gt", .number, .truth),
+  (w!"eq", .nothing, .truth), (w!"ne", .nothing, .truth), (w!"distinct", .nothing, .truth),
+  (w!"not", .truth, .truth), (w!"and", .truth, .truth), (w!"or", .truth, .truth),
+  (w!"implies", .truth, .truth)]
+
+/-- The kind of an operator's value, from the kinds of its parts. -/
+def produced (w : Nat) : List Kind → Option Kind
+  | c :: ks =>
+    if w = w!"if" then (Kind.join .truth c).bind fun _ => Kind.all .nothing ks
+    else if w = w!"when" then (Kind.join .truth c).bind fun _ => Kind.all .nothing ks
+    else (signatures.lookup w).bind fun (part, value) => (part.all (c :: ks)).map fun _ => value
+  | [] => none
+
+/-- The kind of the answer to an inner question, from the kinds of its rule and its expression. -/
+def answered (w : Nat) : List Kind → Option Kind
+  | [rule] => (Kind.join .truth rule).bind fun _ =>
+    if w = w!"count" then some .number else if w = w!"exists" then some .truth else none
+  | [rule, e] => (Kind.join .truth rule).bind fun _ =>
+    if w = w!"unique" then some e
+    else if w = w!"prove" then Kind.join .truth e
+    else Kind.join .number e
+  | _ => none
+
+/-- Every value in a row of a table has the kind of its column. -/
+def fitting : List Kind → List Value → Bool
+  | [], [] => true
+  | k :: ks, v :: vs => k.is v.kind && fitting ks vs
+  | _, _ => false
+
+/-- The names around an expression: all of them, and those with a value and its kind. -/
+structure Scope where
+  names : List Nat
+  known : List (Nat × Kind)
+
+/-- A name, what its values mention and which kind they have. -/
+structure Entry where
+  name : Nat
+  needs : List Nat
+  kind : Scope → Option Kind
+
+/-- The names do not stand for something else already. -/
+def Scope.new (s : Scope) (ns : List Nat) : Bool :=
+  Reading.distinct ns && ns.all fun n => spelled n && !s.names.contains n
+
+/-- Take the names one by one, each as soon as its values depend on no name that still waits.
+The number bounds the steps. -/
+def Scope.enter (s : Scope) : Nat → List Entry → Option Scope
+  | _, [] => some s
+  | 0, _ => none
+  | n + 1, es =>
+    (es.find? fun e => es.all fun f => !e.needs.contains f.name).bind fun e =>
+      (e.kind s).bind fun k =>
+        enter { s with known := (e.name, k) :: s.known } n
+          (es.filter fun f => !Nat.beq f.name e.name)
+
+/-- The names of a question or of an inner question. -/
+def Scope.open (s : Scope) (es : List Entry) : Option Scope :=
+  let ns := es.map Entry.name
+  if s.new ns then enter { s with names := ns ++ s.names } es.length es else none
+
+mutual
+/-- The kind of an expression, if it is well-formed. -/
+def kind : Data → Scope → Option Kind
+  | .int _, _ => some .number
+  | .bool _, _ => some .truth
+  | .word w, _ => (Value.word w).kind
+  | .object _, _ => none
+  | .list .nil, _ => none
+  | .list (.cons (.word w) xs), s =>
+    if w = w!"var" then
+      match xs with
+      | .cons (.word n) .nil => s.known.lookup n
+      | _ => none
+    else kindOf w xs s
+  | .list (.cons _ _), _ => none
+termination_by structural d => d
+
+/-- The kind of an operation. The arguments of a family are for the family to read, and the names
+in them are numbers. -/
+def kindOf (w : Nat) : Items → Scope → Option Kind
+  | .nil, _ => none
+  | .cons (.object ds) xs, s => (s.open (entries ds)).bind fun s => (kinds xs s).bind (answered w)
+  | .cons x xs, s =>
+    if w = w!"table" then
+      match x, xs with
+      | .list es, .cons (.list rs) .nil => (kinds es s).bind fun ks => (rows rs).bind fun rs =>
+        if rs.all (fitting ks) then some .truth else none
+      | _, _ => none
+    else if (operators.lookup w).isSome then
+      (kind x s).bind fun k => (kinds xs s).bind fun ks => produced w (k :: ks)
+    else if (mentioned (.cons x xs)).all fun n => Kind.number.is
+      (s.known.lookup n) then some .number
+    else none
+
+def kinds : Items → Scope → Option (List Kind)
+  | .nil, _ => some []
+  | .cons x xs, s => (kind x s).bind fun k => (kinds xs s).map fun ks => k :: ks
+
+/-- The kind of the values in a domain. -/
+def valued : Data → Scope → Option Kind
+  | .word _, _ => some .number
+  | .list xs, s => (kinds xs s).bind (Kind.all .nothing)
+  | .object (.cons n (.list xs) .nil), s =>
+    if n = w!"range" then (kinds xs s).bind (Kind.all .number)
+    else if (mentioned xs).all fun n => Kind.number.is (s.known.lookup n) then some .number
+    else none
+  | _, _ => none
+
+def entries : Fields → List Entry
+  | .nil => []
+  | .cons n d ds => ⟨n, mentions d, valued d⟩ :: entries ds
+end
 
 def Fields.names : Fields → List Nat
   | .nil => []
   | .cons n _ fs => n :: names fs
 
-mutual
-/-- Every name is declared, and an inner question declares only new names. -/
-def closed (ns : List Nat) : Data → Bool
-  | .list (.cons (.word _) (.cons (.object ds) xs)) =>
-    let ms := Fields.names ds
-    Reading.distinct ms && ms.all (fun m => !ns.contains m) && closedIn (ms ++ ns) ds &&
-      closedItems (ms ++ ns) xs
-  | .list xs =>
-    match name xs with
-    | some n => ns.contains n
-    | none => closedItems ns xs
-  | .object fs => closedIn ns fs
+/-- The numbers that are compared one after another. -/
+def costs : Data → Items
+  | e!["tuple" | xs] => xs
+  | d => .cons d .nil
+
+/-- A cost is a number, or a tuple of two or more. A claim is a condition. -/
+def suits (s : Scope) : Request → Bool
+  | .min c | .max c =>
+    match c with
+    | .list (.cons (.word w!"tuple") xs) =>
+      match xs with
+      | .cons _ (.cons _ _) => ((kinds xs s).bind (Kind.all .number)).isSome
+      | _ => false
+    | c => Kind.number.is (kind c s)
+  | .prove c => Kind.truth.is (kind c s)
   | _ => true
-def closedItems (ns : List Nat) : Items → Bool
-  | .nil => true
-  | .cons x xs => closed ns x && closedItems ns xs
-def closedIn (ns : List Nat) : Fields → Bool
-  | .nil => true
-  | .cons _ x fs => closed ns x && closedIn ns fs
+
+/-- The names have values of known kinds, and the rule and the request fit them. -/
+def declared (ds : Fields) (rule : Data) (a : Request) : Bool :=
+  match Scope.open ⟨[], []⟩ (entries ds) with
+  | some s => Kind.truth.is (kind rule s) && suits s a
+  | none => false
+
+mutual
+/-- The families in an expression with their arguments, from left to right. -/
+def calls : Data → List Data
+  | .list (.cons (.word _) (.cons (.object ds) xs)) => callsIn ds ++ callsOf xs
+  | .list (.cons (.word f) xs) =>
+    if f = w!"var" then []
+    else if f = w!"table" then callsAt xs
+    else if (operators.lookup f).isSome then callsOf xs
+    else [.list (.cons (.word f) xs)]
+  | _ => []
+def callsAt : Items → List Data
+  | .cons (.list xs) _ => callsOf xs
+  | _ => []
+def callsOf : Items → List Data
+  | .nil => []
+  | .cons x xs => calls x ++ callsOf xs
+def callsIn : Fields → List Data
+  | .nil => []
+  | .cons _ (.list xs) ds => callsOf xs ++ callsIn ds
+  | .cons _ (.object (.cons n (.list xs) .nil)) ds =>
+    (if n = w!"from" then [.list xs] else callsOf xs) ++ callsIn ds
+  | .cons _ _ ds => callsIn ds
 end
+
+/-- All families in a question. -/
+def used (ds : Fields) (rule : Data) (a : Request) : List Data :=
+  callsIn ds ++ (calls rule ++ match a with
+    | .min c | .max c => callsOf (costs c)
+    | .prove c => calls c
+    | _ => [])
+
+/-- For some values of the names in them, a family can read its arguments. `results` looks at
+arguments without names. -/
+def Readable : Data → Prop
+  | .list (.cons (.word w) xs) =>
+    mentioned xs = [] ∨ ∃ f r, family library w = some f ∧ ((fills r xs).bind f.read).isSome
+  | _ => False
+
+/-! ### Whole questions -/
 
 /-- The numbers in `["tuple", a, b]`, or the only one. Costs are compared from their first
 number on. -/
@@ -433,21 +639,12 @@ noncomputable def request (scope rule : Env → Prop) : (a : Request) → Option
   | .prove c => (term library c).map fun f =>
     ⟨some scope, rule, .prove fun x => f x = some (.bit true)⟩
 
-/-- The part of a request that is an expression. -/
-def subject : Request → Data
-  | .min c | .max c | .prove c => c
-  | _ => .bool true
-
-/-- The names of a question differ, and it uses no other names. -/
-def declared (ds : Fields) (rule : Data) (a : Request) : Bool :=
-  let ns := Fields.names ds
-  Reading.distinct ns && closedIn ns ds && closed ns rule && closed ns (subject a)
-
+open Classical in
 /-- What a question means. -/
 noncomputable def meaning (q : Statement) : Option (Meaning Env (Reply q.request)) :=
   match q.scope with
   | .named ds =>
-    if declared ds q.rule q.request then
+    if declared ds q.rule q.request ∧ ∀ c ∈ used ds q.rule q.request, Readable library c then
       (frame library ds).bind fun row => (term library q.rule).bind fun rule =>
         request library (fun x => row x x) (fun x => rule x = some (.bit true)) q.request
     else none

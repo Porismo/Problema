@@ -41,7 +41,8 @@ def expr : Data → List Nat
   | .list (.cons (.word w) (.cons (.object ds) (.cons r (.cons e .nil)))) =>
     if w = w!"prove" then
       40 :: (beginning w ++ (names true ds ++ (given r (expr r) ++ (t!" satisfies " ++ (expr e ++ [41])))))
-    else 40 :: (beginning w ++ (expr e ++ (across w ++ (names true ds ++ (given r (expr r) ++ [41])))))
+    else 40 :: (beginning w ++ (expr e ++ (across w ++
+      (names true ds ++ (given r (expr r) ++ [41])))))
   | .list (.cons (.word f) xs) =>
     if f = w!"var" then Wording.name xs
     else if f = w!"table" then table xs
@@ -73,34 +74,52 @@ def ends : Data → List Nat
   | _ => []
 end
 
-/-- The numbers that are compared one after another. -/
-def costs : Data → Items
-  | e!["tuple" | xs] => xs
-  | d => .cons d .nil
-
 mutual
-/-- The families in an expression with their arguments, from left to right. -/
-def calls : Data → List Data
-  | .list (.cons (.word _) (.cons (.object ds) xs)) => callsIn ds ++ callsOf xs
+/-- The operators in an expression. `least` stands for a question about a least or a greatest
+value. -/
+def words : Data → List Nat
+  | .list (.cons (.word w) (.cons (.object ds) xs)) =>
+    (if w = w!"min" || w = w!"max" then [w!"least"] else []) ++ (wordsIn ds ++ wordsOf xs)
   | .list (.cons (.word f) xs) =>
-    if f = w!"var" then []
-    else if f = w!"table" then callsAt xs
-    else if (operators.lookup f).isSome then callsOf xs
-    else [.list (.cons (.word f) xs)]
+    if f = w!"table" then wordsAt xs
+    else if (operators.lookup f).isSome then f :: wordsOf xs
+    else []
   | _ => []
-def callsAt : Items → List Data
-  | .cons (.list xs) _ => callsOf xs
+def wordsAt : Items → List Nat
+  | .cons (.list xs) _ => wordsOf xs
   | _ => []
-def callsOf : Items → List Data
+def wordsOf : Items → List Nat
   | .nil => []
-  | .cons x xs => calls x ++ callsOf xs
-def callsIn : Fields → List Data
+  | .cons x xs => words x ++ wordsOf xs
+def wordsIn : Fields → List Nat
   | .nil => []
-  | .cons _ (.list xs) ds => callsOf xs ++ callsIn ds
+  | .cons _ (.list xs) ds => wordsOf xs ++ wordsIn ds
   | .cons _ (.object (.cons n (.list xs) .nil)) ds =>
-    (if n = w!"from" then [.list xs] else callsOf xs) ++ callsIn ds
-  | .cons _ _ ds => callsIn ds
+    (if n = w!"range" then wordsOf xs else []) ++ wordsIn ds
+  | .cons _ _ ds => wordsIn ds
 end
+
+/-- The operators in a question. -/
+def spoken (ds : Fields) (rule : Data) (a : Request) : List Nat :=
+  wordsIn ds ++ (words rule ++ match a with
+    | .min c | .max c => wordsOf (costs c)
+    | .prove c => words c
+    | _ => [])
+
+/-- What a reader has to know about an operator. -/
+def notes : List (Nat × Nat) := [
+  (w!"div", w!"A division by 0 has no value."),
+  (w!"mod", w!"A remainder, mod, is at least 0. It needs integers and a divisor other than 0."),
+  (w!"pow", w!"A power needs an integer as its exponent. 0 to the power 0 is 1, and 0 has no \
+    negative powers."),
+  (w!"when", w!"when(c, e) is e if c is true. Otherwise it has no value."),
+  (w!"least", w!"A least or a greatest value leaves out what has no value.")]
+
+/-- One line about each of these operators that is in a question. -/
+def remarks (ws : List Nat) : List (Nat × Nat) → List Nat
+  | [] => []
+  | (w, note) :: ns =>
+    (if ws.any (Nat.beq w) then Word.bytes note ++ [10] else []) ++ remarks ws ns
 
 /-- The opening line of a family, said about its results. The number counts letters to skip. -/
 def about (f : List Nat) : Nat → List Nat → List Nat
@@ -120,13 +139,15 @@ def about (f : List Nat) : Nat → List Nat → List Nat
 /-- One line about each family, in the order of their first use. -/
 def explain (seen : List Nat) : List Data → List Nat
   | [] => if seen.isEmpty then []
-    else t!"As a value, a family is its only result. Without exactly one result it has no value.\n"
+    else t!"As a value, a family is its only result. Without exactly one result it has no \
+      value. Arguments that do not suit a family give no results.\n"
   | d :: ds =>
     match Wording.line d with
     | none => explain seen ds
     | some line =>
       if seen.any (Nat.beq line) then explain seen ds
-      else about (Word.bytes (Wording.head d)) 0 (Word.bytes line) ++ (10 :: explain (line :: seen) ds)
+      else about (Word.bytes (Wording.head d)) 0 (Word.bytes line) ++
+        (10 :: explain (line :: seen) ds)
 
 /-- `Let $n range over 1..3.` -/
 def lets : Fields → List Nat
@@ -152,20 +173,18 @@ def request : Request → List Nat
   | .prove c => t!"Prove " ++ (expr c ++ t!" for every solution.")
   | r => Wording.request r
 
-def used (q : Statement) (ds : Fields) : List Data :=
-  callsIn ds ++ (calls q.rule ++ match q.request with
-    | .min c | .max c => callsOf (costs c)
-    | .prove c => calls c
-    | _ => [])
-
+/-- What holds for every question. -/
 def first : List Nat :=
-  t!"Choose a value for each name. A condition without a value does not hold.\n"
+  t!"Choose a value for each name. A name takes each value once and leaves out what has no \
+    value. An expression has no value if a part that it needs has none. Once a part decides a \
+    condition, it needs no others. A condition without a value does not hold.\n"
 
 /-- The text of a question. -/
 def write (q : Statement) : List Nat :=
   match q.scope with
-  | .named ds => first ++ (explain [] (used q ds) ++ (lets ds ++
-      (t!"Require " ++ (expr q.rule ++ (t!".\n" ++ request q.request)))))
+  | .named ds => first ++ (remarks (spoken ds q.rule q.request) notes ++
+      (explain [] (used ds q.rule q.request) ++ (lets ds ++
+        (t!"Require " ++ (expr q.rule ++ (t!".\n" ++ request q.request))))))
   | _ => []
 
 /-! ### Reading -/
@@ -275,7 +294,7 @@ def range : Nat → List Nat → Option (Data × List Nat)
 end
 
 /-- Read the names and their values, up to and including `Require`. Lines before them only
-explain families. -/
+explain operators and families. -/
 def readLets : Nat → List Nat → Option (Fields × List Nat)
   | 0, _ => none
   | f + 1, cs =>

@@ -2,10 +2,9 @@ import Problema.Library
 import Problema.Phrase
 /-!
 The whole language. A question that names its unknowns has its general meaning. Every other
-question means what the dictionary says. A certificate for a general question names its texts
-and the few families that it uses. `Posed` says that Lean's own readers find the same question
-in both texts, and that this question has the given meaning. That is its meaning in the whole
-language too.
+question means what the dictionary says. `Posed` says that Lean's own readers find the same
+question in both texts of a certificate, and that this question has the given meaning in the
+whole language. The calculation only needs the few families that a question uses.
 -/
 
 namespace Problema.General
@@ -19,7 +18,8 @@ def Within (small large : List Family) : Prop :=
 section
 variable {small large : List Family}
 
-theorem source_within (within : Within small large) {xs : Items} {F : Family × Items} (h : source small xs = some F) :
+theorem source_within (within : Within small large) {xs : Items} {F : Family × Items}
+    (h : source small xs = some F) :
     source large xs = some F := by
   unfold source at h ⊢
   split at h
@@ -59,7 +59,8 @@ theorem plain_within (within : Within small large) {w : Nat} (x : Data) (xs : It
         rw [within _ _ hF]; exact h
 
 mutual
-theorem term_within (within : Within small large) : (d : Data) → {f : Fun} → term small d = some f → term large d = some f
+theorem term_within (within : Within small large) : (d : Data) → {f : Fun} →
+    term small d = some f → term large d = some f
   | .int _, _, h => by rw [term] at h ⊢; exact h
   | .bool _, _, h => by rw [term] at h ⊢; exact h
   | .word _, _, h => by rw [term] at h ⊢; exact h
@@ -75,7 +76,8 @@ theorem term_within (within : Within small large) : (d : Data) → {f : Fun} →
   | .list (.cons (.list _) _), _, h => by simp [term] at h
   | .list (.cons (.object _) _), _, h => by simp [term] at h
 
-theorem operation_within (within : Within small large) (w : Nat) : (xs : Items) → {f : Fun} → operation small w xs = some f →
+theorem operation_within (within : Within small large) (w : Nat) : (xs : Items) → {f : Fun} →
+    operation small w xs = some f →
     operation large w xs = some f
   | .nil, _, h => by rw [operation] at h; contradiction
   | .cons (.object ds) xs, _, h => by
@@ -83,13 +85,18 @@ theorem operation_within (within : Within small large) (w : Nat) : (xs : Items) 
     obtain ⟨row, hr, h⟩ := Option.bind_eq_some_iff.mp h
     obtain ⟨fs, hf, h⟩ := Option.bind_eq_some_iff.mp h
     rw [frame_within within ds hr, Option.bind_some, terms_within within xs hf]; exact h
-  | .cons (.word a) xs, _, h => plain_within within (.word a) xs h nofun (term_within within _) (terms_within within xs) nofun
-  | .cons (.int a) xs, _, h => plain_within within (.int a) xs h nofun (term_within within _) (terms_within within xs) nofun
-  | .cons (.bool a) xs, _, h => plain_within within (.bool a) xs h nofun (term_within within _) (terms_within within xs) nofun
-  | .cons (.list es) xs, _, h => plain_within within (.list es) xs h nofun (term_within within _) (terms_within within xs)
+  | .cons (.word a) xs, _, h => plain_within within (.word a) xs h nofun (term_within within _)
+      (terms_within within xs) nofun
+  | .cons (.int a) xs, _, h => plain_within within (.int a) xs h nofun (term_within within _)
+      (terms_within within xs) nofun
+  | .cons (.bool a) xs, _, h => plain_within within (.bool a) xs h nofun (term_within within _)
+      (terms_within within xs) nofun
+  | .cons (.list es) xs, _, h => plain_within within (.list es) xs h nofun (term_within within _)
+      (terms_within within xs)
     fun _ he => by cases he; exact terms_within within es
 
-theorem terms_within (within : Within small large) : (xs : Items) → {fs : List Fun} → terms small xs = some fs →
+theorem terms_within (within : Within small large) : (xs : Items) → {fs : List Fun} →
+    terms small xs = some fs →
     terms large xs = some fs
   | .nil, _, h => by rw [terms] at h ⊢; exact h
   | .cons x xs, _, h => by
@@ -98,7 +105,8 @@ theorem terms_within (within : Within small large) : (xs : Items) → {fs : List
     obtain ⟨fs, hfs, rfl⟩ := Option.map_eq_some_iff.mp h
     rw [term_within within x hf, terms_within within xs hfs]; rfl
 
-theorem domain_within (within : Within small large) : (d : Data) → {D : Env → Value → Prop} → domain small d = some D →
+theorem domain_within (within : Within small large) : (d : Data) → {D : Env → Value → Prop} →
+    domain small d = some D →
     domain large d = some D
   | .word _, _, h => by rw [domain] at h ⊢; exact h
   | .list xs, _, h => by
@@ -129,7 +137,8 @@ theorem domain_within (within : Within small large) : (d : Data) → {D : Env �
   | .object (.cons _ (.object _) _), _, h => by simp [domain] at h
   | .object (.cons _ (.list _) (.cons _ _ _)), _, h => by simp [domain] at h
 
-theorem frame_within (within : Within small large) : (ds : Fields) → {row : Env → Env → Prop} → frame small ds = some row →
+theorem frame_within (within : Within small large) : (ds : Fields) → {row : Env → Env → Prop} →
+    frame small ds = some row →
     frame large ds = some row
   | .nil, _, h => by rw [frame] at h ⊢; exact h
   | .cons n d ds, _, h => by
@@ -139,7 +148,8 @@ theorem frame_within (within : Within small large) : (ds : Fields) → {row : En
     rw [domain_within within d hd, Option.bind_some, frame_within within ds hr]; rfl
 end
 
-theorem cost_within (within : Within small large) {d : Data} {c : Env → Option (List Rat)} (h : cost small d = some c) :
+theorem cost_within (within : Within small large) {d : Data} {c : Env → Option (List Rat)}
+    (h : cost small d = some c) :
     cost large d = some c := by
   unfold cost at h ⊢
   split at h
@@ -151,7 +161,8 @@ theorem cost_within (within : Within small large) {d : Data} {c : Env → Option
     dsimp only
     rw [term_within within _ hf]; rfl
 
-theorem request_within (within : Within small large) {scope rule : Env → Prop} : (a : Request) → {m : Meaning Env (Reply a)} →
+theorem request_within (within : Within small large) {scope rule : Env → Prop} : (a : Request) →
+    {m : Meaning Env (Reply a)} →
     request small scope rule a = some m → request large scope rule a = some m
   | .one, _, h | .unique, _, h | .all, _, h | .count, _, h | .classify, _, h => h
   | .min c, _, h | .max c, _, h => by
@@ -161,15 +172,23 @@ theorem request_within (within : Within small large) {scope rule : Env → Prop}
     obtain ⟨f, hf, rfl⟩ := Option.map_eq_some_iff.mp h
     rw [request, term_within within c hf]; rfl
 
+theorem readable_within (within : Within small large) {c : Data} (h : Readable small c) :
+    Readable large c := by
+  unfold Readable at h ⊢
+  split at h
+  · exact h.imp id fun ⟨f, r, hf, h⟩ => ⟨f, r, within _ _ hf, h⟩
+  · exact h
+
 /-- What a question means in a small library, it means in a larger one. -/
-theorem meaning_within (within : Within small large) {q : Statement} {m : Meaning Env (Reply q.request)}
+theorem meaning_within (within : Within small large) {q : Statement}
+    {m : Meaning Env (Reply q.request)}
     (h : meaning small q = some m) : meaning large q = some m := by
   unfold meaning at h ⊢
   split at h
   · next ds hs =>
     split at h
     · next ok =>
-      rw [ite_eq_left ok]
+      rw [ite_eq_left ⟨ok.1, fun c hc => readable_within within (ok.2 c hc)⟩]
       obtain ⟨row, hr, h⟩ := Option.bind_eq_some_iff.mp h
       obtain ⟨f, hf, h⟩ := Option.bind_eq_some_iff.mp h
       rw [frame_within within ds hr, Option.bind_some, term_within within _ hf, Option.bind_some]
@@ -219,10 +238,11 @@ noncomputable def whole (q : Statement) : Option Reference :=
   | some m => some m
   | none => @Problema.meaning ⟨[]⟩ q
 
-/-- The question of an English text, in one of the two forms. -/
-def english (text : String) : Option Statement :=
+/-- The question of an English text, in one of the two forms. In its own form, the dictionary
+has to understand the question. -/
+noncomputable def english (text : String) : Option Statement :=
   match Wording.read text with
-  | some q => some q
+  | some q => if (@Problema.meaning ⟨[]⟩ q).isSome then some q else none
   | none => Phrase.read text
 
 /-- Two texts that differ before one of them ends. -/
@@ -282,75 +302,88 @@ theorem apart {text : String} {q : Statement} (h : Phrase.read text = some q) :
 
 /-! ### Certificates -/
 
-/-- Both texts ask the same general question, and `reference` is what it means. -/
-def Posed {X A : Type} (library : List Family) (json text : String) (reference : Meaning X A) :
-    Prop :=
-  ∃ q, Json.question json = some q ∧ Phrase.read text = some q ∧
-    (topic library).meaning q = some ⟨X, A, reference⟩
+/-- Both texts ask the same question, and `reference` is what it means. -/
+def Posed {X A : Type} (json text : String) (reference : Meaning X A) : Prop :=
+  ∃ q, Json.question json = some q ∧ english text = some q ∧ whole q = some ⟨X, A, reference⟩
 
 namespace Posed
-variable {X A : Type} {library : List Family} {json text : String} {reference : Meaning X A}
+variable {X A : Type} {json text : String} {reference : Meaning X A}
 
-theorem whole {q : Statement} (listed : ∀ F ∈ library, F ∈ Library.all)
-    (h : (topic library).meaning q = some ⟨X, A, reference⟩) :
-    General.whole q = some ⟨X, A, reference⟩ := by
-  have large : (topic Library.all).meaning q = some ⟨X, A, reference⟩ := by
-    unfold Topic.meaning at h ⊢
-    split at h
-    · next word =>
-      rw [ite_eq_left (show q.topic = (topic Library.all).word from word)]
-      obtain ⟨m, hm, e⟩ := Option.map_eq_some_iff.mp h
-      exact Option.map_eq_some_iff.mpr ⟨m, meaning_within (Library.within listed) hm, e⟩
-    · contradiction
-  unfold General.whole
-  rw [large]
-
-/-- The question of the JSON text has this meaning in the whole language. -/
-theorem json_meaning (listed : ∀ F ∈ library, F ∈ Library.all)
-    (h : Posed library json text reference) :
-    (Json.question json).bind General.whole = some ⟨X, A, reference⟩ := by
+/-- What the question of the JSON text means. -/
+theorem json_meaning (h : Posed json text reference) :
+    (Json.question json).bind whole = some ⟨X, A, reference⟩ := by
   obtain ⟨q, hj, -, hm⟩ := h
-  rw [hj]; exact whole listed hm
+  rw [hj]; exact hm
 
-/-- The question of the English text has this meaning in the whole language. -/
-theorem english_meaning (listed : ∀ F ∈ library, F ∈ Library.all)
-    (h : Posed library json text reference) :
-    (english text).bind General.whole = some ⟨X, A, reference⟩ := by
+/-- What the question of the English text means. -/
+theorem english_meaning (h : Posed json text reference) :
+    (english text).bind whole = some ⟨X, A, reference⟩ := by
   obtain ⟨q, -, he, hm⟩ := h
-  rw [english, apart he, he]; exact whole listed hm
+  rw [he]; exact hm
 
 end Posed
+
+/-- The families at these places of the library. -/
+noncomputable def Library.pick (places : List Nat) : List Family :=
+  places.filterMap fun i => Library.all[i]?
+
+theorem Library.pick_all (places : List Nat) : ∀ F ∈ Library.pick places, F ∈ Library.all := by
+  intro F h
+  obtain ⟨i, -, h⟩ := List.mem_filterMap.mp h
+  exact List.mem_of_getElem? h
+
+/-- What a question means for some families of the library, it means in the whole language. -/
+theorem whole_eq {library : List Family} (listed : ∀ F ∈ library, F ∈ Library.all) {q : Statement}
+    {m : Meaning Env (Reply q.request)} (h : meaning library q = some m) :
+    whole q = some ⟨Env, Reply q.request, m⟩ := by
+  have large := meaning_within (Library.within listed) h
+  have word : q.topic = (topic Library.all).word := by
+    unfold meaning at h
+    unfold Statement.topic
+    split at h
+    · next hs => rw [hs]; rfl
+    · contradiction
+  have : (topic Library.all).meaning q = some ⟨Env, Reply q.request, m⟩ := by
+    unfold Topic.meaning
+    rw [ite_eq_left word]
+    simp only [topic, large]
+    rfl
+  unfold whole
+  rw [this]
 
 /-! ### What a check gives -/
 
 /-- Whether the calculation understands a question. It searches nothing to find out. -/
-def known (library : List Family) (q : Statement) : Bool := (check library q none none []).isSome
+def known (library : List Family) (samples : List Env) (q : Statement) : Bool :=
+  (check library samples q none none []).isSome
 
 section
-variable {library : List Family} {q : Statement}
+variable {library : List Family} {samples : List Env} {q : Statement}
 
-theorem known_means (h : known library q = true) : (meaning library q).isSome := by
+theorem known_means (h : known library samples q = true) : (meaning library q).isSome := by
   obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp h
   obtain ⟨m, hm, -⟩ := check_correct hv
   rw [hm]; rfl
 
 /-- What a known question means. -/
-noncomputable def sense (h : known library q = true) : Meaning Env (Reply q.request) :=
+noncomputable def sense (h : known library samples q = true) : Meaning Env (Reply q.request) :=
   (meaning library q).get (known_means h)
 
-theorem sense_eq (k : known library q = true) : meaning library q = some (sense k) :=
+theorem sense_eq (k : known library samples q = true) : meaning library q = some (sense k) :=
   (Option.some_get _).symm
 
-variable {k : known library q = true} {w : Option Env} {hints : List Env}
+variable {k : known library samples q = true} {w : Option Env} {hints : List Env}
 
 /-- One part of what a check has settled. -/
-theorem part {a : Option (Answer q.request)} {v : Verdict} (h : check library q w a hints = some v)
-    (f : Verdict → Option Bool) : (check library q w a hints).bind f = f v := by
+theorem part {a : Option (Answer q.request)} {v : Verdict}
+    (h : check library samples q w a hints = some v)
+    (f : Verdict → Option Bool) : (check library samples q w a hints).bind f = f v := by
   rw [h]; rfl
 
 theorem settled {a : Option (Answer q.request)} {f : Verdict → Option Bool} {b : Bool}
-    (h : (check library q w a hints).bind f = some b) : ∃ v, f v = some b ∧
-      Tells v.covered (Coverage (sense k).feasible w) ∧ Tells v.coherent (sense k).problem.coherent ∧
+    (h : (check library samples q w a hints).bind f = some b) : ∃ v, f v = some b ∧
+      Tells v.covered (Coverage (sense k).feasible w) ∧ Tells v.coherent
+        (sense k).problem.coherent ∧
       ∀ x, a = some x → Tells v.valid ((sense k).problem.valid x.means) := by
   obtain ⟨v, hv, hb⟩ := Option.bind_eq_some_iff.mp h
   obtain ⟨m, hm, claims⟩ := check_correct hv
@@ -358,57 +391,48 @@ theorem settled {a : Option (Answer q.request)} {f : Verdict → Option Bool} {b
   exact ⟨v, hb, claims⟩
 
 theorem covered (a : Option (Answer q.request))
-    (h : (check library q w a hints).bind Verdict.covered = some true) :
+    (h : (check library samples q w a hints).bind Verdict.covered = some true) :
     Coverage (sense k).feasible w := by
   obtain ⟨v, hv, claims⟩ := settled (k := k) h
   exact (claims.1 _ hv).mpr rfl
 
 theorem coherent (a : Option (Answer q.request))
-    (h : (check library q w a hints).bind Verdict.coherent = some true) :
+    (h : (check library samples q w a hints).bind Verdict.coherent = some true) :
     (sense k).problem.coherent := by
   obtain ⟨v, hv, claims⟩ := settled (k := k) h
   exact (claims.2.1 _ hv).mpr rfl
 
 theorem refuted (a : Option (Answer q.request))
-    (h : (check library q w a hints).bind Verdict.coherent = some false) :
+    (h : (check library samples q w a hints).bind Verdict.coherent = some false) :
     ¬ (sense k).problem.coherent := by
   obtain ⟨v, hv, claims⟩ := settled (k := k) h
   exact fun c => nomatch (claims.2.1 _ hv).mp c
 
 theorem correct {a : Answer q.request}
-    (h : (check library q w (some a) hints).bind Verdict.valid = some true) :
+    (h : (check library samples q w (some a) hints).bind Verdict.valid = some true) :
     (sense k).problem.valid a.means := by
   obtain ⟨v, hv, claims⟩ := settled (k := k) h
   exact (claims.2.2 _ rfl _ hv).mpr rfl
 
 theorem incorrect {a : Answer q.request}
-    (h : (check library q w (some a) hints).bind Verdict.valid = some false) :
+    (h : (check library samples q w (some a) hints).bind Verdict.valid = some false) :
     ¬ (sense k).problem.valid a.means := by
   obtain ⟨v, hv, claims⟩ := settled (k := k) h
   exact fun c => nomatch (claims.2.2 _ rfl _ hv).mp c
 
-theorem Posed.read {json text : String} (k : known library q = true)
-    (json_question : Json.question json = some q) (text_question : Phrase.read text = some q) :
-    Posed library json text (sense k) := by
-  refine ⟨q, json_question, text_question, ?_⟩
-  have word : q.topic = (topic library).word := by
-    have := known_means k
-    unfold meaning at this
-    unfold Statement.topic
-    split at this
-    · next hs => rw [hs]; rfl
-    · contradiction
-  unfold Topic.meaning
-  rw [ite_eq_left word]
-  simp only [topic, sense_eq k]
-  rfl
+theorem Posed.read {json text : String} (k : known library samples q = true) {places : List Nat}
+    (listed : library = Library.pick places) (json_question : Json.question json = some q)
+    (text_question : Phrase.read text = some q) : Posed json text (sense k) :=
+  ⟨q, json_question, by rw [english, apart text_question, text_question],
+    whole_eq (listed ▸ Library.pick_all places) (sense_eq k)⟩
 
 /-- The JSON text is what the writer prints for the data, so the reader finds it. -/
-theorem Posed.intro {json text : String} (k : known library q = true)
+theorem Posed.intro {json text : String} (k : known library samples q = true) {places : List Nat}
+    (listed : library = Library.pick places)
     (data : Data) (json_text : json = String.ofList (Print.json false data []))
     (json_plain : Print.ascii data = true) (json_question : Statement.ofJson data = some q)
-    (text_question : Phrase.read text = some q) : Posed library json text (sense k) :=
-  .read k (by rw [Json.question, Print.read_json json_text json_plain]; exact json_question)
+    (text_question : Phrase.read text = some q) : Posed json text (sense k) :=
+  .read k listed (by rw [Json.question, Print.read_json json_text json_plain]; exact json_question)
     text_question
 
 end
@@ -416,7 +440,8 @@ end
 /-! ### One row -/
 
 /-- What can be seen at one row: whether its values are in the domains, whether the rule is
-true, its cost and whether the claim is true. -/
+true, its cost and whether the claim is true. If a cost is asked for, a rule only counts as
+true where the cost is defined. -/
 structure Sight where
   scope : Bool
   rule : Bool
@@ -427,7 +452,7 @@ structure Sight where
 /-- What a request adds to the view of a row. -/
 def view (library : List Family) (scope : Bool) (rule : Fun) (x : Env) : Request → Option Sight
   | .min c | .max c => (price library c).map fun c =>
-    ⟨scope, yes (rule x) && (c x).isSome, some ((c x).getD []), false⟩
+    ⟨scope, yes (rule x) && (c x).isSome, c x, false⟩
   | .prove c => (run library c).map fun c => ⟨scope, yes (rule x), none, yes (c x)⟩
   | _ => some ⟨scope, yes (rule x), none, false⟩
 
@@ -453,7 +478,8 @@ theorem Sight.Shows.feasible {A : Type} {s : Sight} {m : Meaning Env A} {x : Env
   · next e => rw [e]; exact ⟨a, b⟩
 
 theorem view_correct {library : List Family} {row : Env → Prop} {scope : Bool} {rule : Fun}
-    {x : Env} (e : row x ↔ scope = true) : (a : Request) → {m : Meaning Env (Reply a)} → {s : Sight} →
+    {x : Env} (e : row x ↔ scope = true) : (a : Request) → {m : Meaning Env (Reply a)} →
+      {s : Sight} →
     request library row (fun x => rule x = some (.bit true)) a = some m →
     view library scope rule x a = some s → s.Shows m x
   | .one, _, _, h, k | .unique, _, _, h, k | .all, _, _, h, k | .count, _, _, h, k
@@ -465,14 +491,16 @@ theorem view_correct {library : List Family} {row : Env → Prop} {scope : Bool}
     rw [request, (price_correct hc).1] at h
     cases h
     refine ⟨e, by simp only [Bool.and_eq_true, yes_iff], ?_, by simp [Question.asserts]⟩
-    rintro _ ⟨⟩; exact HEq.rfl
+    intro v hv
+    exact heq_of_eq (congrArg (Option.getD · []) hv)
   | .prove c, _, _, h, k => by
     obtain ⟨c, hc, rfl⟩ := Option.map_eq_some_iff.mp k
     rw [request, run_correct _ hc] at h
     cases h
     exact ⟨e, yes_iff.symm, nofun, yes_iff.symm⟩
 
-theorem sight_correct {library : List Family} {q : Statement} (k : known library q = true)
+theorem sight_correct {library : List Family} {samples : List Env} {q : Statement}
+    (k : known library samples q = true)
     {x : Env} {s : Sight} (h : sight library q x = some s) : s.Shows (sense k) x := by
   have e := sense_eq k
   generalize sense k = m at e
@@ -497,26 +525,43 @@ elab "question% " text:str : term => do
   let some q := Json.question text.getString | throwError "the text asks no question"
   return q.expr
 
-/-- `posed sensible` proves `Posed library "json" "english" reference` for the question that
-the theorem `sensible : known library question = true` is about. The kernel does the work. -/
+/-- The families that a closed list names. -/
+private partial def families (library : Lean.Expr) : MetaM (List Name) := do
+  match library with
+  | .letE _ _ value body _ => families (body.instantiate1 value)
+  | .const name _ =>
+    let some value := (← getConstInfo name).value? | throwError "expected a list of families"
+    families value
+  | _ => match library.getAppFnArgs with
+    | (``List.nil, _) => return []
+    | (``List.cons, #[_, family, rest]) => return family.constName :: (← families rest)
+    | _ => throwError "expected a list of families"
+
+/-- `posed sensible` proves `Posed "json" "english" reference` for the question that the theorem
+`sensible : known library samples question = true` is about. The kernel does the work. -/
 elab "posed " sensible:ident : tactic => liftMetaTactic fun goal => goal.withContext do
   let target ← instantiateMVars (← goal.getType)
-  let (``Posed, #[_, _, library, json, text, _]) := target.getAppFnArgs
-    | throwError "expected a goal of the form Posed library json english reference"
+  let (``Posed, #[_, _, json, text, _]) := target.getAppFnArgs
+    | throwError "expected a goal of the form Posed json english reference"
   let .lit (.strVal j) := json | throwError "expected the JSON text"
   let some data := Json.read j | throwError "the JSON text is not in its canonical form"
   let known ← mkConstWithFreshMVarLevels (← resolveGlobalConstNoOverload sensible)
   let (``Eq, #[_, left, _]) := (← inferType known).getAppFnArgs
-    | throwError "expected a theorem known library question = true"
-  let (``General.known, #[_, q]) := left.getAppFnArgs
-    | throwError "expected a theorem known library question = true"
+    | throwError "expected a theorem known library samples question = true"
+  let (``General.known, #[library, samples, q]) := left.getAppFnArgs
+    | throwError "expected a theorem known library samples question = true"
+  let all ← families (mkConst ``Library.all)
+  let places ← (← families library).mapM fun x => match all.idxOf? x with
+    | some i => pure i
+    | none => throwError "{x} is no family of the library"
   let same (level : Nat) (type value : Lean.Expr) :=
     mkApp2 (mkConst ``Eq.refl [.ofNat level]) type value
   let some' (level : Nat) (type value : Lean.Expr) :=
     same level (mkApp (mkConst ``Option [.ofNat (level - 1)]) type)
       (mkApp2 (mkConst ``Option.some [.ofNat (level - 1)]) type value)
   let found := some' 1 (mkConst ``Statement) q
-  let start := #[library, q, json, text, known]
+  let start := #[library, samples, q, json, text, known, toExpr places,
+    same 1 (mkApp (mkConst ``List [0]) (mkConst ``Family)) library]
   if Quote.plain j then
     goal.assign <| mkAppN (mkConst ``Posed.intro) <| start ++ #[data.expr,
       same 1 (mkConst ``String) json, same 1 (mkConst ``Bool) (toExpr true), found, found]
