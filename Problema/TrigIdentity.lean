@@ -617,7 +617,7 @@ structure Input where
   queries : List (TrigIdentity.Query dimension)
   bound : Option Rat
 
-noncomputable def reference (i : Input) : Spec Rat :=
+noncomputable def reference (i : Input) : Spec Rat Rat :=
   Rationals.values (TrigIdentity.reading i.dimension i.source i.queries) i.bound
 
 def run (i : Input) :=

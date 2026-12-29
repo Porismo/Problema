@@ -538,7 +538,7 @@ structure Input where
   queries : Piecewise.Queries
   bound : Option Rat
 
-noncomputable def reference (i : Input) : Spec Rat :=
+noncomputable def reference (i : Input) : Spec Rat Rat :=
   Rationals.values (Piecewise.reading i.slope i.offset i.knots i.queries) i.bound
 
 def run (i : Input) :=

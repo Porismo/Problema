@@ -477,7 +477,7 @@ structure Input where
   queries : List Plane.Query
   bound : Option Rat
 
-noncomputable def reference (i : Input) : Spec Rat :=
+noncomputable def reference (i : Input) : Spec Rat Rat :=
   Rationals.values (Plane.reading i.queries) i.bound
 
 def run (i : Input) :=

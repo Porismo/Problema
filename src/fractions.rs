@@ -261,11 +261,10 @@ pub(crate) fn model(p: &V, symbolic: bool, cached: &mut Option<Arc<Prepared>>) -
             "(Domain.classify solutions.holds)".into(),
         ),
         "min" | "max" => {
-            defs += "def score := Fraction.rank solutions.values\n";
             let sign = if q == "min" { "" } else { "-" };
-            defs += &format!("def cost (x : Rat) := {sign}score x\n");
+            defs += &format!("def cost (x : Rat) := {sign}x\n");
             (
-                format!("(.{q} score)"),
+                format!("(.{q} (fun x => x))"),
                 "(Ask.optimize solutions.holds cost)".into(),
             )
         }

@@ -553,7 +553,7 @@ structure Input where
   queries : List IntegerRegion.Query
   bound : Option Rat
 
-def reference (i : Input) : Spec Rat :=
+def reference (i : Input) : Spec Rat Rat :=
   Rationals.values (IntegerRegion.reading i.lower i.upper i.lo i.hi i.queries) i.bound
 
 def run (i : Input) :=

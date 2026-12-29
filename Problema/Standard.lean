@@ -17,10 +17,10 @@ namespace Problema.Standard
 
 /- Single integers. The source predicates are direct, while the engine
    computes endpoints or tests the two possible roots. -/
-def scalar (p : Int → Prop) (b : Int) : Spec Int :=
+def scalar (p : Int → Prop) (b : Int) : Spec Int Int :=
   ⟨none, p, id, (· ≤ b), .integer⟩
 
-def integer (s : IntSpace) (b : Int) : Engine Int :=
+def integer (s : IntSpace) (b : Int) : Engine Int Int :=
   ⟨scalar s.holds b, s.choose, s.single, s.enumerate, s.cardinality,
     s.minimum, s.maximum, s.upper b, s.shape⟩
 
@@ -39,7 +39,7 @@ end Bands
 namespace Unions
 
 def reference (i : Region × Int) := scalar i.1.holds i.2
-def run (i : Region × Int) : Engine Int :=
+def run (i : Region × Int) : Engine Int Int :=
   let s := i.1.space
   ⟨scalar s.holds i.2, s.choose, s.single, s.enumerate, s.cardinality,
     s.minimum, s.maximum, s.upper i.2, s.shape⟩
@@ -59,17 +59,15 @@ structure Input where
   terms : List Term
   bound : Term
 
-def reference (i : Input) : Spec Rat :=
-  let d := domain (i.terms.map Term.eval)
-  ⟨none, fun x => ∃ t ∈ i.terms, t.denotes x, rank d.values,
+def reference (i : Input) : Spec Rat Rat :=
+  ⟨none, fun x => ∃ t ∈ i.terms, t.denotes x, fun x => x,
     fun x => ∃ y, i.bound.denotes y ∧ x ≤ y, .finite⟩
 
-def solve (d : Domain Rat) (b : Option Rat) : Engine Rat :=
-  let score := rank d.values
+def solve (d : Domain Rat) (b : Option Rat) : Engine Rat Rat :=
   let claim := upper b
-  ⟨⟨none, d.holds, score, fun x => claim x = true, .finite⟩,
-    d.choose, d.single, d.enumerate, d.cardinality, d.optimum score,
-    d.optimum (fun x => -score x), d.checkAll claim, d.shape⟩
+  ⟨⟨none, d.holds, fun x => x, fun x => claim x = true, .finite⟩,
+    d.choose, d.single, d.enumerate, d.cardinality, d.optimum fun x => x,
+    d.optimum fun x => -x, d.checkAll claim, d.shape⟩
 
 def run (i : Input) := solve (domain (i.terms.map Term.eval)) i.bound.eval
 
@@ -82,8 +80,8 @@ theorem composable : Composable reference run :=
 
 theorem complete : Complete reference run := composable.1
 
-def values (xs : List (Option Rat)) (b : Option Rat) : Spec Rat :=
-  ⟨none, fun x => some x ∈ xs, rank (domain xs).values,
+def values (xs : List (Option Rat)) (b : Option Rat) : Spec Rat Rat :=
+  ⟨none, fun x => some x ∈ xs, fun x => x,
     fun x => ∃ y, b = some y ∧ x ≤ y, .finite⟩
 
 theorem agree (xs ys : List (Option Rat)) (b : Option Rat) (h : xs = ys) :
@@ -105,7 +103,7 @@ structure Input where
   queries : List Query
   bound : Option Rat
 
-def reference (i : Input) : Spec Rat :=
+def reference (i : Input) : Spec Rat Rat :=
   Rationals.values (reading i.weights i.queries) i.bound
 
 def run (i : Input) := Rationals.solve (domain (Probability.solve i.weights i.queries)) i.bound
@@ -124,7 +122,7 @@ structure Input where
   queries : List Moment.Query
   bound : Option Rat
 
-def reference (i : Input) : Spec Rat :=
+def reference (i : Input) : Spec Rat Rat :=
   Rationals.values (Moment.reading i.weights i.queries) i.bound
 
 def run (i : Input) :=
@@ -144,7 +142,7 @@ structure Input where
   queries : List Estimation.Query
   bound : Option Rat
 
-def reference (i : Input) : Spec Rat :=
+def reference (i : Input) : Spec Rat Rat :=
   let xs := Estimation.reading i.design i.queries
   { Rationals.values xs i.bound with rule := Estimation.denotes i.design i.queries }
 
@@ -247,28 +245,31 @@ theorem exact {X : Type} (d : Pool X) : d.contains = d.compile.holds := by
 
 end Pool
 
-structure Input (X : Type) where
+structure Input (X : Type) (C : Type := Int) where
   pool : Pool X
   test : X → Bool
-  cost : X → Int
+  cost : X → C
   claim : X → Bool
 
-variable {X : Type}
+variable {X C : Type} [LE C] [Reverse C] [DecidableLE C] [Std.IsLinearPreorder C]
 
-def reference (i : Input X) : Spec X :=
+omit [LE C] [Reverse C] [DecidableLE C] [Std.IsLinearPreorder C] in
+def reference (i : Input X C) : Spec X C :=
   ⟨some i.pool.contains, fun x => i.test x = true, i.cost, fun x => i.claim x = true, .finite⟩
 
-def run (i : Input X) : Engine X :=
+def run (i : Input X C) : Engine X C :=
   let d := i.pool.compile
   let sol := d.restrict i.test
   ⟨⟨some d.holds, fun x => i.test x = true, i.cost, fun x => i.claim x = true, .finite⟩,
     sol.choose, sol.single, sol.enumerate, sol.cardinality, sol.optimum i.cost,
-    sol.optimum (fun x => -i.cost x), sol.checkAll i.claim, sol.shape⟩
+    sol.greatest i.cost, sol.checkAll i.claim, sol.shape⟩
 
-theorem composable (X : Type) : Composable (reference (X := X)) run :=
+theorem composable (X C : Type) [LE C] [Reverse C] [DecidableLE C] [Std.IsLinearPreorder C] :
+    Composable (reference (X := X) (C := C)) run :=
   certify fun i => by unfold reference; rw [i.pool.exact]; rfl
 
-theorem complete (X : Type) : Complete (reference (X := X)) run := (composable X).1
+theorem complete (X C : Type) [LE C] [Reverse C] [DecidableLE C] [Std.IsLinearPreorder C] :
+    Complete (reference (X := X) (C := C)) run := (composable X C).1
 
 end Products
 
@@ -285,12 +286,12 @@ structure Input (n m : Nat) where
 
 variable {n m : Nat}
 
-def spec (p : Row n → Prop) (i : Input n m) : Spec (Row n) :=
+def spec (p : Row n → Prop) (i : Input n m) : Spec (Row n) Int :=
   ⟨none, p, i.cost, bounds i.claim, .size⟩
 
 def reference (i : Input n m) := spec i.system.holds i
 
-def engine (i : Input n m) (l : Line i.system.holds) : Engine (Row n) :=
+def engine (i : Input n m) (l : Line i.system.holds) : Engine (Row n) Int :=
   let b := l.link
   let e := l.region
   let p := Reduction.image e.holds b.forward
@@ -329,12 +330,12 @@ structure Input (n : Nat) where
 
 variable {n : Nat}
 
-def spec (i : Input n) (p : Bits n → Prop) : Spec (Bits n) :=
+def spec (i : Input n) (p : Bits n → Prop) : Spec (Bits n) Int :=
   ⟨none, p, score n i.weights, holds n i.claim, .size⟩
 
 def reference (i : Input n) := spec i (holds n i.rule)
 
-def run (i : Input n) : Engine (Bits n) :=
+def run (i : Input n) : Engine (Bits n) Int :=
   let t := compile n i.rule blank
   let d : Domain (Bits n) := ⟨fun x => t.eval x = true, t.rows, t.member, t.distinct⟩
   let count : Decision (Ask.count d.holds) :=
@@ -369,10 +370,10 @@ structure Input (s : Schema) where
 
 variable {s : Schema}
 
-def reference (i : Input s) : Spec (Values s) :=
+def reference (i : Input s) : Spec (Values s) Int :=
   ⟨none, fun x => i.rule x = true, i.cost, fun x => i.claim x = true, .size⟩
 
-def run (i : Input s) : Engine (Values s) :=
+def run (i : Input s) : Engine (Values s) Int :=
   let d := (layout s).domain.restrict i.rule
   let count := d.cardinality
   ⟨⟨none, d.holds, i.cost, fun x => i.claim x = true, .size⟩,
@@ -397,7 +398,7 @@ end Sets
     filter. The domain contains each function exactly once. -/
 def functionEngine {n k : Nat} (valid rule : (Fin n → Fin k) → Bool)
     (cost : (Fin n → Fin k) → Int) (claim : (Fin n → Fin k) → Bool) :
-    Engine (Fin n → Fin k) :=
+    Engine (Fin n → Fin k) Int :=
   let d := ((Coloring.functions k n).val.restrict valid).restrict rule
   let count := d.cardinality
   ⟨⟨none, d.holds, cost, fun f => claim f = true, .size⟩,
@@ -415,11 +416,11 @@ structure Input (v k : Nat) where
 
 variable {v k : Nat}
 
-def reference (i : Input v k) : Spec (Fin v → Fin k) :=
+def reference (i : Input v k) : Spec (Fin v → Fin k) Int :=
   ⟨none, fun f => Proper i.edges f ∧ i.rule f = true,
     i.cost, fun f => i.claim f = true, .size⟩
 
-def run (i : Input v k) : Engine (Fin v → Fin k) :=
+def run (i : Input v k) : Engine (Fin v → Fin k) Int :=
   functionEngine (fun f => check (paint f) i.edges) i.rule i.cost i.claim
 
 theorem composable (v k : Nat) : Composable (reference (v := v) (k := k)) run := by
@@ -443,11 +444,11 @@ structure Input (n k : Nat) where
 
 variable {n k : Nat}
 
-def reference (i : Input n k) : Spec (Fin n → Fin k) :=
+def reference (i : Input n k) : Spec (Fin n → Fin k) Int :=
   ⟨none, fun f => Matches i.counts f ∧ i.rule f = true,
     i.cost, fun f => i.claim f = true, .size⟩
 
-def run (i : Input n k) : Engine (Fin n → Fin k) :=
+def run (i : Input n k) : Engine (Fin n → Fin k) Int :=
   functionEngine (fun f => check (Coloring.paint f) i.counts) i.rule i.cost i.claim
 
 theorem composable (n k : Nat) : Composable (reference (n := n) (k := k)) run := by
@@ -470,10 +471,10 @@ structure Input (s : Schema) where
 
 variable {s : Schema}
 
-def reference (i : Input s) : Spec (Values s) :=
+def reference (i : Input s) : Spec (Values s) Int :=
   ⟨none, i.rule.holds, i.cost, i.claim.holds, .size⟩
 
-def run (i : Input s) : Engine (Values s) :=
+def run (i : Input s) : Engine (Values s) Int :=
   Sets.run ⟨i.rule.eval, i.cost, i.claim.eval⟩
 
 theorem composable (s : Schema) : Composable (reference (s := s)) run := by
@@ -495,10 +496,10 @@ structure Input (s : Schema) where
 
 variable {s : Schema}
 
-def reference (i : Input s) : Spec (Values s) :=
+def reference (i : Input s) : Spec (Values s) Int :=
   ⟨none, i.rule.holds, i.cost, i.claim.holds, .size⟩
 
-def run (i : Input s) : Engine (Values s) :=
+def run (i : Input s) : Engine (Values s) Int :=
   Sets.run ⟨i.rule.eval, i.cost, i.claim.eval⟩
 
 theorem composable (s : Schema) : Composable (reference (s := s)) run := by

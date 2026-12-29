@@ -334,7 +334,7 @@ structure Input where
   system : Option Rotation.Problem
   bound : Option Rat
 
-noncomputable def reference (i : Input) : Spec Rat :=
+noncomputable def reference (i : Input) : Spec Rat Rat :=
   Rationals.values (Rotation.reading i.system) i.bound
 
 def run (i : Input) :=

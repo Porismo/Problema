@@ -120,56 +120,6 @@ theorem exact (ts : List Term) :
   change _ = (some x ∈ ts.map Term.eval)
   simp [List.mem_map,Term.correct]
 
-/-- An integer objective for a finite set of rational values. -/
-def rank : List Rat → Rat → Int
-  | [], _ => 0
-  | a::xs, x => (if a < x then 1 else 0) + rank xs x
-
-private theorem step (a x y : Rat) (le : x ≤ y) :
-    (if a < x then (1 : Int) else 0) ≤ (if a < y then 1 else 0) := by
-  have : a < x → a < y :=
-    fun h => Rat.not_le.mp fun he => Rat.not_le.mpr h (Rat.le_trans le he)
-  split <;> split <;> grind
-
-private theorem mono (xs : List Rat) (x y : Rat) (le : x ≤ y) : rank xs x ≤ rank xs y := by
-  induction xs with
-  | nil => exact Int.le_refl _
-  | cons a xs ih => exact Int.add_le_add (step a x y le) ih
-
-private theorem strict (xs : List Rat) (x y : Rat) (m : x ∈ xs) (lt : x < y) :
-    rank xs x < rank xs y := by
-  induction xs with
-  | nil => simp at m
-  | cons a xs ih =>
-    rw [rank,rank]
-    rcases List.mem_cons.mp m with rfl | m
-    · have := mono xs x y (Rat.le_of_lt lt)
-      rw [ite_eq_right Rat.lt_irrefl,ite_eq_left lt]
-      omega
-    · exact Int.add_lt_add_of_le_of_lt (step a x y (Rat.le_of_lt lt)) (ih m)
-
-theorem order (xs : List Rat) (x y : Rat) (hy : y ∈ xs) :
-    rank xs x ≤ rank xs y ↔ x ≤ y := by
-  refine ⟨fun h => ?_,mono xs x y⟩
-  apply Classical.byContradiction
-  intro hn
-  exact Int.not_lt.mpr h (strict xs y x hy (Rat.not_le.mp hn))
-
-theorem minimum (d : Domain Rat) (x : Rat) :
-    (Ask.optimize d.holds (rank d.values)).valid x ↔
-      d.holds x ∧ ∀ y, d.holds y → x ≤ y := by
-  exact and_congr_right fun _ => forall_congr' fun y =>
-    forall_congr' fun hy => order _ x y ((d.mem y).mpr hy)
-
-theorem maximum (d : Domain Rat) (x : Rat) :
-    (Ask.optimize d.holds (fun y => -rank d.values y)).valid x ↔
-      d.holds x ∧ ∀ y, d.holds y → y ≤ x := by
-  exact and_congr_right fun hx => forall_congr' fun y =>
-    forall_congr' fun _ => by
-      dsimp only [id]
-      rw [← order _ y x ((d.mem x).mpr hx)]
-      omega
-
 def upper (b : Option Rat) (x : Rat) : Bool :=
   b.any fun y => decide (x ≤ y)
 

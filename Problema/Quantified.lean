@@ -234,7 +234,7 @@ structure Input where
   queries : List (Quantified.Query n (Quantified.signature tables))
   bound : Option Rat
 
-noncomputable def reference (i : Input) : Spec Rat :=
+noncomputable def reference (i : Input) : Spec Rat Rat :=
   Rationals.values (Quantified.reading i.n i.tables i.theory i.queries) i.bound
 
 def run (i : Input) :=

@@ -289,7 +289,7 @@ structure Input where
   degrees : List Nat
   bound : Option Rat
 
-def reference (i : Input) : Spec Rat :=
+def reference (i : Input) : Spec Rat Rat :=
   Rationals.values (Generating.reading i.series i.degrees) i.bound
 
 def run (i : Input) :=

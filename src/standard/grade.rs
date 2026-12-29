@@ -377,7 +377,7 @@ pub(super) fn discharge(levels: &mut V) -> Result<V> {
             "finite-products",
             "Products",
             "∀ X : Type, ",
-            "(Products.reference (X := X))",
+            "(Products.reference (X := X) (C := Int))",
         ),
         (
             "integer-lines",
@@ -394,7 +394,7 @@ pub(super) fn discharge(levels: &mut V) -> Result<V> {
             proofs.push(j!(name));
             if !names.contains(&name) {
                 source += &format!(
-                    "theorem {name} : {binders}{obligation} {reference} {module}.run := Problema.Standard.{module}.{field}\n"
+                    "theorem {name} : {binders}{obligation} {reference} {module}.run := by intros; apply Problema.Standard.{module}.{field}\n"
                 );
                 names.push(name);
             }

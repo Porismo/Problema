@@ -395,7 +395,7 @@ structure Input where
   queries : List FunctionLimit.Query
   bound : Option Rat
 
-noncomputable def reference (i : Input) : Spec Rat :=
+noncomputable def reference (i : Input) : Spec Rat Rat :=
   Rationals.values (FunctionLimit.reading i.queries) i.bound
 
 def run (i : Input) := Rationals.solve (Fraction.domain (FunctionLimit.solve i.queries)) i.bound

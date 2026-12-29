@@ -475,7 +475,7 @@ structure Input where
   queries : List Distribution.Query
   bound : Option Rat
 
-def reference (i : Input) : Spec Rat :=
+def reference (i : Input) : Spec Rat Rat :=
   { Rationals.values (Distribution.reading i.components i.queries) i.bound with
     rule := Distribution.denotes i.components i.queries }
 

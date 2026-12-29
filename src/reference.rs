@@ -476,7 +476,7 @@ fn rationals(p: &V) -> Result<String> {
         format!("([{xs}] : List (Option Rat))")
     };
     let question = match string(&p["ask"])? {
-        q @ ("min" | "max") => format!("(.{q} (Fraction.rank (Fraction.domain {values}).values))"),
+        q @ ("min" | "max") => format!("(.{q} (fun x => x))"),
         "prove-le" => format!(
             "(.prove (fun x => {}.any (fun y => decide (x ≤ y)) = true))",
             fraction(&p["bound"])?
@@ -520,20 +520,11 @@ fn proportion(p: &V) -> Result<String> {
             Ok((fraction(&j!(0))?, fraction(v)?))
         }
     }
-    fn read(e: &V) -> Result<(String, String)> {
+    fn read(e: &V) -> Result<String> {
         match op(e)? {
             (name @ ("and" | "or"), [p, q]) => {
-                let (l, f) = read(p)?;
-                let (r, g) = read(q)?;
-                let (op, ctor) = if name == "and" {
-                    ("&&", "both")
-                } else {
-                    ("||", "either")
-                };
-                Ok((
-                    format!("({l} {op} {r})"),
-                    format!("(Ratio.Formula.{ctor} {f} {g})"),
-                ))
+                let op = if name == "and" { "&&" } else { "||" };
+                Ok(format!("({} {op} {})", read(p)?, read(q)?))
             }
             ("eq", [lhs, r]) => {
                 let ("div", [num, den]) = op(lhs)? else {
@@ -542,20 +533,16 @@ fn proportion(p: &V) -> Result<String> {
                 let (a, b) = affine(num)?;
                 let (c, d) = affine(den)?;
                 let rate = fraction(r)?;
-                let rule = format!(
+                Ok(format!(
                     "({a}.any fun a => {b}.any fun b => {c}.any fun c => {d}.any fun d => {rate}.any fun r => decide (c*x+d ≠ 0 ∧ (a*x+b)/(c*x+d) = r))"
-                );
-                Ok((
-                    rule,
-                    format!("(Ratio.Formula.ratio {a} {b} {c} {d} {rate})"),
                 ))
             }
             _ => bail!("invalid proportion"),
         }
     }
-    let (test, e) = read(&p["where"][1])?;
+    let test = read(&p["where"][1])?;
     let q = match string(&p["ask"])? {
-        q @ ("min" | "max") => format!("(.{q} {e}.space.cost)"),
+        q @ ("min" | "max") => format!("(.{q} (fun x => x))"),
         "prove-le" => format!(
             "(.prove (fun x => {}.any (fun y => decide (x ≤ y)) = true))",
             fraction(&p["bound"])?
@@ -692,7 +679,7 @@ fn proportions(p: &V) -> Result<String> {
         quantity_of(quantity)?
     );
     let q = match string(&p["ask"])? {
-        q @ ("min" | "max") => format!("(.{q} {problem}.space.cost)"),
+        q @ ("min" | "max") => format!("(.{q} (fun x => x))"),
         "prove-le" => format!(
             "(.prove (fun x => {}.any (fun y => decide (x ≤ y)) = true))",
             fraction(&p["bound"])?

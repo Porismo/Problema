@@ -1656,7 +1656,7 @@ structure Input where
   stations : List Evolution.Station
   bound : Option Rat
 
-noncomputable def reference (i : Input) : Spec Rat :=
+noncomputable def reference (i : Input) : Spec Rat Rat :=
   Rationals.values (Evolution.reading i.dimension i.start i.system i.steps i.stations) i.bound
 
 def run (i : Input) :=

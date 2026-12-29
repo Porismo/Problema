@@ -473,7 +473,7 @@ structure Input where
   queries : List SignChart.Query
   bound : Option Rat
 
-noncomputable def reference (i : Input) : Spec Rat :=
+noncomputable def reference (i : Input) : Spec Rat Rat :=
   Rationals.values (SignChart.reading i.predicate i.queries) i.bound
 
 def run (i : Input) :=

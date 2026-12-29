@@ -506,7 +506,7 @@ structure Input where
   queries : List (Option Convergence.Query)
   bound : Option Rat
 
-noncomputable def reference (i : Input) : Spec Rat :=
+noncomputable def reference (i : Input) : Spec Rat Rat :=
   Rationals.values (Convergence.reading i.queries) i.bound
 
 def run (i : Input) :=

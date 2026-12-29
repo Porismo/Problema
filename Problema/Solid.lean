@@ -490,7 +490,7 @@ structure Input where
   queries : List Solid.Query
   bound : Option Rat
 
-def reference (i : Input) : Spec Rat :=
+def reference (i : Input) : Spec Rat Rat :=
   Rationals.values (Solid.reading i.queries) i.bound
 
 def run (i : Input) := Rationals.solve (Fraction.domain (Solid.solve i.queries)) i.bound

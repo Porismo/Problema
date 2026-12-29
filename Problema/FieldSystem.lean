@@ -34,7 +34,7 @@ structure Input where
   queries : List (Elimination.Query field.carrier)
   bound : Option Rat
 
-noncomputable def reference (i : Input) : Spec Rat :=
+noncomputable def reference (i : Input) : Spec Rat Rat :=
   Rationals.values (FieldSystem.reading i.field i.part i.width i.rows i.queries) i.bound
 
 def run (i : Input) :=

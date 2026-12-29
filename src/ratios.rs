@@ -304,14 +304,10 @@ pub(crate) fn model(p: &V) -> Result<Model> {
         "one" | "unique" | "all" | "count" => (format!(".{q}"), format!("(Ask.{q} expr.holds)")),
         "classify" => (".classifySize".into(), "(classifySize expr.holds)".into()),
         "min" | "max" => {
-            let cost = if q == "min" {
-                "region.cost"
-            } else {
-                "(fun x => -region.cost x)"
-            };
+            let sign = if q == "min" { "" } else { "-" };
             (
-                format!("(.{q} region.cost)"),
-                format!("(Ask.optimize expr.holds {cost})"),
+                format!("(.{q} (fun x => x))"),
+                format!("(Ask.optimize expr.holds (fun x => {sign}x))"),
             )
         }
         "prove-le" => {

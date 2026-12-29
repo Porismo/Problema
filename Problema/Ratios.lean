@@ -164,9 +164,6 @@ private theorem below (d : Domain Rat) (k : Int) :
     omega
   · unfold low; omega
 
-def cost (s : Space) : Rat → Int :=
-  if s.outside then Rat.floor else Fraction.rank s.exceptions.values
-
 def choose : (s : Space) → Decision (Ask.one s.holds)
   | ⟨false,d⟩ => d.choose
   | ⟨true,d⟩ =>
@@ -196,36 +193,18 @@ def cardinality : (s : Space) → Decision (Ask.count s.holds)
     unfold high at this
     omega⟩
 
-def minimum : (s : Space) → Decision (Ask.optimize s.holds s.cost)
-  | ⟨false,d⟩ => d.optimum (Fraction.rank d.values)
+def minimum : (s : Space) → Decision (Ask.optimize s.holds fun x => x)
+  | ⟨false,d⟩ => d.optimum fun x => x
   | ⟨true,d⟩ => ⟨none,by
     rintro ⟨x,_,opt⟩
-    exact Int.not_lt.mpr (opt _ (below d x.floor).1) (below d x.floor).2⟩
+    exact Int.not_lt.mpr (Rat.floor_monotone (opt _ (below d x.floor).1)) (below d x.floor).2⟩
 
-def maximum : (s : Space) → Decision (Ask.optimize s.holds (fun x => -s.cost x))
-  | ⟨false,d⟩ => d.optimum (fun x => -Fraction.rank d.values x)
+def maximum : (s : Space) → Decision (Ask.optimize s.holds fun x => -x)
+  | ⟨false,d⟩ => d.optimum fun x => -x
   | ⟨true,d⟩ => ⟨none,by
     rintro ⟨x,_,opt⟩
-    have h : -x.floor ≤ -(high d x.floor : Rat).floor := opt _ (above d x.floor).1
-    have := (above d x.floor).2
-    omega⟩
-
-theorem min_exact (s : Space) (x : Rat) :
-    (Ask.optimize s.holds s.cost).valid x ↔ s.holds x ∧ ∀ y, s.holds y → x ≤ y := by
-  obtain ⟨_ | _, d⟩ := s
-  · exact Fraction.minimum d x
-  · have no := (Space.minimum ⟨true,d⟩).no rfl
-    refine ⟨fun h => False.elim (no ⟨x,h⟩),fun h => False.elim ?_⟩
-    exact Int.not_lt.mpr (Rat.floor_monotone (h.2 _ (below d x.floor).1)) (below d x.floor).2
-
-theorem max_exact (s : Space) (x : Rat) :
-    (Ask.optimize s.holds (fun y => -s.cost y)).valid x ↔
-      s.holds x ∧ ∀ y, s.holds y → y ≤ x := by
-  obtain ⟨_ | _, d⟩ := s
-  · exact Fraction.maximum d x
-  · have no := (Space.maximum ⟨true,d⟩).no rfl
-    refine ⟨fun h => False.elim (no ⟨x,h⟩),fun h => False.elim ?_⟩
-    exact Int.not_lt.mpr (Rat.floor_monotone (h.2 _ (above d x.floor).1)) (above d x.floor).2
+    exact Int.not_lt.mpr (Rat.floor_monotone (Rat.neg_le_neg_iff.mp (opt _ (above d x.floor).1)))
+      (above d x.floor).2⟩
 
 private theorem no_upper (d : Domain Rat) (b : Option Rat) :
     ¬ ∀ x, ¬ d.holds x → Fraction.upper b x = true := by

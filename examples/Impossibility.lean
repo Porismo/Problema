@@ -102,12 +102,12 @@ def deletes (w : List Pair × Table) := fits (fun j => j ∉ w.1) w.2
 
 theorem oneDeletion (i : Pair) :
     Certified (Ask.optimize deletes (fun w => w.1.length)) ([i],repair i) := by
-  have h : deletes ([i],repair i) ∧ ∀ w, deletes w → ([i].length : Int) ≤ w.1.length := by
+  have h : deletes ([i],repair i) ∧ ∀ w, deletes w → [i].length ≤ w.1.length := by
     constructor
     · exact (observes (· ∉ [i]) i).mpr (by simp)
     · rintro ⟨_|⟨j,js⟩,t⟩ ok
       · exact (impossible ⟨t,ok.1,fun k _ => ok.2 k (by simp)⟩).elim
-      · simp; omega
+      · simp
   exact ⟨⟨_,h⟩,h⟩
 
 -- The realizing table determines its ten new targets. Charge the sum
@@ -136,8 +136,8 @@ theorem fourUnits (i : Pair) : changeCost (repair i) = 4 ∧
     exact (by decide : ∀ k : Pair, total (fun j =>
       (16 - (if j = k then 12 else 16)) + ((if j = k then 12 else 16) - 16)) = 4) i
   have best : balanced (repair i) ∧
-      ∀ t, balanced t → (changeCost (repair i) : Int) ≤ changeCost t :=
-    ⟨(repaired i).1,fun t ht => Int.ofNat_le.mpr (cost.symm ▸ lower t ht)⟩
+      ∀ t, balanced t → changeCost (repair i) ≤ changeCost t :=
+    ⟨(repaired i).1,fun t ht => cost.symm ▸ lower t ht⟩
   exact ⟨cost,⟨⟨_,best⟩,best⟩⟩
 
 -- The original rejects every table. A test must expose every proper relaxation.
@@ -176,8 +176,8 @@ theorem tenTests : Certified (Ask.optimize identifies (fun ts => ts.length))
         Classical.epsilon_spec bad (ok (label t) ne)⟩
     simpa using (List.nodup_finRange _).length_le_of_subset sub
   let tests := (List.finRange 10).map repair
-  have win : identifies tests ∧ ∀ ts, identifies ts → (tests.length : Int) ≤ ts.length :=
-    ⟨(test_iff _).mpr List.mem_finRange,fun ts h => Int.ofNat_le.mpr (by simpa [tests] using best ts h)⟩
+  have win : identifies tests ∧ ∀ ts, identifies ts → tests.length ≤ ts.length :=
+    ⟨(test_iff _).mpr List.mem_finRange,fun ts h => by simpa [tests] using best ts h⟩
   exact ⟨⟨_,win⟩,win⟩
 
 end Impossibility

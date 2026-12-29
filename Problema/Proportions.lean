@@ -721,12 +721,12 @@ theorem Input.exact (i : Input) : i.holds = i.space.holds := by
   | formula e _ => exact e.exact
   | problem p _ => exact p.exact
 
-def reference (i : Input) : Spec Rat :=
-  ⟨none, i.holds, i.space.cost, fun x => Fraction.upper i.bound x = true, .size⟩
+def reference (i : Input) : Spec Rat Rat :=
+  ⟨none, i.holds, fun x => x, fun x => Fraction.upper i.bound x = true, .size⟩
 
-def run (i : Input) : Engine Rat :=
+def run (i : Input) : Engine Rat Rat :=
   let s := i.space
-  ⟨⟨none, s.holds, s.cost, fun x => Fraction.upper i.bound x = true, .size⟩,
+  ⟨⟨none, s.holds, fun x => x, fun x => Fraction.upper i.bound x = true, .size⟩,
     s.choose, s.single, s.enumerate, s.cardinality, s.minimum, s.maximum,
     s.upper i.bound, s.shape⟩
 

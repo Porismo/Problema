@@ -603,7 +603,7 @@ structure Input where
   queries : List Matrix.Query
   bound : Option Rat
 
-noncomputable def reference (i : Input) : Spec Rat :=
+noncomputable def reference (i : Input) : Spec Rat Rat :=
   Rationals.values (Matrix.reading i.queries) i.bound
 
 def run (i : Input) := Rationals.solve (Fraction.domain (Matrix.solve i.queries)) i.bound

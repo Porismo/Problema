@@ -406,7 +406,7 @@ structure Input where
   queries : List Radical.Query
   bound : Option Rat
 
-noncomputable def reference (i : Input) : Spec Rat :=
+noncomputable def reference (i : Input) : Spec Rat Rat :=
   Rationals.values (Radical.reading i.radicand i.queries) i.bound
 
 def run (i : Input) :=

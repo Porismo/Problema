@@ -154,7 +154,7 @@ structure Input where
   system : Option PolySystem.System
   bound : Option Rat
 
-def reference (i : Input) : Spec Rat :=
+def reference (i : Input) : Spec Rat Rat :=
   Rationals.values (PolySystem.reading i.system) i.bound
 
 def run (i : Input) :=

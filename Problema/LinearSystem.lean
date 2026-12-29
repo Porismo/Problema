@@ -440,7 +440,7 @@ structure Input where
   queries : List LinearSystem.Query
   bound : Option Rat
 
-noncomputable def reference (i : Input) : Spec Rat :=
+noncomputable def reference (i : Input) : Spec Rat Rat :=
   Rationals.values (LinearSystem.reading i.width i.rows i.queries) i.bound
 
 def run (i : Input) :=

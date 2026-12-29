@@ -2,7 +2,7 @@ import Problema.Core
 
 namespace Problema
 
-universe u v
+universe u v w
 
 /-- A finite predicate with a complete enumeration and no duplicates. -/
 structure Domain (α : Type u) where
@@ -125,13 +125,13 @@ theorem count (n : Nat) (h : d.values.length = n) :
   · intro x
     rw [← d.mem, List.mem_iff_get]
 
-theorem optimal (cost : α → Int) (x : α) (hx : x ∈ d.values)
+theorem optimal {C : Type w} [LE C] [DecidableLE C] (cost : α → C) (x : α) (hx : x ∈ d.values)
     (best : d.values.all (fun y => decide (cost x ≤ cost y)) = true) :
     (Ask.optimize d.holds cost).valid x :=
   ⟨d.member x hx, fun y hy => of_decide_eq_true
     (List.all_eq_true.mp best y ((d.mem y).mpr hy))⟩
 
-theorem no_optimum (cost : α → Int) (h : d.values = []) :
+theorem no_optimum {C : Type w} [LE C] (cost : α → C) (h : d.values = []) :
     ¬ (Ask.optimize d.holds cost).coherent := by
   rintro ⟨x, hx, _⟩
   exact d.empty h ⟨x, hx⟩

@@ -370,7 +370,7 @@ structure Input where
   queries : List Ring.Query
   bound : Option Rat
 
-noncomputable def reference (i : Input) : Spec Rat :=
+noncomputable def reference (i : Input) : Spec Rat Rat :=
   Rationals.values (Ring.reading i.n i.table i.ideal i.queries) i.bound
 
 def run (i : Input) :=

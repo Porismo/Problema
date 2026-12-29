@@ -210,13 +210,13 @@ impl Recipe {
         ensure!(p["ask"] == q, "question changed");
         let (promise, finish) = match q {
             "min" | "max" | "prove" => {
-                let (method, arg, params) = if q == "prove" {
-                    ("asserts", "", "y")
+                let (method, arg, params, all, ty) = if q == "prove" {
+                    ("asserts", "", "y", "y", "Prop")
                 } else {
-                    ("costs", " v", "y v")
+                    ("costs", " v", "y v", "y (v : Int)", "Int")
                 };
                 let promise = format!(
-                    "∃ f g, {src}.question = .{q} f ∧ {dst}.question = .{q} g ∧ ∀ {params}, {src}.question.{method} (_link.inverse y){arg} ↔ {dst}.question.{method} y{arg}"
+                    "∃ f g : _ → {ty}, {src}.question = .{q} f ∧ {dst}.question = .{q} g ∧ ∀ {all}, {src}.question.{method} (_link.inverse y){arg} ↔ {dst}.question.{method} y{arg}"
                 );
                 let proof = if has(seed, "sets") {
                     format!(

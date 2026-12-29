@@ -226,7 +226,7 @@ structure Input where
   queries : List Equation.Query
   bound : Option Rat
 
-noncomputable def reference (i : Input) : Spec Rat :=
+noncomputable def reference (i : Input) : Spec Rat Rat :=
   { Rationals.values (Equation.reading i.queries) i.bound with
     rule := Equation.denotes i.queries }
 

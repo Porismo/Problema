@@ -316,7 +316,7 @@ structure Input where
   queries : List Coordinate.Query
   bound : Option Rat
 
-def reference (i : Input) : Spec Rat :=
+def reference (i : Input) : Spec Rat Rat :=
   let xs := Coordinate.reading i.queries
   { Rationals.values xs i.bound with rule := Coordinate.denotes i.queries }
 
