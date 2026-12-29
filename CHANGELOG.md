@@ -48,7 +48,8 @@ What changed, newest first. Dates are those of the merge.
     quantifier binds, a list of the wrong length, a coordinate, outcome or predictor
     that does not exist, a root of multiplicity 0, a division in a ring that is no
     field, a functional identity over an infinite ring, and an `evolution` system
-    that names something twice or needs a derivative of the order that it defines.
+    that names something twice, uses other characters than letters and digits in a
+    name or needs a derivative of the order that it defines.
     Only the limits on sizes belong to the commands alone. They include the smallest
     sizes, such as one equation or two axes.
 - A cost can have any type with a total order, such as the rational numbers. Until

@@ -650,9 +650,10 @@ mod tests {
         let mut texts = vec![];
         let mut read = |f: &V| -> Result<()> {
             let t = templates(f, true)?;
-            // The reading does not depend on the question, except for a bound.
-            let (bound, free): (Vec<_>, Vec<_>) = t.questions.iter().partition(|q| has(q, "bound"));
-            for q in bound.first().into_iter().chain(free.first()) {
+            // Without a bound, a cost or a claim, the questions differ only in `ask`.
+            let own = |q: &V| ["bound", "cost", "claim"].iter().any(|k| has(q, k));
+            let (own, alike): (Vec<_>, Vec<_>) = t.questions.iter().partition(|q| own(q));
+            for q in own.into_iter().chain(alike.first().copied()) {
                 let (i, steps) = (texts.len(), f.get("steps"));
                 let (code, ..) = declarations(q, steps, &t.binding, &mut Set::new(), i)?;
                 let (meaning, rest) = code.split_once("def evaluate").unwrap();
@@ -662,7 +663,8 @@ mod tests {
             Ok(())
         };
         let results = array(&suites)?.iter().map(|s| read(&s["template"]));
-        // The others have a parameter where a proof for all integers needs a number.
+        // Six of the others have a parameter where a number is needed. The rules of four are
+        // outside what a proof for all integers covers, such as an `or` or a product of unknowns.
         assert_eq!(results.filter(Result::is_err).count(), 10);
         for (i, texts) in texts.chunks(200).enumerate() {
             let names: Vec<_> = (0..texts.len())
