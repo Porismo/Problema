@@ -105,6 +105,9 @@ def integrals (qs : Items) : Option Values := do
 
 /-! ### Limits of sequences and infinite sums -/
 
+/-- A power of a term that decreases to zero. The power 0 would leave a constant. -/
+def positive (p : Data) : Option Nat := (nat p).filter (0 < ·)
+
 /-- The geometric parts of a sequence and its other parts, which have the word `tail`. -/
 def parts (tail : Nat) :
     Items → Option (List (Option Convergence.Mode) × List (Option Convergence.Tail))
@@ -117,7 +120,8 @@ def parts (tail : Nat) :
       else none
     | i![c, b, p] =>
       if w = tail then
-        some (modes, Convergence.reciprocalTail (← fraction c) (← fraction b) (← nat p) :: tails)
+        some (modes,
+          Convergence.reciprocalTail (← fraction c) (← fraction b) (← positive p) :: tails)
       else none
     | _ => none
   | _ => none
@@ -356,38 +360,44 @@ def regions : Items → Option Values
 
 /-! ### Integers with quantifiers -/
 
-def projectionsTerm : Data → Option (Option IntProjection.Term)
+/-- The number of a quantifier, counted outwards. It stands inside `d` of them. -/
+def quantifier (d : Nat) (k : Data) : Option Nat := (nat k).filter (· < d)
+
+def projectionsTerm (d : Nat) : Data → Option (Option IntProjection.Term)
   | e!["axis"] => some (IntProjection.term none (some 1) (some 0))
   | e!["affine", a, b] => do some (IntProjection.term none (← fraction a) (← fraction b))
   | e!["offset", k, a, b] => do
-    some (IntProjection.term (some (← nat k)) (← fraction a) (← fraction b))
-  | e!["bound", k] => do some (IntProjection.term (some (← nat k)) (some 0) (some 0))
+    some (IntProjection.term (some (← quantifier d k)) (← fraction a) (← fraction b))
+  | e!["bound", k] => do
+    some (IntProjection.term (some (← quantifier d k)) (some 0) (some 0))
   | x => do some (IntProjection.term none (some 0) (← fraction x))
 
-def comparison (t : Fraction.Test) (a b : Data) : Option (Option IntProjection.Formula) := do
-  let a ← projectionsTerm a; let b ← projectionsTerm b
+def comparison (t : Fraction.Test) (d : Nat) (a b : Data) :
+    Option (Option IntProjection.Formula) := do
+  let a ← projectionsTerm d a; let b ← projectionsTerm d b
   some (a.bind fun x => b.map fun y => .cmp t x y)
 
-def projectionsExpr : Data → Option (Option IntProjection.Formula)
-  | e!["eq", a, b] => comparison .eq a b
-  | e!["ne", a, b] => comparison .ne a b
-  | e!["le", a, b] => comparison .le a b
-  | e!["ge", a, b] => comparison .ge a b
-  | e!["lt", a, b] => comparison .lt a b
-  | e!["gt", a, b] => comparison .gt a b
-  | e!["exists", p] => do let p ← projectionsExpr p; some (p.map .ex)
-  | e!["forall", p] => do let p ← projectionsExpr p; some (p.map .univ)
-  | e!["not", p] => do let p ← projectionsExpr p; some (p.map .neg)
-  | e!["and", p, q] => do
-    let p ← projectionsExpr p; let q ← projectionsExpr q
+/-- A formula inside `d` quantifiers. -/
+def projectionsExpr : Data → (d : Nat) → Option (Option IntProjection.Formula)
+  | e!["eq", a, b], d => comparison .eq d a b
+  | e!["ne", a, b], d => comparison .ne d a b
+  | e!["le", a, b], d => comparison .le d a b
+  | e!["ge", a, b], d => comparison .ge d a b
+  | e!["lt", a, b], d => comparison .lt d a b
+  | e!["gt", a, b], d => comparison .gt d a b
+  | e!["exists", p], d => do let p ← projectionsExpr p (d + 1); some (p.map .ex)
+  | e!["forall", p], d => do let p ← projectionsExpr p (d + 1); some (p.map .univ)
+  | e!["not", p], d => do let p ← projectionsExpr p d; some (p.map .neg)
+  | e!["and", p, q], d => do
+    let p ← projectionsExpr p d; let q ← projectionsExpr q d
     some (p.bind fun x => q.map fun y => .conj x y)
-  | e!["or", p, q] => do
-    let p ← projectionsExpr p; let q ← projectionsExpr q
+  | e!["or", p, q], d => do
+    let p ← projectionsExpr p d; let q ← projectionsExpr q d
     some (p.bind fun x => q.map fun y => .disj x y)
-  | e!["implies", p, q] => do
-    let p ← projectionsExpr p; let q ← projectionsExpr q
+  | e!["implies", p, q], d => do
+    let p ← projectionsExpr p d; let q ← projectionsExpr q d
     some (p.bind fun x => q.map fun y => .disj (.neg x) y)
-  | _ => none
+  | _, _ => none
 termination_by structural d => d
 
 def projectionsQuery : Data → Option IntProjection.Query
@@ -403,7 +413,7 @@ def projectionsQuery : Data → Option IntProjection.Query
 
 def projections : Items → Option Values
   | i![p | qs] => do
-    some (IntProjection.reading (← projectionsExpr p) (← each projectionsQuery qs))
+    some (IntProjection.reading (← projectionsExpr p 0) (← each projectionsQuery qs))
   | _ => none
 
 /-! ### Compact sets of points and converging tails -/

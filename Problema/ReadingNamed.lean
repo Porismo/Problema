@@ -149,9 +149,9 @@ def term (names : List (Nat × Entry R)) : Data → Option (Entry R)
   | e!["sub", a, b] => do
     let f ← (← term names a).integer; let g ← (← term names b).integer
     some ⟨.integer, fun r => Int.sub (f r) (g r)⟩
-  | e!["mod", a, b] => do
-    let f ← (← term names a).integer; let g ← (← term names b).integer
-    some ⟨.integer, fun r => Int.emod (f r) (g r)⟩
+  | e!["mod", a, .int m] => do
+    let f ← (← term names a).integer
+    if 0 < m then some ⟨.integer, fun r => Int.emod (f r) m⟩ else none
   | e!["min", a, b] => do
     let f ← (← term names a).integer; let g ← (← term names b).integer
     some ⟨.integer, fun r => if f r ≤ g r then f r else g r⟩

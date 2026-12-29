@@ -8,12 +8,44 @@ What changed, newest first. Dates are those of the merge.
 
 ### 2026-12-29
 
-- `family --symbolic` proves its wording too. The theorem `stated` quotes the JSON
-  and English texts of a template and proves that they mean what the rest of the
-  proof is about, for every value of the parameters. `seeded` does the same for the
-  question from which a design starts. Until now only Rust had read these texts, and
-  the command said `UNPROVED wording`. Reports have the new theorems, so make those
-  that you replay with `--check` again.
+- `family --symbolic` proves its wording too. For each question, the theorem `stated`
+  quotes the JSON and English texts and proves that they mean what the rest of the
+  proof is about, for every value of the parameters. In a design it quotes the
+  generated question, and `seeded` the one from which the design starts. Until now
+  only Rust had read these texts, and the command said `UNPROVED wording`. Reports
+  have the new theorems, so make those that you replay with `--check` again. This
+  includes reports of `relate` about designs. A few templates close to the limits
+  of 64 KiB and 90 seconds no longer fit, above all if a parameter has a name with
+  letters beyond ASCII.
+- The Lean library has one [general language](docs/specification.md#the-general-language)
+  for questions with named unknowns. Domains, rules, costs and claims are
+  expressions with exact numbers, truth values and labels. A question about other
+  unknowns and the result of any of the 55 mathematical families are values too. A
+  cost can be a list of numbers, and an expression can have no value, as in a
+  division by zero.
+  - A question has a meaning only if it is well-formed: its parts have the right
+    kind, its names do not depend on each other in a circle, and every family can
+    read its arguments. The English text states the rules about missing values.
+    A question can also have no names, but a question inside another needs one.
+  - The theorems in `Kinds.lean` prove that the check of the kinds is right: no
+    expression has a value of another kind, and equal numbers are one value.
+  - `General.check` settles such a question in one calculation in the kernel, and
+    `General.check_correct` proves that its verdict is true.
+  - `General.whole` is one meaning for every question, general or not. `Posed` says
+    in a certificate that both of its texts have this meaning.
+  - `Agree.agreement` proves that the general language and the earlier reading of
+    named unknowns never disagree: they have the same solutions and the same correct
+    answers.
+  - The commands do not use it yet.
+  - The earlier reading refuses `["mod", a, b]` unless `b` is a positive number, and
+    `rotations` with equal or opposite rates in its first equation, as the commands
+    always did.
+  - Lean adjoins a root of every irreducible monic polynomial with integer
+    coefficients (`rationalRoot_iff`). Until now its search for a proof was limited,
+    so it refused some of them, such as $x^4+10001$.
+  - Lean refuses some arguments that the commands refuse too: residues modulo 1, the
+    power 0 in `reciprocal` and `telescope`, and a `bound` in `projections` that no
+    quantifier binds.
 - A cost can have any type with a total order, such as the rational numbers. Until
   now it had to be an integer. Questions about exact results are now minimized
   and maximized by the numbers themselves. A maximum needs no negation, and

@@ -89,3 +89,13 @@ import Problema.ReadingNamed
 import Problema.ReadingSets
 import Problema.Meaning
 import Problema.Stated
+import Problema.General
+import Problema.Walk
+import Problema.Depends
+import Problema.Compute
+import Problema.Verdict
+import Problema.Kinds
+import Problema.Phrase
+import Problema.Library
+import Problema.Posed
+import Problema.Agree
