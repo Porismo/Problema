@@ -126,9 +126,9 @@ text has at most one meaning. The kernel does not run the readers. It runs fast
 writers from [`Problema.Print`](../Problema/Print.lean) and compares letters,
 and `read_json` and `read_wording` turn that comparison into a reading. Every
 opening line is ASCII. For a text with letters beyond ASCII, such as a name in
-another script, the kernel runs both readers instead (`Stated.read`), which is
-slower. The tactic `stated` only builds the
-term. Lean's kernel and Nanoda check every equation, so a changed number, a
+another script, or with a word of more than 64 characters, the kernel runs both
+readers instead (`Stated.read`), which is slower. The tactic `stated` only builds
+the term. Lean's kernel and Nanoda check every equation, so a changed number, a
 swapped operator, a wrong opening line or a different JSON object fails in Lean
 ([test](../src/tests.rs)). The kernel reports an `application type mismatch`, or
 the tactic finds no reading of the text.
@@ -299,12 +299,13 @@ neither proof.
 
 For each template question [the symbolic compiler](../src/family.rs) emits a Lean
 function `evaluate` and six general theorems universally quantified over $t$. A
-design has a seventh, `seeded`.
+design has two more, `seeded` and `designed`.
 
 | Theorem | Conclusion for arbitrary parameters |
 |---|---|
 | `stated` | The JSON and English texts of the question mean $S$ |
 | `seeded` | The texts of the question from which a design starts mean its seed |
+| `designed` | A bijection between the feasible points of the seed and of $S$ keeps the role of the question and the cost or claim of each point |
 | `faithful` | `Faithful S T P`, including the question role and exact target |
 | `coverage` | `Coverage T.feasible w` |
 | `resolved` | `Resolved P r` |

@@ -641,6 +641,38 @@ mod tests {
         Ok(())
     }
 
+    /// Lean reads the template of every task in the coverage standard. A reader must not look
+    /// at a number that depends on a parameter, because the kernel cannot decide anything
+    /// about it for all values at once.
+    #[test]
+    fn every_template_is_read() -> Result<()> {
+        let suites: V = serde_json::from_str(include_str!("../standard/benchmarks.json"))?;
+        let mut texts = vec![];
+        let mut read = |f: &V| -> Result<()> {
+            let t = templates(f, true)?;
+            // The reading does not depend on the question, except for a bound.
+            let (bound, free): (Vec<_>, Vec<_>) = t.questions.iter().partition(|q| has(q, "bound"));
+            for q in bound.first().into_iter().chain(free.first()) {
+                let (i, steps) = (texts.len(), f.get("steps"));
+                let (code, ..) = declarations(q, steps, &t.binding, &mut Set::new(), i)?;
+                let (meaning, rest) = code.split_once("def evaluate").unwrap();
+                let stated = rest.lines().find(|l| l.starts_with("theorem stated"));
+                texts.push(format!("{meaning}{}\nend Family{i}\n", stated.unwrap()));
+            }
+            Ok(())
+        };
+        let results = array(&suites)?.iter().map(|s| read(&s["template"]));
+        // The others have a parameter where a proof for all integers needs a number.
+        assert_eq!(results.filter(Result::is_err).count(), 10);
+        for (i, texts) in texts.chunks(200).enumerate() {
+            let names: Vec<_> = (0..texts.len())
+                .map(|k| format!("Family{}.stated", 200 * i + k))
+                .collect();
+            replay::check(&(replay::HEADER.to_owned() + &texts.concat()), &names)?;
+        }
+        Ok(())
+    }
+
     #[test]
     fn encoding_must_preserve_source_cost() -> Result<()> {
         let f = read("examples/encoded.json")?;

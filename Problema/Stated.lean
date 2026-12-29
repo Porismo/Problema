@@ -61,8 +61,8 @@ theorem intro (data : Data) (question : Statement)
   ⟨question, by rw [Json.question, Print.read_json json_text json_plain]; exact json_question,
     Print.read_wording english_text english_plain, means⟩
 
-/-- The same for texts with letters beyond ASCII. The kernel runs both readers,
-which is slower but rare: names may use other scripts. -/
+/-- The same for texts with letters beyond ASCII or with very long words. The kernel runs
+both readers, which is slower but rare: names may use other scripts. -/
 theorem read (question : Statement)
     (json_question : Json.question json = some question)
     (english_question : Wording.read english = some question)
@@ -151,7 +151,8 @@ elab "stated" : tactic => liftMetaTactic fun goal => goal.withContext do
     (mkApp3 (mkConst ``Reference.mk) X A reference)
   let text (literal : Lean.Expr) := same 1 (mkConst ``String) literal
   let yes := same 1 (mkConst ``Bool) (toExpr true)
-  -- Letters beyond ASCII and names of more than 64 letters need the slower reading.
+  -- Letters beyond ASCII and words of more than 64 characters need the slower reading. The
+  -- `$` of a parameter counts.
   let short ← Quote.succeeds (mkApp (mkConst ``Print.ascii) data.expr)
   if short && (← Quote.succeeds (mkApp (mkConst ``Print.statementCheck) question.expr)) then
     goal.assign <| mkAppN (mkConst ``Stated.intro)
