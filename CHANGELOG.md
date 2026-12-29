@@ -46,9 +46,11 @@ What changed, newest first. Dates are those of the merge.
   - Lean refuses the arguments that the commands refuse too: residues modulo 1, the
     power 0 in `reciprocal` and `telescope`, a `bound` in `projections` that no
     quantifier binds, a list of the wrong length, a coordinate, outcome or predictor
-    that does not exist, a root of multiplicity 0, and an `evolution` system that
-    names something twice or needs a derivative of the order that it defines. Only
-    the limits on sizes belong to the commands alone.
+    that does not exist, a root of multiplicity 0, a division in a ring that is no
+    field, a functional identity over an infinite ring, and an `evolution` system
+    that names something twice or needs a derivative of the order that it defines.
+    Only the limits on sizes belong to the commands alone. They include the smallest
+    sizes, such as one equation or two axes.
 - A cost can have any type with a total order, such as the rational numbers. Until
   now it had to be an integer. Questions about exact results are now minimized
   and maximized by the numbers themselves. A maximum needs no negation, and

@@ -164,7 +164,7 @@ refused "[\"eq\",\"a\nb\",\"red\"]"
 
 /-! ### Calls of the wrong shape -/
 
-/-- Families that compare the lengths of their lists. -/
+/-- Families whose arguments have to fit together. -/
 noncomputable def shaped : List Solver := [Solver.linsolve, Solver.spectrum, Solver.nonlinear,
   Solver.polysys, Solver.polynomial, Solver.ringpoly, Solver.trigpoly, Solver.fieldsolve,
   Solver.recurrence, Solver.finitegroups, Solver.topology, Solver.measure, Solver.induction,
@@ -224,6 +224,7 @@ shape "[\"measure\",[\"space\",2,[\"points\",0]],[\"weights\",1,1],[\"measurable
 shape "[\"induction\",[\"rules\",2,[\"rule\",1,[\"premises\",0]]],[\"project\",[\"values\",1,0]]]"
   "[\"induction\",[\"rules\",2,[\"rule\",1,[\"premises\",0]]],[\"project\",[\"values\",1]]]"
 -- An event names outcomes that exist, and a variable has a value for each outcome.
+-- Coefficients are counted from 1.
 shape "[\"probabilities\",[\"weights\",1,2],[\"chance\",[\"event\",1]]]"
   "[\"probabilities\",[\"weights\",1,2],[\"chance\",[\"event\",2]]]"
 shape "[\"moments\",[\"weights\",1,1],[\"variance\",[\"values\",0,2]]]"
@@ -258,6 +259,20 @@ shape "[\"evolution\",[\"system\",[\"start\",0],[\"space\",\"z\"],[\"equation\",
   "[\"evolution\",[\"system\",[\"start\",0],[\"space\",\"z\"],[\"equation\",[\"d\",\"u\",\"t\"],[\"d\",\"u\",\"z\"],[\"initial\",\"z\"]]],[\"at\",[\"point\",3,4],\"u\"]]"
 shape "[\"evolution\",[\"system\",[\"start\",0],[\"space\",\"z\"],[\"equation\",[\"d\",\"u\",\"t\"],[\"d\",\"u\",\"z\"],[\"initial\",\"z\"]]],[\"at\",[\"point\",3],[\"d\",\"u\",\"z\"]]]"
   "[\"evolution\",[\"system\",[\"start\",0],[\"space\",\"z\"],[\"equation\",[\"d\",\"u\",\"t\"],[\"d\",\"u\",\"z\"],[\"initial\",\"z\"]]],[\"at\",[\"point\",3],[\"d\",\"u\"]]]"
+
+-- A name has letters and digits only.
+shape "[\"evolution\",[\"system\",[\"start\",0],[\"space\",\"z\"],[\"equation\",[\"d\",\"u\",\"t\"],[\"d\",\"u\",\"z\"],[\"initial\",\"z\"]]],[\"at\",[\"point\",3],\"u\"]]"
+  "[\"evolution\",[\"system\",[\"start\",0],[\"space\",\"x_1\"],[\"equation\",[\"d\",\"u\",\"t\"],[\"d\",\"u\",\"x_1\"],[\"initial\",\"x_1\"]]],[\"at\",[\"point\",3],\"u\"]]"
+-- A right side without a value makes the results undefined. That is no wrong shape.
+shape "[\"evolution\",[\"system\",[\"start\",0],[\"equation\",[\"d\",\"u\",\"t\"],[\"div\",1,0],[\"initial\",1]]],[\"at\",\"u\"]]"
+  "[\"evolution\",[\"system\",[\"start\",0],[\"equation\",[\"d\",\"u\",\"t\"],[\"d\",\"u\",\"t\"],[\"initial\",1]]],[\"at\",\"u\"]]"
+-- Only a field has a division, and only the points of a finite ring can be tried.
+shape "[\"ringpoly\",[\"modulo\",5],[\"part\",0],1,[\"monomial\",1],[\"evaluate\",[\"div\",4,2]]]"
+  "[\"ringpoly\",[\"residues\",6],[\"part\",0],1,[\"monomial\",1],[\"evaluate\",[\"div\",4,2]]]"
+shape "[\"ringpoly\",[\"rationals\"],[\"part\",0],1,[\"mul\",[\"div\",1,2],[\"monomial\",1]],[\"coefficient\",1]]"
+  "[\"ringpoly\",[\"integers\"],[\"part\",0],1,[\"mul\",[\"div\",1,2],[\"monomial\",1]],[\"coefficient\",1]]"
+shape "[\"ringpoly\",[\"residues\",6],[\"part\",0],1,[\"monomial\",1],[\"functional\",[\"monomial\",1]]]"
+  "[\"ringpoly\",[\"integers\"],[\"part\",0],1,[\"monomial\",1],[\"functional\",[\"monomial\",1]]]"
 
 /-- Rows with which a family can show that it understands its arguments. -/
 def rows : List Env := (List.range 11).map fun n =>

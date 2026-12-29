@@ -322,7 +322,7 @@ def weights : List (Nat × Table us R) → Items → Option (List Int)
   | t :: ts, .cons w ws => do
     let size := rows us t.2.axes * columns us t.2.axes
     let w ← match w with
-      | e!["cells" | xs] => (each int xs).bind fun xs => if xs.length = size then some xs else none
+      | e!["cells" | xs] => (each int xs).bind (exactly size)
       | w => (int w).map (List.replicate size)
     some (w ++ (← weights ts ws))
   | _, _ => none

@@ -227,9 +227,21 @@ def evolutionExpr {α : Type} (atom : Data → Option α) : Data → Option (Evo
   | x => (atom x).map .atom <|> (fraction x).map .const
 termination_by structural x => x
 
+/-- A name has 1 to 16 letters and digits, and starts with a letter. -/
+def name : Data → Option Nat
+  | .word w =>
+    let letter (c : Nat) := (Nat.ble 97 c && Nat.ble c 122) || (Nat.ble 65 c && Nat.ble c 90)
+    let digit (c : Nat) := Nat.ble 48 c && Nat.ble c 57
+    match Word.bytes w with
+    | [] => none
+    | c :: cs =>
+      if letter c && cs.all (fun c => letter c || digit c) && Nat.ble cs.length 15
+      then some w else none
+  | _ => none
+
 /-- The unknown on the left side of an equation. -/
 def unknown : Data → Option Nat
-  | e!["equation", e!["d", .word u | _], _, _] => some u
+  | e!["equation", e!["d", u | _], _, _] => name u
   | _ => none
 
 /-- The left side is a time derivative with as many initial expressions as its order. -/
@@ -241,7 +253,8 @@ def evolutionEquation (space unknowns : List Nat) : Data → Option Evolution.Eq
       some ⟨initial, ← evolutionExpr (symbol space unknowns) rate⟩ else none
   | _ => none
 
-/-- A property of every symbol of an expression. -/
+/-- A property of every symbol of an expression. A number without a value does not matter
+here, unlike in `Evolution.Expr.all`. It makes the results undefined. -/
 def everySymbol {α : Type} (p : α → Bool) : Evolution.Expr α → Bool
   | .const _ => true
   | .atom a => p a
@@ -262,10 +275,6 @@ def station (space unknowns : List Nat) (start : Option Rat) : Data → Option E
     some ⟨start, ← pointOf space xs, ← each (evolutionExpr (jet space unknowns)) us⟩
   | e!["at" | us] => do
     some ⟨start, ← pointOf space .nil, ← each (evolutionExpr (jet space unknowns)) us⟩
-  | _ => none
-
-def name : Data → Option Nat
-  | .word w => some w
   | _ => none
 
 /-- The time, the space variables and the unknowns have different names. The right sides use only
