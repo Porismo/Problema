@@ -457,6 +457,34 @@ mod tests {
     }
 
     #[test]
+    fn a_library_that_changes_during_the_check_is_refused() -> Result<()> {
+        let library = get()?;
+        let temp = linked(&library.root)?;
+        let module = temp.path().join(MODULES).join("Problema/Family.olean");
+        // This Lake puts a copy in place of a module before it looks. A shell
+        // writes it, because no thread here may have an open program.
+        let lean = tempfile::tempdir()?;
+        let script = r#"#!/bin/sh
+            cp "$MODULE" "$MODULE.copy" && mv "$MODULE.copy" "$MODULE"
+            exec "$LAKE" "$@""#;
+        let script = script
+            .replace("$MODULE", module.to_str().unwrap())
+            .replace("$LAKE", library.lean.join("bin/lake").to_str().unwrap());
+        let write =
+            r#"mkdir "$0/bin" && printf "%s" "$1" > "$0/bin/lake" && chmod +x "$0/bin/lake""#;
+        let shell = Command::new("sh")
+            .args(["-c", write])
+            .args([lean.path().as_os_str(), script.as_ref()])
+            .status()?;
+        assert!(shell.success());
+        let message = fits(lean.path(), temp.path()).unwrap_err().to_string();
+        assert!(message.contains("changed during this check"), "{message}");
+        // Nothing was recorded, and the same library fits when it stays the same.
+        assert!(!temp.path().join(".lake/build/problema").exists());
+        fits(&library.lean, temp.path()).map(drop)
+    }
+
+    #[test]
     fn hidden_files_are_no_sources() -> Result<()> {
         let temp = tempfile::tempdir()?;
         let source = temp.path().join("Core.lean");
