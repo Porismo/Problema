@@ -126,6 +126,12 @@ def Statement.expr (q : Statement) : Lean.Expr :=
 /-- Every letter of a text is ASCII. -/
 def Quote.plain (s : String) : Bool := s.all fun c => decide (c.toNat < 128)
 
+/-- The kernel finds that a test succeeds. -/
+def Quote.succeeds (test : Lean.Expr) : MetaM Bool := do
+  match Kernel.isDefEq (← getEnv) (← getLCtx) test (toExpr true) with
+  | .ok yes => return yes
+  | .error _ => return false
+
 /-- Proves `Stated topic "json" "english" reference`. -/
 elab "stated" : tactic => liftMetaTactic fun goal => goal.withContext do
   let target ← instantiateMVars (← goal.getType)
@@ -145,7 +151,9 @@ elab "stated" : tactic => liftMetaTactic fun goal => goal.withContext do
     (mkApp3 (mkConst ``Reference.mk) X A reference)
   let text (literal : Lean.Expr) := same 1 (mkConst ``String) literal
   let yes := same 1 (mkConst ``Bool) (toExpr true)
-  if Quote.plain j && Quote.plain e then
+  -- Letters beyond ASCII and names of more than 64 letters need the slower reading.
+  let short ← Quote.succeeds (mkApp (mkConst ``Print.ascii) data.expr)
+  if short && (← Quote.succeeds (mkApp (mkConst ``Print.statementCheck) question.expr)) then
     goal.assign <| mkAppN (mkConst ``Stated.intro)
       #[X, A, topic, json, english, reference, data.expr, question.expr,
         text json, yes, same 1 type found, text english, yes, same 2 type' meant]

@@ -595,24 +595,48 @@ mod tests {
         Ok(())
     }
 
-    /// Only `stated` quotes the texts, so only it can notice these changes.
+    /// Changes the JSON text of a theorem, its English text, and both. The last two places
+    /// of `old` are in these texts.
+    fn reject_texts(code: &str, names: &[String], theorem: &str, old: &str, new: &str) {
+        let (before, line) = code.split_once(&format!("theorem {theorem}")).unwrap();
+        let (line, after) = line.split_once('\n').unwrap();
+        let places: Vec<_> = line.match_indices(old).map(|(i, _)| i).collect();
+        let [.., json, english] = places[..] else {
+            panic!("{line}")
+        };
+        assert_eq!(old.len(), new.len());
+        for changed in [&[json][..], &[english], &[json, english]] {
+            let mut line = line.to_owned();
+            for i in changed {
+                line.replace_range(*i..i + old.len(), new);
+            }
+            let code = format!("{before}theorem {theorem}{line}\n{after}");
+            crate::tests::reject_lean(&code, names);
+        }
+    }
+
+    /// Only `stated` and `seeded` quote the texts, so only they can notice these changes.
     #[test]
     fn altered_template_wording() -> Result<()> {
         let f = j!({"parameters":{"a":[1],"b":[1]},"where":["le","$a","$b"],"questions":[{"ask":"count"}]});
         let t = templates(&f, true)?;
         let (code, _, names) = declarations(&t.questions[0], None, &t.binding, &mut Set::new(), 0)?;
-        let (before, theorem) = code.split_once("theorem stated").unwrap();
-        let (theorem, after) = theorem.split_once('\n').unwrap();
-        // The names of the parameters come first, then the JSON and the English text.
-        let places: Vec<_> = theorem.match_indices("$a").map(|(i, _)| i).collect();
-        assert_eq!(places.len(), 3, "{theorem}");
-        for changed in [&places[1..2], &places[2..], &places[1..]] {
-            let mut theorem = theorem.to_owned();
-            for i in changed {
-                theorem.replace_range(*i..i + 2, "$b");
-            }
-            let code = format!("{before}theorem stated{theorem}\n{after}");
-            crate::tests::reject_lean(&code, &names);
+        reject_texts(&code, &names, "stated", "$a", "$b");
+        let f = read("examples/encoded.json")?;
+        let t = templates(&f, true)?;
+        let (q, steps) = (&t.questions[2], Some(&f["steps"]));
+        let (code, _, names) = declarations(q, steps, &t.binding, &mut Set::new(), 0)?;
+        reject_texts(&code, &names, "seeded", "-2", "-3");
+        Ok(())
+    }
+
+    /// Lean reads such names in a slower way than short ASCII names.
+    #[test]
+    fn long_and_foreign_parameter_names() -> Result<()> {
+        for name in ["N".repeat(64), "\u{f1}".into()] {
+            let bound = format!("${name}");
+            let f = j!({"parameters":{(name):[1]},"where":["le",2,bound],"questions":[{"ask":"count"}]});
+            assert!(wording_proved(&prove(&f, None, None)?));
         }
         Ok(())
     }
@@ -621,13 +645,17 @@ mod tests {
     fn encoding_must_preserve_source_cost() -> Result<()> {
         let f = read("examples/encoded.json")?;
         let t = templates(&f, true)?;
-        let (source, _, names) = declarations(
+        let (source, _, mut names) = declarations(
             &t.questions[2],
             Some(&f["steps"]),
             &t.binding,
             &mut Set::new(),
             0,
         )?;
+        // Without `seeded`, which would notice the change too, `designed` has to.
+        let (source, seeded) = source.split_once("theorem seeded").unwrap();
+        let source = format!("{source}{}", seeded.split_once('\n').unwrap().1);
+        names.retain(|n| !n.ends_with(".seeded"));
         let (before, seed) = source.split_once("def seed").unwrap();
         let wrong = seed.replacen("Int.negSucc 1", "Int.negSucc 2", 1);
         assert_ne!(wrong, seed);

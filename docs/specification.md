@@ -298,10 +298,13 @@ to mean $\neg P.\mathrm{coherent}$. An unchecked or timed-out result supplies
 neither proof.
 
 For each template question [the symbolic compiler](../src/family.rs) emits a Lean
-function `evaluate` and five general theorems universally quantified over $t$.
+function `evaluate` and six general theorems universally quantified over $t$. A
+design has a seventh, `seeded`.
 
 | Theorem | Conclusion for arbitrary parameters |
 |---|---|
+| `stated` | The JSON and English texts of the question mean $S$ |
+| `seeded` | The texts of the question from which a design starts mean its seed |
 | `faithful` | `Faithful S T P`, including the question role and exact target |
 | `coverage` | `Coverage T.feasible w` |
 | `resolved` | `Resolved P r` |
@@ -341,9 +344,11 @@ infinity.
 
 These are universal correctness proofs for the generated Lean functions.
 The sample grid has separate concrete certificates, including for alternative
-answers or tied optima. The templates, parameter binding, controlled grammar
-and choice of generated statements remain subject to review. A symbolic
-proof gives no general running-time guarantee for evaluating a finite product.
+answers or tied optima. The theorems quote the texts of the questions and the
+names of their parameters, so a reader can compare them with the template. That
+the words mean what the [Lean dictionary](../Problema/Meaning.lean) says and the
+choice of the generated statements remain subject to review. A symbolic proof
+gives no general running-time guarantee for evaluating a finite product.
 
 ## 2. What is minimal?
 
