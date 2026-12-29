@@ -135,11 +135,11 @@ fn choose(
             .canonicalize()
             .with_context(|| format!("cannot use PROBLEMA_ROOT={}", root.display()))?;
         let remedy =
-            "PROBLEMA_ROOT has to name a checkout of the same version where `lake build` has run";
+            "PROBLEMA_ROOT has to name a checkout of the same version. Delete `.lake/build` there and run `LAKE_ARTIFACT_CACHE=false lake build`";
         return Ok((root, remedy));
     }
     if let Some(root) = checkout {
-        let remedy = "Run `lake build` there and build this program again";
+        let remedy = "Delete `.lake/build` there, run `LAKE_ARTIFACT_CACHE=false lake build` and build this program again";
         return Ok((root.into(), remedy));
     }
     let system = if cfg!(target_os = "macos") {
@@ -164,6 +164,7 @@ fn fits(lean: &Path, root: &Path) -> Result<String> {
     let answer = root.join(".lake/build/problema");
     if !fs::read_to_string(&answer).is_ok_and(|x| x == state) {
         compiled(lean, root)?;
+        ensure!(self::state(root)? == state, "it changed during this check");
         // Lake is asked every time about a folder that cannot be written.
         let _ = fs::write(answer, &state);
     }
@@ -193,6 +194,8 @@ fn state(root: &Path) -> Result<String> {
 /// Check that the modules in a folder were compiled from the sources of this
 /// program. Lake can tell, but it would believe its old hashes of the modules,
 /// and another `lakefile` in that folder. So it gets a new folder without them.
+/// Lake's own records can be wrong if somebody edits a file while it builds, so
+/// the advice after a refusal is always to build from the start.
 fn compiled(lean: &Path, root: &Path) -> Result<()> {
     let temp = linked(root)?;
     ensure!(

@@ -150,9 +150,13 @@ order:
    and about 150 MB. You can delete these folders whenever `problema` is not
    running.
 
-A library with other sources, or with modules compiled from other sources, is
-refused. A result does not count if the library changes during the run. After a
-change to a Lean file, run `lake build` and `cargo build --locked` again.
+A library is refused if it has other sources, or if Lake says that its modules
+were compiled from other sources. A result does not count if the library changes
+during the run. After a change to a Lean file, run `lake build` and
+`cargo build --locked` again. Do not edit a Lean file while `lake build` runs:
+Lake can then take a module that was compiled with the edited text for one that
+was compiled with the saved text. If this has happened, delete `.lake/build`
+before the next `lake build`.
 
 These modules check your certificates, and the program cannot tell a forged
 library from a real one. So nobody else should be able to write to the folder of
