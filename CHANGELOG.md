@@ -8,6 +8,15 @@ What changed, newest first. Dates are those of the merge.
 
 ### 2026-12-29
 
+- `family --symbolic` proves its wording too. For each question, the theorem `stated`
+  quotes the JSON and English texts and proves that they mean what the rest of the
+  proof is about, for every value of the parameters. In a design it quotes the
+  generated question, and `seeded` the one from which the design starts. Until now
+  only Rust had read these texts, and the command said `UNPROVED wording`. Reports
+  have the new theorems, so make those that you replay with `--check` again. This
+  includes reports of `relate` about designs. A few templates close to the limits
+  of 64 KiB and 90 seconds no longer fit, above all if a parameter has a name with
+  letters beyond ASCII.
 - The Lean library has one [general language](docs/specification.md#the-general-language)
   for questions with named unknowns. Domains, rules, costs and claims are
   expressions with exact numbers, truth values and labels. A question about other
@@ -34,9 +43,12 @@ What changed, newest first. Dates are those of the merge.
   - Lean adjoins a root of every irreducible monic polynomial with integer
     coefficients (`rationalRoot_iff`). Until now its search for a proof was limited,
     so it refused some of them, such as $x^4+10001$.
-  - Lean refuses some arguments that the commands refuse too: residues modulo 1, the
-    power 0 in `reciprocal` and `telescope`, and a `bound` in `projections` that no
-    quantifier binds.
+  - Lean refuses the arguments that the commands refuse too: residues modulo 1, the
+    power 0 in `reciprocal` and `telescope`, a `bound` in `projections` that no
+    quantifier binds, a list of the wrong length, a coordinate, outcome or predictor
+    that does not exist, a root of multiplicity 0, and an `evolution` system that
+    names something twice or needs a derivative of the order that it defines. Only
+    the limits on sizes belong to the commands alone.
 - `problema` works without the checkout it was built in, and
   [`cargo install`](README.md#install) is enough to install it. Until now it
   stopped working when the checkout was moved or deleted.

@@ -61,8 +61,8 @@ theorem intro (data : Data) (question : Statement)
   ⟨question, by rw [Json.question, Print.read_json json_text json_plain]; exact json_question,
     Print.read_wording english_text english_plain, means⟩
 
-/-- The same for texts with letters beyond ASCII. The kernel runs both readers,
-which is slower but rare: names may use other scripts. -/
+/-- The same for texts with letters beyond ASCII or with very long words. The kernel runs
+both readers, which is slower but rare: names may use other scripts. -/
 theorem read (question : Statement)
     (json_question : Json.question json = some question)
     (english_question : Wording.read english = some question)
@@ -126,6 +126,12 @@ def Statement.expr (q : Statement) : Lean.Expr :=
 /-- Every letter of a text is ASCII. -/
 def Quote.plain (s : String) : Bool := s.all fun c => decide (c.toNat < 128)
 
+/-- The kernel finds that a test succeeds. -/
+def Quote.succeeds (test : Lean.Expr) : MetaM Bool := do
+  match Kernel.isDefEq (← getEnv) (← getLCtx) test (toExpr true) with
+  | .ok yes => return yes
+  | .error _ => return false
+
 /-- Proves `Stated topic "json" "english" reference`. -/
 elab "stated" : tactic => liftMetaTactic fun goal => goal.withContext do
   let target ← instantiateMVars (← goal.getType)
@@ -145,7 +151,10 @@ elab "stated" : tactic => liftMetaTactic fun goal => goal.withContext do
     (mkApp3 (mkConst ``Reference.mk) X A reference)
   let text (literal : Lean.Expr) := same 1 (mkConst ``String) literal
   let yes := same 1 (mkConst ``Bool) (toExpr true)
-  if Quote.plain j && Quote.plain e then
+  -- Letters beyond ASCII and words of more than 64 characters need the slower reading. The
+  -- `$` of a parameter counts.
+  let short ← Quote.succeeds (mkApp (mkConst ``Print.ascii) data.expr)
+  if short && (← Quote.succeeds (mkApp (mkConst ``Print.statementCheck) question.expr)) then
     goal.assign <| mkAppN (mkConst ``Stated.intro)
       #[X, A, topic, json, english, reference, data.expr, question.expr,
         text json, yes, same 1 type found, text english, yes, same 2 type' meant]

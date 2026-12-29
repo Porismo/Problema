@@ -220,9 +220,11 @@ fn outcome(bundle: &V, p: &V, q: &str, e: &V) -> &'static str {
 fn proof(s: &V, len: usize) -> Result<()> {
     let f = &s["template"];
     let r = family::prove(f, None, None)?;
-    let mut targets = vec!["faithful", "coverage", "resolved", "verified", "covered"];
+    let mut targets = vec![
+        "faithful", "stated", "coverage", "resolved", "verified", "covered",
+    ];
     if has(f, "steps") {
-        targets.push("designed");
+        targets.extend(["seeded", "designed"]);
     }
     ensure!(
         r["scope"] == "all integers" && r["parameters"] == j!(["n"]),

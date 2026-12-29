@@ -740,9 +740,12 @@ The second command reconstructs the theorems and compares the report.
 The third verifies the family first, then generates and independently checks
 the requested concrete rows. The sample values affect only the grid. In
 template wording, a string beginning with `$` denotes an integer parameter.
-The printed parameter list gives the Lean argument order. Lean reads the
-JSON and English texts of each concrete question, but not of the template, so
-the symbolic proof reports `UNPROVED wording`.
+The printed parameter list gives the Lean argument order. As for a concrete
+question, the theorem `stated` quotes the JSON and English texts of each
+question, with the shared fields of the template filled in. It proves for all
+values of the parameters that both mean what the other theorems are about. If
+the template has `steps`, `stated` quotes the generated question, and `seeded`
+says the same of the question from which the design starts.
 
 To try an unseen value, append the following to `Splits.lean` and run
 `lake env lean Splits.lean`. After an install, this has to run

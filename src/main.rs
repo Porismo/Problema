@@ -317,11 +317,11 @@ fn run(cmd: Action) -> Result<bool> {
             let f = read(template)?;
             let expected = check.map(read).transpose()?;
             if symbolic {
-                println!("{}", family::prove(&f, expected.as_ref(), emit.as_deref())?);
-                // Lean reads the texts of concrete questions only.
-                eprintln!(
-                    "UNPROVED wording: Lean reads the texts of each instance, not the template"
-                );
+                let report = family::prove(&f, expected.as_ref(), emit.as_deref())?;
+                println!("{report}");
+                if !family::wording_proved(&report) {
+                    eprintln!("UNPROVED wording: Lean has no reading for this family");
+                }
             } else {
                 for r in family::certify(&f, expected.as_ref(), require_coverage)? {
                     println!("{r}");

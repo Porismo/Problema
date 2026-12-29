@@ -126,9 +126,9 @@ text has at most one meaning. The kernel does not run the readers. It runs fast
 writers from [`Problema.Print`](../Problema/Print.lean) and compares letters,
 and `read_json` and `read_wording` turn that comparison into a reading. Every
 opening line is ASCII. For a text with letters beyond ASCII, such as a name in
-another script, the kernel runs both readers instead (`Stated.read`), which is
-slower. The tactic `stated` only builds the
-term. Lean's kernel and Nanoda check every equation, so a changed number, a
+another script, or with a word of more than 64 characters, the kernel runs both
+readers instead (`Stated.read`), which is slower. The tactic `stated` only builds
+the term. Lean's kernel and Nanoda check every equation, so a changed number, a
 swapped operator, a wrong opening line or a different JSON object fails in Lean
 ([test](../src/tests.rs)). The kernel reports an `application type mismatch`, or
 the tactic finds no reading of the text.
@@ -143,10 +143,14 @@ Two things stay outside the proof. The words must mean what the dictionary says:
 a person checks this once by reading the `Reading` files. A program must show
 the reader the same characters as the literals in the theorem.
 
+A proof for all values of a parameter (`family --symbolic`) has the same
+theorem. The class [`Parameters`](../Problema/Reading.lean) gives the dictionary
+the numbers that `$n` stands for, and the theorem holds for every number.
+`seeded` covers the texts of the question from which a design starts.
+
 Not covered yet: a family without a topic, such as one added after this
-dictionary, is certified as before, and its status says `UNPROVED wording`. So
-does a proof for all values of a parameter (`family --symbolic`). Lean does not
-read the text of the answer.
+dictionary, is certified as before, and its status says `UNPROVED wording`. Lean
+does not read the text of the answer.
 
 ### The general language
 
@@ -294,10 +298,14 @@ to mean $\neg P.\mathrm{coherent}$. An unchecked or timed-out result supplies
 neither proof.
 
 For each template question [the symbolic compiler](../src/family.rs) emits a Lean
-function `evaluate` and five general theorems universally quantified over $t$.
+function `evaluate` and six general theorems universally quantified over $t$. A
+design has two more, `seeded` and `designed`.
 
 | Theorem | Conclusion for arbitrary parameters |
 |---|---|
+| `stated` | The JSON and English texts of the question mean $S$ |
+| `seeded` | The texts of the question from which a design starts mean its seed |
+| `designed` | A bijection between the feasible points of the seed and of $S$ keeps the role of the question and the cost or claim of each point |
 | `faithful` | `Faithful S T P`, including the question role and exact target |
 | `coverage` | `Coverage T.feasible w` |
 | `resolved` | `Resolved P r` |
@@ -337,9 +345,11 @@ infinity.
 
 These are universal correctness proofs for the generated Lean functions.
 The sample grid has separate concrete certificates, including for alternative
-answers or tied optima. The templates, parameter binding, controlled grammar
-and choice of generated statements remain subject to review. A symbolic
-proof gives no general running-time guarantee for evaluating a finite product.
+answers or tied optima. The theorems quote the texts of the questions and the
+names of their parameters, so a reader can compare them with the template. That
+the words mean what the [Lean dictionary](../Problema/Meaning.lean) says and the
+choice of the generated statements remain subject to review. A symbolic proof
+gives no general running-time guarantee for evaluating a finite product.
 
 ## 2. What is minimal?
 

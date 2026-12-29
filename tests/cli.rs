@@ -168,12 +168,14 @@ fn symbolic_replay_and_checked_grid() {
     let file = dir.path().join("family.json");
     let path = file.to_str().unwrap();
     let output = cli(&["family", "examples/design.json", "--symbolic"], 0);
-    assert!(String::from_utf8_lossy(&output.stderr).contains("UNPROVED wording"));
+    assert!(output.stderr.is_empty());
     fs::write(&file, output.stdout).unwrap();
     let mut report = read(path).unwrap();
     assert_eq!(report["scope"], "all integers");
     for i in 0..3 {
-        assert!(report["provenance"]["axioms"][format!("Family{i}.designed")].is_array());
+        for goal in ["stated", "seeded", "designed"] {
+            assert!(report["provenance"]["axioms"][format!("Family{i}.{goal}")].is_array());
+        }
     }
     let args = ["family", "examples/design.json", "--check", path];
     let output = cli(&args, 0);
