@@ -106,6 +106,12 @@ def column (tag : Nat) : Data → Option Values
   | .list (.cons (.word w) xs) => if w = tag then each fraction xs else none
   | _ => none
 
+/-- A list with exactly n entries, such as one for each outcome or coordinate. -/
+def exactly (n : Nat) (xs : List α) : Option (List α) := if xs.length = n then some xs else none
+
+/-- n numbers after the word `tag`. -/
+def numbers (n tag : Nat) (d : Data) : Option Values := (column tag d).bind (exactly n)
+
 /-- A list of positions after the word `tag`, as in `map(0, 2, 1)`. -/
 def places (n tag : Nat) : Data → Option (List (Fin n))
   | .list (.cons (.word w) xs) => if w = tag then each (place n) xs else none

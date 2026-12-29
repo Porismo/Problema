@@ -16,41 +16,51 @@ variable [Parameters]
 
 /-! ### Probabilities on a finite sample space -/
 
-/-- An event as a condition on the number of an outcome. -/
-def event : Data → Option Probability.Event
-  | e!["event" | ids] => do let ids ← each nat ids; some fun i => decide (i ∈ ids)
+/-- An event as a condition on the number of an outcome, which is below n. -/
+def event (n : Nat) : Data → Option Probability.Event
+  | e!["event" | ids] => do let ids ← each (below n) ids; some fun i => decide (i ∈ ids)
   | e!["full"] => some fun _ => true
-  | e!["complement", a] => do let a ← event a; some fun i => !(a i)
-  | e!["union", a, b] => do let a ← event a; let b ← event b; some fun i => a i || b i
-  | e!["intersection", a, b] => do let a ← event a; let b ← event b; some fun i => a i && b i
-  | e!["difference", a, b] => do let a ← event a; let b ← event b; some fun i => a i && !(b i)
+  | e!["complement", a] => do let a ← event n a; some fun i => !(a i)
+  | e!["union", a, b] => do let a ← event n a; let b ← event n b; some fun i => a i || b i
+  | e!["intersection", a, b] => do
+    let a ← event n a; let b ← event n b
+    some fun i => a i && b i
+  | e!["difference", a, b] => do
+    let a ← event n a; let b ← event n b
+    some fun i => a i && !(b i)
   | _ => none
 termination_by structural d => d
 
 /-- The last event is the condition. Without one, every outcome counts. -/
-def probabilitiesQuery : Data → Option Probability.Query
-  | e!["chance", a] => do some (.chance (← event a) fun _ => true)
-  | e!["chance", a, c] => do some (.chance (← event a) (← event c))
-  | e!["independent", a, b] => do some (.independent (← event a) (← event b) fun _ => true)
-  | e!["independent", a, b, c] => do some (.independent (← event a) (← event b) (← event c))
+def probabilitiesQuery (n : Nat) : Data → Option Probability.Query
+  | e!["chance", a] => do some (.chance (← event n a) fun _ => true)
+  | e!["chance", a, c] => do some (.chance (← event n a) (← event n c))
+  | e!["independent", a, b] => do
+    some (.independent (← event n a) (← event n b) fun _ => true)
+  | e!["independent", a, b, c] => do
+    some (.independent (← event n a) (← event n b) (← event n c))
   | _ => none
 
 def probabilities : Items → Option Values
   | i![w | qs] => do
-    some (Probability.reading (← column w!"weights" w) (← each probabilitiesQuery qs))
+    let w ← column w!"weights" w
+    some (Probability.reading w (← each (probabilitiesQuery w.length) qs))
   | _ => none
 
 /-! ### Moments and regression -/
 
-def momentsQuery : Data → Option Moment.Query
-  | e!["expectation", x] => do some (.expectation (← column w!"values" x))
-  | e!["variance", x] => do some (.variance (← column w!"values" x))
+/-- One value for each of n outcomes. -/
+def momentsQuery (n : Nat) : Data → Option Moment.Query
+  | e!["expectation", x] => do some (.expectation (← numbers n w!"values" x))
+  | e!["variance", x] => do some (.variance (← numbers n w!"values" x))
   | e!["covariance", x, y] => do
-    some (.covariance (← column w!"values" x) (← column w!"values" y))
+    some (.covariance (← numbers n w!"values" x) (← numbers n w!"values" y))
   | _ => none
 
 def moments : Items → Option Values
-  | i![w | qs] => do some (Moment.reading (← column w!"weights" w) (← each momentsQuery qs))
+  | i![w | qs] => do
+    let w ← column w!"weights" w
+    some (Moment.reading w (← each (momentsQuery w.length) qs))
   | _ => none
 
 def regressionQuery : Data → Option Regression.Query
@@ -71,12 +81,14 @@ def pointAndValue : Items → Option (List (Option Rat) × Option Rat)
     some ((← fraction t) :: ts, v)
   | .nil => none
 
-/-- A query about a fit on several predictors. Coefficient zero is the intercept. -/
-def designQuery : Data → Option LeastSquares.Query
+/-- A query about a fit on k predictors. The first of them has coefficient 1. -/
+def designQuery (k : Nat) : Data → Option LeastSquares.Query
   | e!["intercept"] => some (.coefficient 0)
-  | e!["coefficient", j] => do some (.coefficient (← nat j))
-  | e!["predict" | ts] => do some (.predict (← each fraction ts))
-  | e!["residual" | ts] => do let (ts, v) ← pointAndValue ts; some (.residual ts v)
+  | e!["coefficient", j] => do some (.coefficient (← (below (k + 1) j).filter (0 < ·)))
+  | e!["predict" | ts] => do some (.predict (← exactly k (← each fraction ts)))
+  | e!["residual" | ts] => do
+    let (ts, v) ← pointAndValue ts
+    some (.residual (← exactly k ts) v)
   | e!["mse"] => some .mse
   | e!["rss"] => some .rss
   | e!["rsquared"] => some .rsquared
@@ -84,18 +96,25 @@ def designQuery : Data → Option LeastSquares.Query
 
 def regression : Items → Option Values
   | i![w, e!["predictors" | xs], y | qs] => do
-    some (LeastSquares.reading (← column w!"weights" w) (← each (column w!"values") xs)
-      (← column w!"values" y) (← each designQuery qs))
+    let w ← column w!"weights" w
+    let n := w.length
+    let xs ← each (numbers n w!"values") xs
+    some (LeastSquares.reading w xs (← numbers n w!"values" y)
+      (← each (designQuery xs.length) qs))
   | i![w, x, y | qs] => do
-    some (Regression.reading (← column w!"weights" w) (← column w!"values" x)
-      (← column w!"values" y) (← each regressionQuery qs))
+    let w ← column w!"weights" w
+    let n := w.length
+    some (Regression.reading w (← numbers n w!"values" x) (← numbers n w!"values" y)
+      (← each regressionQuery qs))
   | _ => none
 
 /-! ### Exact sampling distributions -/
 
 /-- `average(n, d)` and its relatives combine n independent draws from d. -/
 def design : Data → Option Estimation.Design
-  | e!["sample", w, x] => do some (.sample (← column w!"weights" w) (← column w!"values" x))
+  | e!["sample", w, x] => do
+    let w ← column w!"weights" w
+    some (.sample w (← numbers w.length w!"values" x))
   | e!["point", t] => do some (.sample [some 1] [← fraction t])
   | e!["add", a, b] => do some (.join (fun x y => x + y) (← design a) (← design b))
   | e!["sub", a, b] => do some (.join (fun x y => x - y) (← design a) (← design b))

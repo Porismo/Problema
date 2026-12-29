@@ -79,14 +79,14 @@ def inductionRule (n : Nat) : Data → Option (Induction.Rule (Fin n))
 def predicate (n : Nat) : Data → Option (Fin n → Bool)
   | e!["atoms" | xs] => do let xs ← each (place n) xs; some fun i => xs.contains i
   | e!["positive", v] => do
-    let v ← column w!"values" v
+    let v ← numbers n w!"values" v
     some fun i => (v[i.val]?.join).any fun y => decide (0 < y)
   | _ => none
 
 def inductionQuery (n : Nat) : Data → Option (Induction.Query n)
   | e!["members"] => some .members
   | e!["size"] => some .size
-  | e!["project", v] => do some (.project (← column w!"values" v))
+  | e!["project", v] => do some (.project (← numbers n w!"values" v))
   | e!["derivable", x] => do some (.derivable (← place n x))
   | e!["invariant", p] => do some (.invariant (← predicate n p))
   | e!["closed", p] => do some (.closed (← predicate n p))
