@@ -81,7 +81,8 @@ def pointAndValue : Items → Option (List (Option Rat) × Option Rat)
     some ((← fraction t) :: ts, v)
   | .nil => none
 
-/-- A query about a fit on k predictors. The first of them has coefficient 1. -/
+/-- A query about a fit on k predictors. Coefficient j belongs to predictor j, counted from 1.
+The intercept has its own query. -/
 def designQuery (k : Nat) : Data → Option LeastSquares.Query
   | e!["intercept"] => some (.coefficient 0)
   | e!["coefficient", j] => do some (.coefficient (← (below (k + 1) j).filter (0 < ·)))
