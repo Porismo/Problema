@@ -148,6 +148,80 @@ dictionary, is certified as before, and its status says `UNPROVED wording`. So
 does a proof for all values of a parameter (`family --symbolic`). Lean does not
 read the text of the answer.
 
+### The general language
+
+[`General.meaning`](../Problema/General.lean) says what any question with named
+unknowns means. It uses no algorithm. A row gives each name a value, which is an
+integer, another rational number, a truth value or a label. Every number has one
+form, so two values are equal only if they are the same.
+
+An expression has a value in a row, or it has none. Constants and
+`["var", name]` are combined by these operators.
+
+| Operators | Value |
+|---|---|
+| `add`, `mul` | of two or more numbers |
+| `sub`, `min`, `max` | of two numbers |
+| `div` | of two numbers. None if the divisor is 0 |
+| `mod` | of two integers, from 0 up to the size of the divisor. None if the divisor is 0 |
+| `pow` | of a number and an integer. A negative exponent needs a base other than 0 |
+| `neg`, `abs`, `floor` | of one number. `floor` rounds down |
+| `eq`, `ne`, `distinct` | compare any values. A number, a truth value and a label always differ |
+| `le`, `lt`, `ge`, `gt` | compare two numbers |
+| `not`, `and`, `or`, `implies` | of truth values. A part that decides the value is enough, even if another part has none |
+| `if`, `when` | the part that the condition selects. The other part needs no value |
+| `table` | whether some values are a row of a table |
+
+Any other operation has no value if one of its parts has none, or is of the
+wrong kind. A condition without a value does not hold.
+
+Two more things are values, so they can stand wherever a number can.
+
+- **A question about other unknowns.** `["count", domains, rule]` is the number of
+  solutions, and `["exists", domains, rule]` says whether there is one. With an
+  expression as a last part, `sum`, `product`, `min` and `max` combine its values
+  at the solutions, `unique` is its value at the only solution, and `prove` says
+  whether it is true at all of them. A sum or a product needs a value at every
+  solution. A minimum or a maximum leaves out the solutions without one. An empty
+  sum is 0, an empty product is 1, and an empty minimum has no value. The rule,
+  the expression and the domains can use the names around the question. A new name
+  must differ from them.
+- **A family**, such as `["divisors", ["gcd", 12, ["var", "n"]]]`. Its value is its
+  only distinct defined result. With no result or several it has no value.
+
+A domain is a set of values: `{"range": [a, b]}` with the integers from `a` to
+`b`, a list of expressions, `{"from": [family, …]}` with the defined results of a
+family, `"integer"` or `"rational"`. Its parts are expressions, which can use the
+other names in any order. A part without a value adds nothing.
+
+A question asks for `one`, `unique`, `all`, `count`, `classify`, `min`, `max` or
+`prove`, as before. A cost is a number or `["tuple", a, b, …]`, which is compared
+from its first number on. A solution without a cost takes no part.
+
+[`General.check`](../Problema/Verdict.lean) settles a question in one
+calculation. It tests the witness and the answer, and it searches the domains if
+they are finite: it chooses the names one by one, as soon as their domains are
+known, and tests each part of the rule as soon as its names have values. Rows
+that are given as hints can refute a claim or a promise without a search. They
+are the only evidence about a domain without an end. The verdict says for each of
+coverage, coherence and validity: yes, no, or not settled. `check_correct` proves
+that everything it settles is true of `General.meaning`. In a certificate the
+kernel evaluates `check`, so nothing that was found outside Lean is trusted.
+
+[`Posed`](../Problema/Posed.lean) links such a question to its texts, as `Stated`
+does for the dictionary. The controlled English of a general question starts with
+the line "Choose a value for each name. A condition without a value does not
+hold." No text of the dictionary starts like it (`separate`), so a text still has
+at most one meaning. A certificate names only the families that it uses, and
+`Posed.json_meaning` and `Posed.english_meaning` give the meaning in the language
+with all of them (`General.whole`).
+
+The dictionary has its own, simpler reading of named unknowns with finite
+domains. [`Agree.agreement`](../Problema/Agree.lean) proves that the two never
+disagree. If both can read a question, then their rows give the names the same
+values, one of them has an answer if the other has one, and the same answers are
+correct.
+
 ### Coverage
 
 For the reference feasible predicate $F$, [`Coverage`](../Problema/Family.lean)

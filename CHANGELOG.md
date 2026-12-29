@@ -8,6 +8,19 @@ What changed, newest first. Dates are those of the merge.
 
 ### 2026-12-29
 
+- The Lean library has one [general language](docs/specification.md#the-general-language)
+  for questions with named unknowns. Domains, rules, costs and claims are
+  expressions with exact numbers, truth values and labels. A question about other
+  unknowns and the result of any of the 55 mathematical families are values, so
+  they can stand wherever a number can. A cost can be a list of numbers, and an
+  expression can have no value, as in a division by zero.
+  - `General.check` settles such a question in one calculation in the kernel, and
+    `General.check_correct` proves that its verdict is true.
+  - `Agree.agreement` proves that the general language and the earlier reading of
+    named unknowns never disagree.
+  - The commands do not use it yet.
+  - The earlier reading refuses `["mod", a, b]` unless `b` is a positive number, as
+    the commands always did.
 - A cost can have any type with a total order, such as the rational numbers. Until
   now it had to be an integer. Questions about exact results are now minimized
   and maximized by the numbers themselves. A maximum needs no negation, and
