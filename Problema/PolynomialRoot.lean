@@ -310,7 +310,7 @@ structure Input where
   queries : List PolynomialRoot.Query
   bound : Option Rat
 
-def reference (i : Input) : Spec Rat :=
+def reference (i : Input) : Spec Rat Rat :=
   Rationals.values (PolynomialRoot.reading i.queries) i.bound
 
 def run (i : Input) :=

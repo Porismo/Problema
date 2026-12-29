@@ -138,7 +138,7 @@ structure Input where
   queries : List Recurrence.Query
   bound : Option Rat
 
-def reference (i : Input) : Spec Rat :=
+def reference (i : Input) : Spec Rat Rat :=
   Rationals.values (Recurrence.reading i.initial i.rows i.queries) i.bound
 
 def run (i : Input) :=

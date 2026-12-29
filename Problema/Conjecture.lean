@@ -331,7 +331,7 @@ structure Input where
   queries : List (Conjecture.Query n)
   bound : Option Rat
 
-noncomputable def reference (i : Input) : Spec Rat :=
+noncomputable def reference (i : Input) : Spec Rat Rat :=
   Rationals.values (Conjecture.reading i.n i.theory i.queries) i.bound
 
 def run (i : Input) :=

@@ -238,7 +238,7 @@ structure Input where
   queries : List Counting.Query
   bound : Option Rat
 
-def reference (i : Input) : Spec Rat :=
+def reference (i : Input) : Spec Rat Rat :=
   Rationals.values (Counting.reading i.alphabet i.labels i.queries) i.bound
 
 def run (i : Input) :=

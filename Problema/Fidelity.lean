@@ -20,8 +20,8 @@ inductive Question : Type → Type → Type 1 where
   | unique {X : Type} : Question X X
   | all {X : Type} : Question X (X → Prop)
   | count {X : Type} : Question X (Option Nat)
-  | min {X : Type} (cost : X → Int) : Question X X
-  | max {X : Type} (cost : X → Int) : Question X X
+  | min {X C : Type} [LE C] (cost : X → C) : Question X X
+  | max {X C : Type} [LE C] [Reverse C] (cost : X → C) : Question X X
   | prove {X : Type} (claim : X → Prop) : Question X Unit
   | classify {X : Type} : Question X Ask.Shape
   | classifySize {X : Type} : Question X Ask.Shape
@@ -34,8 +34,8 @@ def Question.apply : Question X A → (X → Prop) → Problem A
   | .unique, p => Ask.unique p
   | .all, p => Ask.all p
   | .count, p => Ask.count p
-  | .min f, p => Ask.optimize p f
-  | .max f, p => Ask.optimize p (fun x => -(f x))
+  | @min _ _ _ f, p => Ask.optimize p f
+  | @max _ _ _ _ f, p => Ask.greatest p f
   | .prove test, p => Ask.prove (∀ x, p x → test x)
   | .classify, p => Domain.classify p
   | .classifySize, p => Problema.classifySize p
@@ -57,9 +57,14 @@ def Meaning.inScope (s : Meaning X A) (x : X) : Prop :=
   | none => True
   | some domain => domain x
 
-def Question.costs (x : X) (v : Int) : Question X A → Prop
-  | .min f | .max f => f x = v
+/-- The question minimizes or maximizes a cost, and `x` has the cost `v`. A number needs its
+    type, as in `(3 : Int)`. -/
+def Question.costs {C : Type} (x : X) (v : C) : Question X A → Prop
+  | @min _ _ _ f | @max _ _ _ _ f => HEq (f x) v
   | _ => False
+
+instance {C : Type} [DecidableEq C] (a b : C) : Decidable (HEq a b) :=
+  decidable_of_iff (a = b) ⟨heq_of_eq, eq_of_heq⟩
 
 def Question.asserts (x : X) : Question X A → Prop
   | .prove test => test x

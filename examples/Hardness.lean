@@ -701,11 +701,11 @@ theorem oneDeletion (i : Labels n) :
     Certified (Ask.optimize (fun ds : List (Labels n) => ∃ a, accepts (· ∉ ds) a)
       (fun ds => ds.length)) [i] := by
   have best : (∃ a, accepts (· ∉ [i]) a) ∧ ∀ ds : List (Labels n),
-      (∃ a, accepts (· ∉ ds) a) → (1 : Int) ≤ ds.length := by
+      (∃ a, accepts (· ∉ ds) a) → 1 ≤ ds.length := by
     refine ⟨⟨_,(observes _ i).mpr (by simp)⟩,?_⟩
     rintro (_|⟨j,js⟩) ⟨a,h⟩
     · exact ((maximal n).1 ⟨a,fun k => h k (by simp)⟩).elim
-    · simp; omega
+    · simp
   exact ⟨⟨_,best⟩,best⟩
 
 def identifies (tests : List (Bits n → Bool)) :=

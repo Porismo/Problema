@@ -481,7 +481,7 @@ structure Input where
   queries : List (Option Continuous.Query)
   bound : Option Rat
 
-noncomputable def reference (i : Input) : Spec Rat :=
+noncomputable def reference (i : Input) : Spec Rat Rat :=
   Rationals.values (Continuous.reading i.queries) i.bound
 
 def run (i : Input) := Rationals.solve (Fraction.domain (Continuous.solve i.queries)) i.bound

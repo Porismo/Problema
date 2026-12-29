@@ -538,7 +538,7 @@ structure Input where
   queries : List IntProjection.Query
   bound : Option Rat
 
-noncomputable def reference (i : Input) : Spec Rat :=
+noncomputable def reference (i : Input) : Spec Rat Rat :=
   Rationals.values (IntProjection.reading i.formula i.queries) i.bound
 
 def run (i : Input) :=

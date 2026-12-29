@@ -413,7 +413,7 @@ structure Input where
   queries : List Spectrum.Query
   bound : Option Rat
 
-noncomputable def reference (i : Input) : Spec Rat :=
+noncomputable def reference (i : Input) : Spec Rat Rat :=
   Rationals.values (Spectrum.reading i.rows i.queries) i.bound
 
 def run (i : Input) := Rationals.solve (Fraction.domain (Spectrum.solve i.rows i.queries)) i.bound

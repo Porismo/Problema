@@ -402,7 +402,7 @@ structure Input where
   queries : List (Measure.Query n)
   bound : Option Rat
 
-def reference (i : Input) : Spec Rat :=
+def reference (i : Input) : Spec Rat Rat :=
   Rationals.values (Measure.reading i.n i.generators i.weights i.queries) i.bound
 
 def run (i : Input) :=

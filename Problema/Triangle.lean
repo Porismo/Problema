@@ -378,7 +378,7 @@ structure Input where
   queries : List Triangle.Query
   bound : Option Rat
 
-noncomputable def reference (i : Input) : Spec Rat :=
+noncomputable def reference (i : Input) : Spec Rat Rat :=
   Rationals.values (Triangle.reading i.figure i.queries) i.bound
 
 def run (i : Input) :=

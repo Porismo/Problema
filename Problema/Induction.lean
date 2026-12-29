@@ -295,7 +295,7 @@ structure Input where
   queries : List (Induction.Query n)
   bound : Option Rat
 
-noncomputable def reference (i : Input) : Spec Rat :=
+noncomputable def reference (i : Input) : Spec Rat Rat :=
   Rationals.values (Induction.reading i.n i.rules i.queries) i.bound
 
 def run (i : Input) :=

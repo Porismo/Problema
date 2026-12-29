@@ -213,7 +213,7 @@ structure Input where
   queries : List Summation.Query
   bound : Option Rat
 
-def reference (i : Input) : Spec Rat :=
+def reference (i : Input) : Spec Rat Rat :=
   Rationals.values (Summation.reading i.queries) i.bound
 
 def run (i : Input) :=

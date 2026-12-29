@@ -4,7 +4,7 @@ import Problema.Reduction
    quantifies over finite, type-changing programs of reversible designs. -/
 namespace Problema.Standard
 
-variable {X Y Z : Type}
+variable {X Y Z C : Type} [LE C] [Reverse C]
 
 inductive Role where
   | one | unique | all | count | min | max | prove | classify
@@ -27,16 +27,17 @@ def Classification.question : Classification X → Question X Ask.Shape
   | .integer => .classifyInt
   | .size => .classifySize
 
-structure Spec (X : Type) where
+/-- What a question can ask about its rows. `C` is the type of the costs. -/
+structure Spec (X C : Type) where
   scope : Option (X → Prop)
   rule : X → Prop
-  cost : X → Int
+  cost : X → C
   claim : X → Prop
   kind : Classification X
 
 namespace Spec
 
-variable (s : Spec X)
+variable (s : Spec X C)
 
 def ask : (r : Role) → Question X (Response X r)
   | .one => .one
@@ -53,21 +54,21 @@ def feasible : X → Prop := (s.read .one).feasible
 
 end Spec
 
-structure Answers (s : Spec X) where
+structure Answers (s : Spec X C) where
   one : Decision (Ask.one s.feasible)
   unique : Decision (Ask.unique s.feasible)
   all : Decision (Ask.all s.feasible)
   count : Decision (Ask.count s.feasible)
   min : Decision (Ask.optimize s.feasible s.cost)
-  max : Decision (Ask.optimize s.feasible (fun x => -s.cost x))
+  max : Decision (Ask.greatest s.feasible s.cost)
   prove : Decision (Ask.prove (∀ x, s.feasible x → s.claim x))
   classify : Decision (s.kind.question.apply s.feasible)
 
-structure Engine (X : Type) where
-  model : Spec X
+structure Engine (X C : Type) [LE C] [Reverse C] where
+  model : Spec X C
   answers : Answers model
 
-def Engine.run (e : Engine X) (r : Role) : Evaluation X (Response X r) :=
+def Engine.run (e : Engine X C) (r : Role) : Evaluation X (Response X r) :=
   ⟨e.model.read r, (e.model.read r).problem, e.answers.one, match r with
     | .one => e.answers.one
     | .unique => e.answers.unique
@@ -78,7 +79,7 @@ def Engine.run (e : Engine X) (r : Role) : Evaluation X (Response X r) :=
     | .prove => e.answers.prove
     | .classify => e.answers.classify⟩
 
-def Verified (s : Spec X) (e : Engine X) : Prop :=
+def Verified (s : Spec X C) (e : Engine X C) : Prop :=
   ∀ r, let v := e.run r
        let ref := s.read r
        Faithful ref v.compiled v.target ∧
@@ -86,7 +87,7 @@ def Verified (s : Spec X) (e : Engine X) : Prop :=
        ((v.support.value.isSome ∧ v.answer.value.isSome) ↔
          ((∃ x, ref.feasible x) ∧ ref.problem.coherent))
 
-theorem verified {s : Spec X} {e : Engine X} (eq : s = e.model) : Verified s e := by
+theorem verified {s : Spec X C} {e : Engine X C} (eq : s = e.model) : Verified s e := by
   subst s
   intro r
   let v := e.run r
@@ -120,9 +121,9 @@ def swap : Change (X × Y) (Y × X) := ⟨Prod.swap, Prod.swap, fun _ => rfl⟩
 def shear (f : X → Int) : Change (X × Int) (X × Int) :=
   ⟨fun x => (x.1,x.2 + f x.1), fun x => (x.1,x.2 - f x.1), fun x => by simp⟩
 
-variable (c : Change X Y) (s : Spec X)
+variable (c : Change X Y) (s : Spec X C)
 
-def design : Spec Y where
+def design : Spec Y C where
   scope := s.scope.map fun d => d ∘ c.down
   rule y := s.rule (c.down y) ∧ c.up (c.down y) = y
   cost := s.cost ∘ c.down
@@ -158,7 +159,7 @@ def transport (a : Answers s) : Answers (c.design s) where
   all := (c.link s).all
   count := (c.link s).count a.count
   min := (c.link s).optimum _ _ (by intro x y; rw [c.cost, c.cost]) a.min
-  max := (c.link s).optimum _ _ (by intro x y; rw [c.cost, c.cost]) a.max
+  max := (c.link s).greatest _ _ (c.cost s) a.max
   prove := a.prove.map id (c.universal s).mp fun _ h =>
     ⟨(c.universal s).mpr h.coherence, (c.universal s).mpr h.validity⟩
   classify := ((c.link s).count a.count).shape
@@ -175,36 +176,36 @@ def append (t : Steps X Y) : {Z : Type} → Steps Y Z → Steps X Z
   | _, .start => t
   | _, .thenDo u c => (append t u).thenDo c
 
-def design (s : Spec X) : {Y : Type} → Steps X Y → Spec Y
+def design (s : Spec X C) : {Y : Type} → Steps X Y → Spec Y C
   | _, .start => s
   | _, .thenDo t c => c.design (design s t)
 
-def solve (e : Engine X) : {Y : Type} → Steps X Y → Engine Y
+def solve (e : Engine X C) : {Y : Type} → Steps X Y → Engine Y C
   | _, .start => e
   | _, .thenDo t c =>
     let v := solve e t
     ⟨c.design v.model, c.transport v.model v.answers⟩
 
-theorem closed (t : Steps X Y) (u : Steps Y Z) (s : Spec X) (e : Engine X) :
+theorem closed (t : Steps X Y) (u : Steps Y Z) (s : Spec X C) (e : Engine X C) :
     (t.append u).design s = u.design (t.design s) ∧
     (t.append u).solve e = u.solve (t.solve e) := by
   induction u with
   | start => exact ⟨rfl,rfl⟩
   | thenDo u c ih =>
     exact ⟨congrArg c.design ih.1, congrArg
-      (fun v : Engine _ => Engine.mk (c.design v.model) (c.transport v.model v.answers)) ih.2⟩
+      (fun v : Engine _ C => Engine.mk (c.design v.model) (c.transport v.model v.answers)) ih.2⟩
 
-theorem agrees (t : Steps X Y) {s : Spec X} {e : Engine X} (h : s = e.model) :
+theorem agrees (t : Steps X Y) {s : Spec X C} {e : Engine X C} (h : s = e.model) :
     t.design s = (t.solve e).model := by
   induction t with
   | start => exact h
   | thenDo t c ih => exact congrArg c.design ih
 
-def link (s : Spec X) : {Y : Type} → (t : Steps X Y) → Reduction s.feasible (t.design s).feasible
+def link (s : Spec X C) : {Y : Type} → (t : Steps X Y) → Reduction s.feasible (t.design s).feasible
   | _, .start => ⟨id, id, fun _ => ⟨fun h => ⟨h,rfl⟩, And.left⟩, fun _ _ => rfl⟩
   | _, .thenDo t c => (link s t).comp (c.link (t.design s))
 
-theorem observations (t : Steps X Y) (s : Spec X) (x : X) :
+theorem observations (t : Steps X Y) (s : Spec X C) (x : X) :
     (t.design s).cost ((t.link s).forward x) = s.cost x ∧
     ((t.design s).claim ((t.link s).forward x) ↔ s.claim x) := by
   induction t with
@@ -219,10 +220,10 @@ variable {I : Type u}
 
 /-- These propositions refer to the actual procedure. An existential
     assertion of solvability or a procedure returning unknown is insufficient. -/
-def Complete (ref : I → Spec X) (run : I → Engine X) : Prop :=
+def Complete (ref : I → Spec X C) (run : I → Engine X C) : Prop :=
   ∀ i, Verified (ref i) (run i)
 
-def Composable (ref : I → Spec X) (run : I → Engine X) : Prop :=
+def Composable (ref : I → Spec X C) (run : I → Engine X C) : Prop :=
   Complete ref run ∧ ∀ i (Y : Type) (t : Steps X Y),
     let s := ref i
     let d := t.design s
@@ -235,7 +236,7 @@ def Composable (ref : I → Spec X) (run : I → Engine X) : Prop :=
     (∀ (Z : Type) (u : Steps Y Z), (t.append u).design s = u.design d ∧
       (t.append u).solve (run i) = u.solve (t.solve (run i)))
 
-theorem certify {ref : I → Spec X} {run : I → Engine X}
+theorem certify {ref : I → Spec X C} {run : I → Engine X C}
     (h : ∀ i, ref i = (run i).model) : Composable ref run := by
   refine ⟨fun i => verified (h i), ?_⟩
   intro i Y t

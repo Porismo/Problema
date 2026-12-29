@@ -194,7 +194,7 @@ structure Input where
   queries : List Divisors.Query
   bound : Option Rat
 
-noncomputable def reference (i : Input) : Spec Rat :=
+noncomputable def reference (i : Input) : Spec Rat Rat :=
   Rationals.values (Divisors.reading i.queries) i.bound
 
 def run (i : Input) := Rationals.solve (Fraction.domain (Divisors.solve i.queries)) i.bound

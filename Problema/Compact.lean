@@ -413,7 +413,7 @@ structure Input where
   queries : List (Option Compact.Query)
   bound : Option Rat
 
-noncomputable def reference (i : Input) : Spec Rat :=
+noncomputable def reference (i : Input) : Spec Rat Rat :=
   Rationals.values (Compact.reading i.tails i.queries) i.bound
 
 def run (i : Input) :=

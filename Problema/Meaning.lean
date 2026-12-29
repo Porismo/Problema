@@ -18,8 +18,8 @@ variable [Parameters]
 
 /-- What is asked about the rows of a rule. `shape` describes a set of solutions,
 `cost` reads what is made least or greatest and `claim` what has to be proved. -/
-def asked {X : Type} (scope : Option (X → Prop)) (rule : X → Prop)
-    (shape : Question X Ask.Shape) (cost : Data → Option (X → Int))
+def asked {X C : Type} [LE C] [Reverse C] (scope : Option (X → Prop)) (rule : X → Prop)
+    (shape : Question X Ask.Shape) (cost : Data → Option (X → C))
     (claim : Data → Option (X → Prop)) : Request → Option Reference
   | .one => some ⟨X, X, ⟨scope, rule, .one⟩⟩
   | .unique => some ⟨X, X, ⟨scope, rule, .unique⟩⟩
@@ -50,8 +50,7 @@ def atMost : Data → Option (Rat → Prop)
 
 /-- The rows are the distinct defined results in the list. -/
 def results (values : Values) : Request → Option Reference :=
-  asked none (fun x => some x ∈ values) .classify
-    (onlyX (Fraction.rank (Fraction.domain values).values)) atMost
+  asked none (fun x => some x ∈ values) .classify (onlyX fun x => x) atMost
 
 /-! ### One integer -/
 
@@ -126,17 +125,17 @@ def proportion (a b c d r : Option Rat) (x : Rat) : Bool :=
   a.any fun a => b.any fun b => c.any fun c => d.any fun d => r.any fun r =>
     decide (c * x + d ≠ 0 ∧ (a * x + b) / (c * x + d) = r)
 
-/-- A rule about ratios, together with the formula that gives its cost. -/
-def ratioRule : Data → Option ((Rat → Bool) × Ratio.Formula)
+/-- A rule about ratios. -/
+def ratioRule : Data → Option (Rat → Bool)
   | e!["eq", e!["div", m, n], r] => do
     let (a, b) ← line m; let (c, d) ← line n; let r ← fraction r
-    some (proportion a b c d r, .ratio a b c d r)
+    some (proportion a b c d r)
   | e!["and", p, q] => do
-    let (p, f) ← ratioRule p; let (q, g) ← ratioRule q
-    some (fun x => p x && q x, .both f g)
+    let p ← ratioRule p; let q ← ratioRule q
+    some fun x => p x && q x
   | e!["or", p, q] => do
-    let (p, f) ← ratioRule p; let (q, g) ← ratioRule q
-    some (fun x => p x || q x, .either f g)
+    let p ← ratioRule p; let q ← ratioRule q
+    some fun x => p x || q x
   | _ => none
 termination_by structural d => d
 
@@ -241,10 +240,10 @@ def proportions (rule o : Data) : Option Proportion.Problem := do
 /-- The rows are the rational numbers. -/
 def ratio (q : Statement) : Option Reference :=
   match q.scope with
-  | .ratio => (ratioRule q.rule).bind fun (p, f) =>
-    asked none (fun x => p x = true) .classifySize (onlyX f.space.cost) atMost q.request
+  | .ratio => (ratioRule q.rule).bind fun p =>
+    asked none (fun x => p x = true) .classifySize (onlyX fun x => x) atMost q.request
   | .observe o => (proportions q.rule o).bind fun p =>
-    asked none (fun x => p.holds x) .classifySize (onlyX p.space.cost) atMost q.request
+    asked none (fun x => p.holds x) .classifySize (onlyX fun x => x) atMost q.request
   | _ => none
 
 /-! ### Named coordinates -/

@@ -5,7 +5,7 @@ import Problema.Evidence
 
 namespace Problema
 
-variable {X A : Type}
+variable {X A C : Type}
 
 /-- An empty feasible set is an observation, even for a coherent question. -/
 def Coverage (p : X → Prop) : Option X → Prop
@@ -83,11 +83,13 @@ def shape : Decision (classify d.holds) :=
       ⟨trivial, d.many x y (by simp [h]) (by simp [h]) ne⟩⟩
 
 /-- A single pass retaining an earlier minimizer on ties. -/
-def best (f : X → Int) (x : X) : List X → X
+def best [LE C] [DecidableLE C] (f : X → C) (x : X) : List X → X
   | [] => x
   | y :: ys => best f (if f x ≤ f y then x else y) ys
 
-theorem best_spec (f : X → Int) (xs : List X) (x : X) :
+variable [LE C] [DecidableLE C] [Std.IsLinearPreorder C]
+
+theorem best_spec (f : X → C) (xs : List X) (x : X) :
     best f x xs ∈ x :: xs ∧ ∀ z ∈ x :: xs, f (best f x xs) ≤ f z := by
   induction xs generalizing x with
   | nil => simp [best]
@@ -99,16 +101,17 @@ theorem best_spec (f : X → Int) (xs : List X) (x : X) :
       refine ⟨hm.imp_right Or.inr, ?_⟩
       rintro z (rfl | rfl | hz)
       · exact hl _ (.inl rfl)
-      · exact Int.le_trans (hl _ (.inl rfl)) (by assumption)
+      · exact Std.IsPreorder.le_trans _ _ _ (hl _ (.inl rfl)) (by assumption)
       · exact hl _ (.inr hz)
     · obtain ⟨hm, hl⟩ := ih y
       simp only [List.mem_cons] at *
       refine ⟨Or.inr hm, ?_⟩
       rintro z (rfl | hz)
-      · exact Int.le_trans (hl _ (.inl rfl)) (by omega)
+      · exact Std.IsPreorder.le_trans _ _ _ (hl _ (.inl rfl))
+          ((Std.IsLinearPreorder.le_total _ _).resolve_right (by assumption))
       · exact hl _ hz
 
-def optimum (f : X → Int) : Decision (Ask.optimize d.holds f) :=
+def optimum (f : X → C) : Decision (Ask.optimize d.holds f) :=
   match h : d.values with
   | [] => ⟨none, d.no_optimum f h⟩
   | x :: xs =>

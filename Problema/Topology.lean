@@ -348,7 +348,7 @@ structure Input where
   queries : List (Topology.Query n)
   bound : Option Rat
 
-def reference (i : Input) : Spec Rat :=
+def reference (i : Input) : Spec Rat Rat :=
   Rationals.values (Topology.reading i.n i.generators i.queries) i.bound
 
 def run (i : Input) :=

@@ -422,7 +422,7 @@ structure Input where
   queries : List Symmetry.Query
   bound : Option Rat
 
-def reference (i : Input) : Spec Rat :=
+def reference (i : Input) : Spec Rat Rat :=
   Rationals.values (Symmetry.reading i.queries) i.bound
 
 def run (i : Input) :=

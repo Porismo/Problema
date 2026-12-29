@@ -1,7 +1,7 @@
 /- A problem is a contract. The two judgments share a specification, never a secret seed. -/
 namespace Problema
 
-universe u v
+universe u v w
 
 structure Problem (A : Sort u) where
   coherent : Prop
@@ -96,6 +96,30 @@ theorem one_bit_impossible (encode : Problem Unit → Bool) (c a : Bool → Prop
   revert pq pr qr
   cases encode p <;> cases encode q <;> cases encode r <;> simp
 
+/-- How to look for the greatest cost by looking for the least one. The law says that
+    `image` turns the order around. -/
+class Reverse (C : Type w) [i : LE C] where
+  order : LE C
+  image : C → C
+  law : ∀ a b, order.le (image a) (image b) ↔ i.le b a
+
+/-- Every order can be read backwards. -/
+instance (priority := low) {C : Type w} [LE C] : Reverse C :=
+  ⟨⟨fun a b => b ≤ a⟩, fun a => a, fun _ _ => Iff.rfl⟩
+
+/-- Negation turns the integers around. The proof uses no axiom, because it becomes a part
+    of every question about a maximum. -/
+theorem Int.reversed (a b : Int) : -a ≤ -b ↔ b ≤ a := by
+  have comm : (x y : Int) → x + y = y + x
+    | .ofNat m, .ofNat n => congrArg Int.ofNat (Nat.add_comm m n)
+    | .ofNat _, .negSucc _ | .negSucc _, .ofNat _ => rfl
+    | .negSucc m, .negSucc n => congrArg (fun k => Int.negSucc (k + 1)) (Nat.add_comm m n)
+  change Int.NonNeg (-b - -a) ↔ Int.NonNeg (a - b)
+  rw [Int.sub_eq_add_neg, Int.neg_neg, comm, ← Int.sub_eq_add_neg]
+
+instance : Reverse Int := ⟨inferInstance, Neg.neg, Int.reversed⟩
+instance : Reverse Rat := ⟨inferInstance, Neg.neg, fun _ _ => Rat.neg_le_neg_iff⟩
+
 namespace Ask
 
 variable {A : Type u}
@@ -103,8 +127,18 @@ variable {A : Type u}
 def one (p : A → Prop) : Problem A := ⟨∃ x, p x, p⟩
 def unique (p : A → Prop) : Problem A := ⟨∃ x, p x ∧ ∀ y, p y → y = x, p⟩
 def all (p : A → Prop) : Problem (A → Prop) := ⟨True, fun s => ∀ x, s x ↔ p x⟩
-def optimize (p : A → Prop) (cost : A → Int) : Problem A :=
+/-- The cost can be anything with an order. A list compares its entries one by one. -/
+def optimize {C : Type w} [LE C] (p : A → Prop) (cost : A → C) : Problem A :=
   one (fun x => p x ∧ ∀ y, p y → cost x ≤ cost y)
+/-- The greatest cost is the least one in the reversed order. -/
+def greatest {C : Type w} [LE C] [r : Reverse C] (p : A → Prop) (cost : A → C) : Problem A :=
+  @optimize A C r.order p (fun x => r.image (cost x))
+
+/-- What a greatest cost means, whichever way the order is reversed. -/
+theorem greatest_iff {C : Type w} [LE C] [Reverse C] (p : A → Prop) (cost : A → C) (x : A) :
+    (greatest p cost).valid x ↔ p x ∧ ∀ y, p y → cost y ≤ cost x :=
+  and_congr_right fun _ => forall_congr' fun _ => imp_congr_right fun _ => Reverse.law _ _
+
 def prove (claim : Prop) : Problem Unit := ⟨claim, fun _ => claim⟩
 
 /-- Exact cardinalities use an explicit enumeration with no repeated indices.

@@ -2,7 +2,7 @@ import Problema.IntegerFamily
 
 namespace Problema
 
-variable {X Y Z A B : Type} {p : X → Prop} {q : Y → Prop} {r : Z → Prop}
+variable {X Y Z A B C D : Type} {p : X → Prop} {q : Y → Prop} {r : Z → Prop}
 
 namespace Decision
 
@@ -34,14 +34,14 @@ theorem no (d : Decision s) (h : d.value = none) : ¬ s.coherent := by
   rw [h] at ok
   exact ok
 
-theorem tied {f : X → Int} (d : Decision (Ask.optimize p f)) (x y : X)
+theorem tied [LE C] {f : X → C} (d : Decision (Ask.optimize p f)) (x y : X)
     (h : d.value = some x) (hy : p y) (eq : f y = f x) :
     (Ask.optimize p f).valid y :=
   ⟨hy, fun z hz => eq.symm ▸ (d.yes x h).validity.2 z hz⟩
 
-def constant (d : Decision (Ask.one p)) : Decision (Ask.optimize p (fun _ => 0)) :=
+def constant (d : Decision (Ask.one p)) : Decision (Ask.optimize p (fun _ => (0 : Int))) :=
   d.map id (fun ⟨x,hx,_⟩ => ⟨x,hx⟩) fun x h =>
-    let ok : (Ask.optimize p (fun _ => 0)).valid x :=
+    let ok : (Ask.optimize p (fun _ => (0 : Int))).valid x :=
       ⟨h.validity, fun _ _ => Int.le_refl _⟩
     ⟨⟨x,ok⟩,ok⟩
 
@@ -49,6 +49,18 @@ def shape (d : Decision (Ask.count p)) : Decision (classifySize p) :=
   d.map cardinalShape (fun _ => trivial) fun c h => ⟨trivial,c,h.validity,rfl⟩
 
 end Decision
+
+open scoped Std.OppositeOrderInstances in
+/-- The search for the greatest cost compares the costs themselves, in the opposite order. -/
+def Domain.greatest [i : LE C] [DecidableLE C] [Std.IsLinearPreorder C] [Reverse C]
+    (d : Domain X) (f : X → C) : Decision (Ask.greatest d.holds f) :=
+  have same x : (@Ask.optimize X C i.opposite d.holds f).valid x ↔
+      (Ask.greatest d.holds f).valid x :=
+    (and_congr_right fun _ => forall_congr' fun _ => imp_congr_right fun _ =>
+      LE.le_opposite_iff).trans (Ask.greatest_iff _ f x).symm
+  (@d.optimum X C i.opposite inferInstance inferInstance f).map id
+    (fun ⟨x, h⟩ => ⟨x, (same x).mpr h⟩)
+    fun x h => ⟨⟨x, (same x).mp h.validity⟩, (same x).mp h.validity⟩
 
 /-- A bijection on feasible assignments. Neither ambient type needs to be finite. -/
 structure Reduction (p : X → Prop) (q : Y → Prop) where
@@ -151,7 +163,7 @@ def count (d : Decision (Ask.count p)) : Decision (Ask.count q) :=
   d.map id (fun _ => trivial) fun c h => ⟨trivial,b.transferCount c h.validity⟩
 
 /-- The order equivalence includes ties and rules out reversing a minimization. -/
-def optimum (cost : Y → Int) (f : X → Int)
+def optimum [LE C] [LE D] (cost : Y → C) (f : X → D)
     (order : ∀ x z, cost (b.forward x) ≤ cost (b.forward z) ↔ f x ≤ f z)
     (d : Decision (Ask.optimize p f)) : Decision (Ask.optimize q cost) := by
   refine d.map b.forward ?_ ?_
@@ -165,6 +177,11 @@ def optimum (cost : Y → Int) (f : X → Int)
       have le := (order _ _).mpr (h.validity.2 _ (b.back y hy))
       rwa [b.right _ hy] at le
     exact ⟨⟨_,ok⟩,ok⟩
+
+def greatest [LE C] [r : Reverse C] (cost : Y → C) (f : X → C)
+    (same : ∀ x, cost (b.forward x) = f x)
+    (d : Decision (Ask.greatest p f)) : Decision (Ask.greatest q cost) :=
+  @optimum _ _ _ _ _ _ b r.order r.order _ _ (fun x z => by rw [same, same]) d
 
 end Reduction
 

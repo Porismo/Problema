@@ -578,9 +578,13 @@ and `restrict`. They apply at every nesting depth.
 $\mathrm{Fin}\, n$ by list indexing, with image exactly the feasible set.
 This proves `Ask.count`. Length one is equivalent to the uniqueness promise.
 Matching the complete list proves `Ask.all`. Minimization checks feasibility
-and compares the submitted cost with every feasible cost. Maximization
-negates the objective. Universal claims check the predicate on every member.
-A counterexample must satisfy the original constraints.
+and compares the submitted cost with every feasible cost. A cost can have any
+type with a decidable total order, such as the integers, the rationals or lists
+that are compared entry by entry. The greatest cost is the least one in the
+reversed order (`Reverse`). Negation reverses the integers and the rationals.
+Any other order is read backwards. In every case the answer is a solution whose
+cost no other solution exceeds (`Ask.greatest_iff`). Universal claims check the
+predicate on every member. A counterexample must satisfy the original constraints.
 
 The JSON translation uses names in sorted order to form typed tuples. It
 builds the public predicate from the coordinate conditions and the constraint.
@@ -622,12 +626,9 @@ For an upper-bound claim, `Fraction.upper_exact` requires a defined
 bound for each feasible value. `Fraction.criterion` characterizes the
 joint success of the claim and the coverage test.
 
-For extrema the existing integer objective is the number of distinct
-values strictly below a candidate. If $x<y$ and $x$ occurs, every value
-below $x$ is below $y$ and $x$ contributes one more. Thus the rank
-preserves strict order on the solution set. `Fraction.minimum` and
-`Fraction.maximum` prove equivalence in both directions between optimal
-rank and the corresponding rational extremum.
+For extrema the cost of a value is the value itself. The rationals have a
+decidable total order, so the finite search compares the listed values
+directly and both extrema need no further argument.
 
 **Ratios, proportions and rates.** A proportion has the form
 $(ax+b)/(cx+d)=r$ over the rationals. A missing coefficient or rate
@@ -645,12 +646,11 @@ formula differs from its default and removes duplicates.
 exactly the solution set. The [Rust solver](../src/ratios.rs) independently
 combines finite sets and complements by union and intersection.
 
-A finite answer uses rational rank for its integer objective. For a finite
-exclusion list the floor objective suffices. Beyond the absolute floors of
-the exclusions, arbitrarily large positive and negative integers are
+The objective of an extremum is the number itself. Beyond the absolute floors
+of a finite exclusion list, arbitrarily large positive and negative integers are
 feasible. They witness both failure of the extrema and an injection of the
-naturals. `Ratio.Space.min_exact` and `Ratio.Space.max_exact` prove the two
-objective encodings agree with actual rational extrema on these sets.
+naturals, in `Ratio.Space.minimum`, `Ratio.Space.maximum` and
+`Ratio.Space.cardinality`.
 `Ratio.Formula.criterion` characterizes a nonempty solution set satisfying
 the upper bound. Listings are checked by mutual inclusion and the correct
 choice between included and excluded points.
@@ -679,7 +679,7 @@ for every list of queries. The [candidate solver](../src/probability.rs)
 uses bit masks and integer cross products. The [second reading](../src/reference.rs)
 translates the displayed events into predicates over indices, independently
 of these masks. The fidelity proof rewrites the reading using the agreement
-theorem. The finite rational procedure then handles distinct values, rank,
+theorem. The finite rational procedure then handles distinct values, extrema,
 upper bounds and all eight judgments under composition.
 
 **Population moments.** In [the reference](../Problema/Moments.lean),
@@ -922,7 +922,7 @@ twice as far. `Recurrence.jump_exact` halves the index at each squaring
 and adds a final step for odd indices. For the scalar update
 $x\mapsto b+a x$, `Recurrence.affine` gives $s+t b$ at $a=1$ and
 $a^t(s-b/(1-a))+b/(1-a)$ otherwise. `Recurrence.exact` equates the
-observation lists before deduplication and rational ranking.
+observation lists before deduplication.
 
 The [Rust candidate](../src/recurrence.rs) prepends a constant 1 to the state
 and shares powers of the resulting homogeneous matrix across observations.

@@ -519,7 +519,7 @@ structure Input where
   queries : List Factors.Query
   bound : Option Rat
 
-noncomputable def reference (i : Input) : Spec Rat :=
+noncomputable def reference (i : Input) : Spec Rat Rat :=
   Rationals.values (Factors.reading i.polynomial i.queries) i.bound
 
 def run (i : Input) :=

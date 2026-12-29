@@ -8,6 +8,19 @@ What changed, newest first. Dates are those of the merge.
 
 ### 2026-12-29
 
+- A cost can have any type with a total order, such as the rational numbers. Until
+  now it had to be an integer. Questions about exact results are now minimized
+  and maximized by the numbers themselves. A maximum needs no negation, and
+  `Ask.greatest_iff` proves that no other solution costs more. The `cost` that a
+  JSON question states is still an integer.
+  - JSON certificates stay valid. An emitted `.lean` file has to be emitted again
+    if it minimizes or maximizes an exact result, a ratio, or a design with
+    Boolean values or sets.
+  - For Lean users: `Spec`, `Engine` and `Products.Input` name the type of the
+    cost, as in `Spec Rat Rat`. `Products.composable` and `Products.complete` take
+    it as a second argument. The detour through ranks and floors is gone, with
+    `Fraction.rank`, `Fraction.order`, `Fraction.minimum`, `Fraction.maximum`,
+    `Ratio.Space.cost`, `Ratio.Space.min_exact` and `Ratio.Space.max_exact`.
 - The coverage standard is no longer in the default build. `problema measure` and
   the library module `problema::standard`, with `run` and `Mode`, need the
   [switch `measure`](docs/reference.md#build-switches), as in

@@ -448,7 +448,7 @@ structure Input where
   queries : List (Subspace.Query n)
   bound : Option Rat
 
-noncomputable def reference (i : Input) : Spec Rat :=
+noncomputable def reference (i : Input) : Spec Rat Rat :=
   Rationals.values (Subspace.reading i.n i.generators i.queries) i.bound
 
 def run (i : Input) :=

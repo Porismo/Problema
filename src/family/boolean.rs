@@ -210,17 +210,17 @@ impl Recipe {
         ensure!(p["ask"] == q, "question changed");
         let (promise, finish) = match q {
             "min" | "max" | "prove" => {
-                let (method, arg, params) = if q == "prove" {
-                    ("asserts", "", "y")
+                let (method, arg, params, all, ty, eq) = if q == "prove" {
+                    ("asserts", "", "y", "y", "Prop", "")
                 } else {
-                    ("costs", " v", "y v")
+                    ("costs", " v", "y v", "y (v : Int)", "Int", "heq_eq_eq, ")
                 };
                 let promise = format!(
-                    "∃ f g, {src}.question = .{q} f ∧ {dst}.question = .{q} g ∧ ∀ {params}, {src}.question.{method} (_link.inverse y){arg} ↔ {dst}.question.{method} y{arg}"
+                    "∃ f g : _ → {ty}, {src}.question = .{q} f ∧ {dst}.question = .{q} g ∧ ∀ {all}, {src}.question.{method} (_link.inverse y){arg} ↔ {dst}.question.{method} y{arg}"
                 );
                 let proof = if has(seed, "sets") {
                     format!(
-                        "simp only [seed, reference, Question.{method}, link, Reduction.comp, Reduction.symm, Sets.define, Sets.Codec.link, Sets.Codec.left] <;> first | rfl | simp [Sets.dot, Sets.entries, List.ofFn_succ]"
+                        "simp only [seed, reference, Question.{method}, {eq}link, Reduction.comp, Reduction.symm, Sets.define, Sets.Codec.link, Sets.Codec.left] <;> first | rfl | simp [Sets.dot, Sets.entries, List.ofFn_succ]"
                     )
                 } else if has(seed, "domains") {
                     format!(

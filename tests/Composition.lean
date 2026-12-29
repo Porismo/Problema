@@ -6,6 +6,27 @@ def larger : Products.Input Int := ⟨.range 0 4096, fun _ => true, id, fun _ =>
 #guard (Products.run larger).answers.count.value == some (some 4097)
 #guard (Products.run {larger with pool := .range 1 0}).answers.one.value.isNone
 
+-- A cost can be a fraction. Most of these would be equal if they were cut to integers.
+def shares : Products.Input Int Rat := ⟨.range 1 12, fun _ => true, fun x => 1 / x, fun _ => true⟩
+def later : Steps Int Int := .thenDo .start (.shift 1)
+def sharesLater := later.solve (Products.run shares)
+example : Verified (later.design (Products.reference shares)) sharesLater :=
+  ((Products.composable Int Rat).2 shares _ later).1
+#guard sharesLater.answers.min.value == some 13
+#guard sharesLater.answers.max.value == some 2
+#guard (Products.run {shares with cost := fun x => (x : Rat) / 13}).answers.max.value == some 12
+
+-- A maximum needs no negation. Lists are compared entry by entry, and a longer list is
+-- above its own beginning.
+def pairs : Products.Input Int (List Nat) :=
+  ⟨.range 1 12, fun _ => true, fun x => [x.toNat % 3, x.toNat], fun _ => true⟩
+example (x : Int) (h : ((Products.reference pairs).read .max).problem.valid x) :
+    pairs.cost 7 ≤ pairs.cost x :=
+  ((Ask.greatest_iff _ _ x).mp h).2 7 ⟨show 1 ≤ 7 ∧ 7 ≤ 12 by decide, rfl⟩
+#guard (Products.run pairs).answers.min.value == some 3
+#guard (Products.run pairs).answers.max.value == some 11
+#guard (Products.run {pairs with cost := fun x => List.replicate x.toNat 0}).answers.max.value == some 12
+
 -- Every stage must preserve ties, false promises, infinity and empty sets.
 def nested : Steps Int (Int × Int) :=
   .thenDo (.thenDo (.thenDo .start (.shift 5)) (.reflect 7)) (.define fun x => x * 2)

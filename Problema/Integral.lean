@@ -355,7 +355,7 @@ structure Input where
   queries : List Integral.Query
   bound : Option Rat
 
-noncomputable def reference (i : Input) : Spec Rat :=
+noncomputable def reference (i : Input) : Spec Rat Rat :=
   Rationals.values (Integral.reading i.queries) i.bound
 
 def run (i : Input) :=

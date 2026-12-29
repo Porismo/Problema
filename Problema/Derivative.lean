@@ -410,7 +410,7 @@ structure Input where
   queries : List Derivative.Query
   bound : Option Rat
 
-noncomputable def reference (i : Input) : Spec Rat :=
+noncomputable def reference (i : Input) : Spec Rat Rat :=
   Rationals.values (Derivative.reading i.coefficients i.queries) i.bound
 
 def run (i : Input) :=

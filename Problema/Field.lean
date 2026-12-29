@@ -349,7 +349,7 @@ structure Input where
   queries : List (Field.Query n)
   bound : Option Rat
 
-noncomputable def reference (i : Input) : Spec Rat :=
+noncomputable def reference (i : Input) : Spec Rat Rat :=
   Rationals.values (Field.reading i.n i.table i.queries) i.bound
 
 def run (i : Input) :=

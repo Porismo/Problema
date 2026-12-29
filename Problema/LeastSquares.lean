@@ -743,7 +743,7 @@ inductive Input where
   | design (weights : Moment.Column) (x : List Moment.Column) (y : Moment.Column)
       (queries : List LeastSquares.Query) (bound : Option Rat)
 
-noncomputable def reference : Input → Spec Rat
+noncomputable def reference : Input → Spec Rat Rat
   | .line ws x y qs b =>
     { Rationals.values (Regression.reading ws x y qs) b with
       rule := Regression.denotes ws x y qs }
@@ -751,7 +751,7 @@ noncomputable def reference : Input → Spec Rat
     { Rationals.values (LeastSquares.reading ws xs y qs) b with
       rule := LeastSquares.denotes ws xs y qs }
 
-def run : Input → Engine Rat
+def run : Input → Engine Rat Rat
   | .line ws x y qs b => Rationals.solve (Fraction.domain (Regression.solve ws x y qs)) b
   | .design ws xs y qs b => Rationals.solve (Fraction.domain (LeastSquares.solve ws xs y qs)) b
 

@@ -357,7 +357,7 @@ structure Input where
   queries : List PDE.Query
   bound : Option Rat
 
-noncomputable def reference (i : Input) : Spec Rat :=
+noncomputable def reference (i : Input) : Spec Rat Rat :=
   Rationals.values (PDE.reading i.speed i.source i.start i.profile i.queries) i.bound
 
 def run (i : Input) :=

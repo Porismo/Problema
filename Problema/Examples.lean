@@ -13,7 +13,7 @@ theorem construct (n k : Nat) (h : k ≤ n) :
   exact ⟨⟨_,good⟩,good⟩
 
 /-- Minimize the larger part. A local feasible pair would not suffice. -/
-def balance (n : Nat) := Ask.optimize (split n) (fun xy => ↑(max xy.1 xy.2))
+def balance (n : Nat) := Ask.optimize (split n) (fun xy => max xy.1 xy.2)
 
 theorem balanced (n : Nat) :
     Certified (balance n) (n/2, n - n/2) := by

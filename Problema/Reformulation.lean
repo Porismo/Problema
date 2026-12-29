@@ -185,10 +185,10 @@ variable (a : Plan X Y)
 /-- Pull costs and claims back through the very same inverse as the solution.
     Counts and classification require no enumeration. A finite codec supplies
     the residual search for roles that need specific rows. -/
-def reference (i : (X → Int) × (X → Bool)) : Standard.Spec X :=
+def reference (i : (X → Int) × (X → Bool)) : Standard.Spec X Int :=
   ⟨none, fun x => a.test x = true, i.1, fun x => i.2 x = true, .size⟩
 
-def run (c : Codec Y) (i : (X → Int) × (X → Bool)) : Standard.Engine X :=
+def run (c : Codec Y) (i : (X → Int) × (X → Bool)) : Standard.Engine X Int :=
   let rows := c.domain.restrict a.reduced
   let d : Domain Y := ⟨fun y => a.reduced y = true, rows.values,
     fun y => (rows.mem y).trans ⟨And.right, fun h => ⟨trivial,h⟩⟩, rows.distinct⟩

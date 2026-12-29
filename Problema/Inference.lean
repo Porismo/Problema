@@ -223,7 +223,7 @@ structure Input where
   queries : List Inference.Query
   bound : Option Rat
 
-def reference (i : Input) : Spec Rat :=
+def reference (i : Input) : Spec Rat Rat :=
   Rationals.values (Inference.reading i.score i.level i.models i.queries) i.bound
 
 def run (i : Input) :=

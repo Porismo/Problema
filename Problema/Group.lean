@@ -323,7 +323,7 @@ structure Input where
   queries : List (Group.Query n)
   bound : Option Rat
 
-noncomputable def reference (i : Input) : Spec Rat :=
+noncomputable def reference (i : Input) : Spec Rat Rat :=
   Rationals.values (Group.reading i.n i.table i.queries) i.bound
 
 def run (i : Input) :=

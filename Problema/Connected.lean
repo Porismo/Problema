@@ -415,7 +415,7 @@ structure Input where
   queries : List (Connected.Query n)
   bound : Option Rat
 
-def reference (i : Input) : Spec Rat :=
+def reference (i : Input) : Spec Rat Rat :=
   Rationals.values (Connected.reading i.n i.generators i.subspace i.queries) i.bound
 
 def run (i : Input) :=

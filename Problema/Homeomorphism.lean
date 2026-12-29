@@ -197,7 +197,7 @@ structure Input where
   queries : List (Homeomorphism.Query n)
   bound : Option Rat
 
-noncomputable def reference (i : Input) : Spec Rat :=
+noncomputable def reference (i : Input) : Spec Rat Rat :=
   Rationals.values (Homeomorphism.reading i.n i.generators i.queries) i.bound
 
 def run (i : Input) :=
