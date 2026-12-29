@@ -628,7 +628,7 @@ joint success of the claim and the coverage test.
 
 For extrema the cost of a value is the value itself. The rationals have a
 decidable total order, so the finite search compares the listed values
-directly and both extrema need no further argument.
+themselves, negated for a maximum. Both extrema need no further argument.
 
 **Ratios, proportions and rates.** A proportion has the form
 $(ax+b)/(cx+d)=r$ over the rationals. A missing coefficient or rate

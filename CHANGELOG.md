@@ -15,7 +15,7 @@ What changed, newest first. Dates are those of the merge.
   JSON question states is still an integer.
   - JSON certificates stay valid. An emitted `.lean` file has to be emitted again
     if it minimizes or maximizes an exact result, a ratio, or a design with
-    Boolean values or sets.
+    Boolean values, sets or encoded domains.
   - For Lean users: `Spec`, `Engine` and `Products.Input` name the type of the
     cost, as in `Spec Rat Rat`. `Products.composable` and `Products.complete` take
     it as a second argument. The detour through ranks and floors is gone, with
