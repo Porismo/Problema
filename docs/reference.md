@@ -35,7 +35,7 @@ Two Cargo features choose what a build holds besides the core. Certificates are 
 | `manifest` | On | The command `manifest`. In the library, `manifest`, `manifest_answer`, `manifest_parts`, `manifest_parts_answer`, `family::manifests` and `reformulation::manifest` |
 | `measure` | Off | The command `measure`. In the library, the module `standard` |
 
-`cargo build --locked --features measure` adds the coverage standard. `cargo build --locked --no-default-features` builds the core alone.
+`cargo build --locked --features measure` adds the coverage standard. The command `measure` reads and writes files of the checkout it was built in, so it needs that checkout. `cargo build --locked --no-default-features` builds the core alone.
 
 ## Question types
 

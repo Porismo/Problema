@@ -71,7 +71,7 @@ fn costly_checks_get_their_own_replay() -> Result<()> {
 // Use the strict decoder without imposing the single-problem file limit.
 fn published_results() -> Result<V> {
     wire::decode(&fs::read_to_string(
-        replay::root().join("standard/results.json"),
+        library::checkout().join("standard/results.json"),
     )?)
 }
 
@@ -474,7 +474,7 @@ fn published_table_matches_workload_and_results() -> Result<()> {
     let table = report::render(&catalog, &scopes, array(&data)?, &snapshot)?;
     assert_eq!(
         table,
-        fs::read_to_string(replay::root().join("docs/coverage.md"))?
+        fs::read_to_string(library::checkout().join("docs/coverage.md"))?
     );
     Ok(())
 }
@@ -517,7 +517,7 @@ fn every_family_states_its_proof_and_its_gaps() -> Result<()> {
             modules.insert(module.context("theorem without a module")?);
         }
         for file in obj(&scope["proved"])?.keys() {
-            let source = fs::read_to_string(replay::root().join(file))?;
+            let source = fs::read_to_string(library::checkout().join(file))?;
             let found = modules.iter().copied().find(|module| {
                 source.lines().any(|line| {
                     line == format!("namespace {module}")

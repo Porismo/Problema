@@ -42,12 +42,12 @@ You need Git, a C linker, [rustup](https://rustup.rs/) and [elan](https://github
 ```sh
 git clone https://github.com/Porismo/Problema.git
 cd Problema
-lake build
-cargo build --locked
-export PATH="$PWD/target/debug:$PATH"
+cargo install --locked --path .
 ```
 
-Run Problema from this checkout. The binary uses the Lean modules built in it. If you move the checkout, run `cargo clean -p problema` and build again.
+The first certificate takes some minutes, because `problema` then builds its Lean library in your cache folder (about 150 MB). After that, every command starts at once. Installed this way, `problema` runs in any folder and does not need the checkout again.
+
+To change Problema itself, [build it in the checkout](docs/guide.md#run).
 
 ## Quickstart
 

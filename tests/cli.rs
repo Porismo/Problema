@@ -150,6 +150,19 @@ fn intent_and_atomic_failure() {
 }
 
 #[test]
+fn a_named_library_is_never_passed_over() {
+    let output = Command::new(env!("CARGO_BIN_EXE_problema"))
+        .env("PROBLEMA_ROOT", "examples")
+        .args(["generate", "examples/roots.json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    let message = String::from_utf8(output.stderr).unwrap();
+    assert!(message.contains("/examples: cannot read "), "{message}");
+}
+
+#[test]
 fn symbolic_replay_and_checked_grid() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("family.json");

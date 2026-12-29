@@ -112,13 +112,12 @@ Each row runs from the repository root. Follow the link for the method, its limi
 ## Run
 
 Use rustup and the full [Lean 4.37.1 distribution](https://github.com/leanprover/lean4/releases/tag/v4.37.1)
-on Linux or macOS. With elan installed, `lake build` selects the pinned version.
-Cargo selects Rust 1.100.0 from [rust-toolchain.toml](../rust-toolchain.toml).
-Build and run from a clean, trusted checkout. The binary and library use the
-built Lean modules and Nanoda policy in that checkout. After moving it, run
-`cargo clean -p problema` and build again, because Cargo does not notice the move.
+on Linux or macOS. With elan installed, `lake build` and `problema` select the
+pinned version. Cargo selects Rust 1.100.0 from
+[rust-toolchain.toml](../rust-toolchain.toml).
 [Build switches](reference.md#build-switches) add the coverage standard or leave
-out the exporter.
+out the exporter. To work in a checkout, build the Lean library and the program
+there. To use `problema` elsewhere, [install it](../README.md#install).
 
 ```sh
 lake build
@@ -135,7 +134,26 @@ the terms with Lean, exports the theorems and their dependencies, then invokes
 the independent [Nanoda](https://github.com/ammkrn/nanoda_lib) type checker.
 The optional Lean file is written only on success and must be a new path.
 
-The [Rust API](../src/lib.rs) uses the same JSON objects as the CLI. Use
+**Lean library.** Its definitions are part of what a certificate means, so the
+program holds the sources of the library. It looks for compiled modules in this
+order:
+
+1. In the folder that the environment variable `PROBLEMA_ROOT` names, if it is
+   set. This has to be a checkout of the same version where `lake build` has run.
+   Name only a folder that you trust, because its modules check your certificates.
+2. In the checkout that the program was built in, if `lake build` has run there.
+   An installed program goes on without this checkout when it has changed.
+3. In `problema/<hash>` in your cache folder. That is `$XDG_CACHE_HOME`, or else
+   `~/Library/Caches` on macOS and `~/.cache` on Linux. The first certificate
+   builds the library there, once for each version of it. This takes some minutes
+   and about 150 MB. You can delete these folders at any time.
+
+A library with other sources, or with modules compiled from other sources, is
+refused. After a change to a Lean file, run `lake build` and
+`cargo build --locked` again.
+
+The [Rust API](../src/lib.rs) uses the same JSON objects as the CLI and finds
+the Lean library in the same way, also from another crate. Use
 `read` or `parse_json` at the input boundary to reject duplicate keys and
 oversized data. `generate` and `verify` return checked results. Inspect
 `refuted()` before using a result as an answer. For families, `expand`
