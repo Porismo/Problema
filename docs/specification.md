@@ -143,10 +143,14 @@ Two things stay outside the proof. The words must mean what the dictionary says:
 a person checks this once by reading the `Reading` files. A program must show
 the reader the same characters as the literals in the theorem.
 
+A proof for all values of a parameter (`family --symbolic`) has the same
+theorem. The class [`Parameters`](../Problema/Reading.lean) gives the dictionary
+the numbers that `$n` stands for, and the theorem holds for every number.
+`seeded` covers the texts of the question from which a design starts.
+
 Not covered yet: a family without a topic, such as one added after this
-dictionary, is certified as before, and its status says `UNPROVED wording`. So
-does a proof for all values of a parameter (`family --symbolic`). Lean does not
-read the text of the answer.
+dictionary, is certified as before, and its status says `UNPROVED wording`. Lean
+does not read the text of the answer.
 
 ### Coverage
 

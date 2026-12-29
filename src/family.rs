@@ -300,6 +300,39 @@ impl Binders {
     }
 }
 
+/// Lean reads the texts of a template as it reads those of a question. `$n` then
+/// stands for the value of the parameter `n`.
+fn stated(
+    name: &str,
+    template: &V,
+    text: &str,
+    binding: &Map<String, V>,
+    binders: &Binders,
+    reference: &str,
+) -> Option<String> {
+    let topic = reference::topic(template)?;
+    let values = binding
+        .keys()
+        .enumerate()
+        .map(|(i, n)| format!("(w!{}, _p{i})", reference::literal(&format!("${n}"))))
+        .collect::<Vec<_>>()
+        .join(", ");
+    Some(format!(
+        "theorem {name}{} : Stated (@Topic.{topic} ⟨[{values}]⟩) {} {} {} := by stated\n",
+        binders.bind,
+        reference::literal(&template.to_string()),
+        reference::literal(text),
+        binders.call(reference)
+    ))
+}
+
+/// Whether Lean has read the texts of every template in a report.
+pub fn wording_proved(report: &V) -> bool {
+    let texts = report["statements"].as_array().map_or(0, Vec::len);
+    let proofs = &report["provenance"]["axioms"];
+    (0..texts).all(|i| has(proofs, &format!("Family{i}.stated")))
+}
+
 fn declarations(
     seed: &V,
     steps: Option<&V>,
@@ -386,6 +419,10 @@ theorem covered{bind} :
 "
     );
     let mut targets = vec!["faithful", "coverage", "resolved", "verified", "covered"];
+    if let Some(theorem) = stated("stated", raw, &text, binding, &binders, "reference") {
+        code += &theorem;
+        targets.push("stated");
+    }
     let design = match (bits, recipe) {
         (Some(r), _) => Some(r.proof(seed, &p, binding, &binders)?),
         (_, Some(r)) => Some(r.proof(seed, &p, binding, &binders)?),
@@ -393,7 +430,7 @@ theorem covered{bind} :
     };
     let statement = if let Some((extra, original)) = design {
         code += &extra;
-        targets.push("designed");
+        targets.extend(["seeded", "designed"]);
         j!({"seed":original,"generated":text})
     } else {
         j!(text)
@@ -557,6 +594,29 @@ mod tests {
         crate::tests::reject_lean(&code, &names);
         Ok(())
     }
+
+    /// Only `stated` quotes the texts, so only it can notice these changes.
+    #[test]
+    fn altered_template_wording() -> Result<()> {
+        let f = j!({"parameters":{"a":[1],"b":[1]},"where":["le","$a","$b"],"questions":[{"ask":"count"}]});
+        let t = templates(&f, true)?;
+        let (code, _, names) = declarations(&t.questions[0], None, &t.binding, &mut Set::new(), 0)?;
+        let (before, theorem) = code.split_once("theorem stated").unwrap();
+        let (theorem, after) = theorem.split_once('\n').unwrap();
+        // The names of the parameters come first, then the JSON and the English text.
+        let places: Vec<_> = theorem.match_indices("$a").map(|(i, _)| i).collect();
+        assert_eq!(places.len(), 3, "{theorem}");
+        for changed in [&places[1..2], &places[2..], &places[1..]] {
+            let mut theorem = theorem.to_owned();
+            for i in changed {
+                theorem.replace_range(*i..i + 2, "$b");
+            }
+            let code = format!("{before}theorem stated{theorem}\n{after}");
+            crate::tests::reject_lean(&code, &names);
+        }
+        Ok(())
+    }
+
     #[test]
     fn encoding_must_preserve_source_cost() -> Result<()> {
         let f = read("examples/encoded.json")?;

@@ -171,6 +171,7 @@ impl Recipe {
             &format!("def seed{bind} :="),
             1,
         );
+        code += &stated("seeded", seed, &text, binding, binders, "seed").context("unread seed")?;
         code+=&format!("theorem designed{bind} :
     ∃ _link : Reduction {src}.feasible {dst}.feasible, {promise} := by
 {local}  let link : Reduction before after := ⟨up, down, by

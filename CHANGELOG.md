@@ -8,6 +8,12 @@ What changed, newest first. Dates are those of the merge.
 
 ### 2026-12-29
 
+- `family --symbolic` proves its wording too. The theorem `stated` quotes the JSON
+  and English texts of a template and proves that they mean what the rest of the
+  proof is about, for every value of the parameters. `seeded` does the same for the
+  question from which a design starts. Until now only Rust had read these texts, and
+  the command said `UNPROVED wording`. Reports have the new theorems, so make those
+  that you replay with `--check` again.
 - A cost can have any type with a total order, such as the rational numbers. Until
   now it had to be an integer. Questions about exact results are now minimized
   and maximized by the numbers themselves. A maximum needs no negation, and

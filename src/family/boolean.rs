@@ -206,6 +206,7 @@ impl Recipe {
             &format!("def seed{bind} :="),
             1,
         );
+        code += &stated("seeded", seed, &text, binding, binders, "seed").context("unread seed")?;
         let q = string(&base["ask"])?;
         ensure!(p["ask"] == q, "question changed");
         let (promise, finish) = match q {
