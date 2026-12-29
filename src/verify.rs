@@ -132,18 +132,10 @@ fn coverage(p: &V, m: &Model, obs: &V) -> Result<(String, String)> {
     }
 }
 pub(crate) fn fidelity_proof(m: &Model, p: &V) -> &'static str {
-    if let Some(f) = fragments::find(&p["where"])
+    if let Some(f) = fragments::form(&p["where"])
         && m.kind == Kind::Rational
     {
         f.fidelity
-    } else if regression::several(&p["where"]) && m.kind == Kind::Rational {
-        "by simp only [reference, LeastSquares.exact]; exact ⟨rfl, rfl, rfl, rfl⟩"
-    } else if p["where"][0] == "regression" && m.kind == Kind::Rational {
-        "by simp only [reference, Regression.exact]; exact ⟨rfl, rfl, rfl, rfl⟩"
-    } else if p["where"][0] == "moments" && m.kind == Kind::Rational {
-        "by simp only [reference, Moment.exact]; exact ⟨rfl, rfl, rfl, rfl⟩"
-    } else if p["where"][0] == "probabilities" && m.kind == Kind::Rational {
-        "by simp only [reference, Probability.exact]; exact ⟨rfl, rfl, rfl, rfl⟩"
     } else if m.sets.is_some() {
         "⟨rfl, by set_rfl, by set_rfl, rfl⟩"
     } else {
@@ -171,7 +163,7 @@ pub(crate) fn prepare_model(
     i: usize,
 ) -> Result<Case> {
     external(&b)?;
-    if let Some(f) = fragments::find(&p["where"]) {
+    if let Some(f) = fragments::form(&p["where"]) {
         m.defs.insert_str(0, f.options);
     }
     let negative = has(&b, "refutation");

@@ -79,28 +79,28 @@ equation to the kernel. If one of them is false, the kernel rejects the theorem.
 
 open Lean Meta Elab Tactic
 
-private def number (n : Nat) : Lean.Expr := mkRawNatLit n
+def Quote.number (n : Nat) : Lean.Expr := mkRawNatLit n
 
-private def integer : Int → Lean.Expr
-  | .ofNat n => mkApp (mkConst ``Int.ofNat) (number n)
-  | .negSucc n => mkApp (mkConst ``Int.negSucc) (number n)
+def Quote.integer : Int → Lean.Expr
+  | .ofNat n => mkApp (mkConst ``Int.ofNat) (Quote.number n)
+  | .negSucc n => mkApp (mkConst ``Int.negSucc) (Quote.number n)
 
 mutual
-private def Data.expr : Data → Lean.Expr
-  | .word w => mkApp (mkConst ``Data.word) (number w)
-  | .int i => mkApp (mkConst ``Data.int) (integer i)
+def Data.expr : Data → Lean.Expr
+  | .word w => mkApp (mkConst ``Data.word) (Quote.number w)
+  | .int i => mkApp (mkConst ``Data.int) (Quote.integer i)
   | .bool b => mkApp (mkConst ``Data.bool) (toExpr b)
   | .list xs => mkApp (mkConst ``Data.list) (Items.expr xs)
   | .object fs => mkApp (mkConst ``Data.object) (Fields.expr fs)
-private def Items.expr : Items → Lean.Expr
+def Items.expr : Items → Lean.Expr
   | .nil => mkConst ``Items.nil
   | .cons x xs => mkApp2 (mkConst ``Items.cons) (Data.expr x) (Items.expr xs)
-private def Fields.expr : Fields → Lean.Expr
+def Fields.expr : Fields → Lean.Expr
   | .nil => mkConst ``Fields.nil
-  | .cons n x fs => mkApp3 (mkConst ``Fields.cons) (number n) (Data.expr x) (Fields.expr fs)
+  | .cons n x fs => mkApp3 (mkConst ``Fields.cons) (Quote.number n) (Data.expr x) (Fields.expr fs)
 end
 
-private def Scope.expr : Scope → Lean.Expr
+def Scope.expr : Scope → Lean.Expr
   | .integer => mkConst ``Scope.integer
   | .ratio => mkConst ``Scope.ratio
   | .observe o => mkApp (mkConst ``Scope.observe) o.expr
@@ -110,7 +110,7 @@ private def Scope.expr : Scope → Lean.Expr
   | .booleans ns => mkApp (mkConst ``Scope.booleans) ns.expr
   | .sets us vs => mkApp2 (mkConst ``Scope.sets) us.expr vs.expr
 
-private def Request.expr : Request → Lean.Expr
+def Request.expr : Request → Lean.Expr
   | .one => mkConst ``Request.one
   | .unique => mkConst ``Request.unique
   | .all => mkConst ``Request.all
@@ -120,11 +120,11 @@ private def Request.expr : Request → Lean.Expr
   | .max c => mkApp (mkConst ``Request.max) c.expr
   | .prove c => mkApp (mkConst ``Request.prove) c.expr
 
-private def Statement.expr (q : Statement) : Lean.Expr :=
+def Statement.expr (q : Statement) : Lean.Expr :=
   mkApp3 (mkConst ``Statement.mk) q.scope.expr q.rule.expr q.request.expr
 
 /-- Every letter of a text is ASCII. -/
-private def plain (s : String) : Bool := s.all fun c => decide (c.toNat < 128)
+def Quote.plain (s : String) : Bool := s.all fun c => decide (c.toNat < 128)
 
 /-- Proves `Stated topic "json" "english" reference`. -/
 elab "stated" : tactic => liftMetaTactic fun goal => goal.withContext do
@@ -145,7 +145,7 @@ elab "stated" : tactic => liftMetaTactic fun goal => goal.withContext do
     (mkApp3 (mkConst ``Reference.mk) X A reference)
   let text (literal : Lean.Expr) := same 1 (mkConst ``String) literal
   let yes := same 1 (mkConst ``Bool) (toExpr true)
-  if plain j && plain e then
+  if Quote.plain j && Quote.plain e then
     goal.assign <| mkAppN (mkConst ``Stated.intro)
       #[X, A, topic, json, english, reference, data.expr, question.expr,
         text json, yes, same 1 type found, text english, yes, same 2 type' meant]

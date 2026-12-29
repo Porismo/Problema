@@ -134,8 +134,7 @@ fn choose(
         let root = root
             .canonicalize()
             .with_context(|| format!("cannot use PROBLEMA_ROOT={}", root.display()))?;
-        let remedy =
-            "PROBLEMA_ROOT has to name a checkout of the same version. Delete `.lake/build` there and run `LAKE_ARTIFACT_CACHE=false lake build`";
+        let remedy = "PROBLEMA_ROOT has to name a checkout of the same version. Delete `.lake/build` there and run `LAKE_ARTIFACT_CACHE=false lake build`";
         return Ok((root, remedy));
     }
     if let Some(root) = checkout {

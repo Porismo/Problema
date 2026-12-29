@@ -20,13 +20,10 @@ mod logic;
 #[cfg(feature = "manifest")]
 mod manifest;
 mod model;
-mod moments;
 pub mod orbits;
-mod probability;
 mod ratios;
 mod reference;
 pub mod reformulation;
-mod regression;
 pub mod relate;
 mod replay;
 #[cfg(feature = "measure")]
@@ -63,6 +60,7 @@ mod integrals;
 mod linsolve;
 mod matrices;
 mod measure;
+mod moments;
 mod nonlinear;
 mod ode;
 mod pde;
@@ -71,11 +69,13 @@ mod plane;
 mod polynomial;
 mod polyroots;
 mod polysys;
+mod probabilities;
 mod projections;
 mod quantified;
 mod radicals;
 mod recurrence;
 mod regions;
+mod regression;
 mod ringpoly;
 mod rings;
 mod rotations;
@@ -88,6 +88,7 @@ mod symmetry;
 mod topology;
 mod triangles;
 mod trigpoly;
+mod values;
 
 pub use diagnostics::{audit, compare};
 #[cfg(feature = "manifest")]

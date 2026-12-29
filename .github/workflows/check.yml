@@ -50,11 +50,12 @@ jobs:
       - name: Replay the library
         if: matrix.suite == 'proofs'
         run: lake env leanchecker -v Problema
-      - name: Check typed designs and compare integer systems with enumeration
+      - name: Check typed designs, compare integer systems with enumeration and pin the general language
         if: matrix.suite == 'proofs'
         run: |
           lake env lean -DwarningAsError=true examples/Compositions.lean
           lake env lean -DwarningAsError=true tests/Composition.lean
+          lake env lean -DwarningAsError=true tests/General.lean
       - name: Check the Rust package with every choice of build switches
         if: matrix.suite == 'builds'
         run: |

@@ -4,11 +4,28 @@
 use super::*;
 use fractions::Fraction;
 
+pub(crate) use reference::regression as reading;
+pub(crate) const WORDING: &str = "Fit an affine line by weighted least squares. Choose $x from distinct defined results shared by every minimizing line. Weights must be defined and nonnegative with positive total. Both measurements must be defined at every positive weight.";
+/// The opening for several predictors.
+pub(crate) const DESIGN: &str = "Fit an affine function of the listed predictors by weighted least squares. Choose $x from distinct defined results shared by every minimizing fit. Coefficient j multiplies the j-th listed predictor. Weights must be defined and nonnegative with positive total. Every measurement must be defined at every positive weight.";
+pub(crate) const OPERATORS: &[&str] = &[
+    "regression",
+    "predictors",
+    "coefficient",
+    "slope",
+    "intercept",
+    "predict",
+    "residual",
+    "mse",
+    "rss",
+    "rsquared",
+];
+
 /// Several predictors share the response, weights and size limits.
 pub(crate) const PREDICTORS: usize = 8;
 
 pub(crate) fn several(e: &V) -> bool {
-    e[0] == "regression" && e[2][0] == "predictors"
+    e[2][0] == "predictors"
 }
 
 pub(crate) fn raw(e: &V) -> Result<String> {

@@ -14,9 +14,12 @@ pub(crate) const OPERATORS: &[&str] = &[
     "minimum",
     "maximum",
     "support",
+    "expectation",
+    "variance",
     "mass",
     "cdf",
     "bias",
+    "mse",
     "mae",
 ];
 

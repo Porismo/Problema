@@ -3,6 +3,10 @@
 use super::*;
 use fractions::Fraction;
 
+pub(crate) use reference::moments as reading;
+pub(crate) const WORDING: &str = "Choose $x from distinct defined population moments. Weights must be defined and nonnegative with positive total. Values must be defined at every positive weight.";
+pub(crate) const OPERATORS: &[&str] = &["moments", "expectation", "variance", "covariance"];
+
 // Moments and regression share the same aligned, partial column grammar.
 pub(crate) fn terms(xs: &[V], len: usize, size: &mut usize) -> Result<String> {
     ensure!(xs.len() == len, "one value required per outcome");

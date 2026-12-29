@@ -148,6 +148,118 @@ dictionary, is certified as before, and its status says `UNPROVED wording`. So
 does a proof for all values of a parameter (`family --symbolic`). Lean does not
 read the text of the answer.
 
+### The general language
+
+[`General.meaning`](../Problema/General.lean) says what any question with named
+unknowns means. It uses no algorithm. A row gives each name a value, which is a
+rational number, a truth value or a label. Every number has one form, so two
+values are equal only if they are the same.
+
+An expression has a value in a row, or it has none. Constants and
+`["var", name]` are combined by these operators.
+
+| Operators | Value |
+|---|---|
+| `add`, `mul` | of two or more numbers |
+| `sub`, `min`, `max` | of two numbers |
+| `div` | of two numbers. None if the divisor is 0 |
+| `mod` | of two integers, from 0 up to the size of the divisor. None if the divisor is 0 |
+| `pow` | of a number and an integer. A negative exponent needs a base other than 0 |
+| `neg`, `abs`, `floor` | of one number. `floor` rounds down |
+| `eq`, `ne`, `distinct` | compare values of one kind |
+| `le`, `lt`, `ge`, `gt` | compare two numbers |
+| `not`, `and`, `or`, `implies` | of truth values. A part that decides the value is enough, even if another part has none |
+| `if`, `when` | the part that the condition selects. The other part needs no value |
+| `table` | whether some values are a row of a table |
+
+Any other operation has no value if one of its parts has none. A condition
+without a value does not hold.
+
+Two more things are values, so they can stand in expressions too.
+
+- **A question about other unknowns.** `["count", domains, rule]` is the number of
+  solutions, and `["exists", domains, rule]` says whether there is one. With an
+  expression as a last part, `sum`, `product`, `min` and `max` combine its values
+  at the solutions, `unique` is its value at the only solution, and `prove` says
+  whether it is true at all of them. A sum or a product needs a value at every
+  solution. A minimum or a maximum leaves out the solutions without one. An empty
+  sum is 0, an empty product is 1, and an empty minimum has no value. The rule,
+  the expression and the domains can use the names around the question. A new name
+  must differ from them.
+- **A family**, such as `["divisors", ["gcd", 12, ["var", "n"]]]`. Its value is its
+  only distinct defined result. With no result or several it has no value. The
+  arguments of a family are the numbers of its own language and names that stand
+  for numbers. If one of them does not suit the family, it has no results at all.
+  The [guide](guide.md) says what suits each family. For example, a field takes a
+  root only of a polynomial with integer coefficients.
+
+A domain is a set of values: `{"range": [a, b]}` with the integers from `a` to
+`b`, a list of expressions, `{"from": [family, …]}` with the defined results of a
+family, `"integer"` or `"rational"`. Its parts are expressions, which can use the
+other names in any order. A part of a list that has no value adds nothing, and a
+range without one of its ends is empty. A question can also have no names, as in
+`"domains": {}`. It has one empty row. A question inside another has at least one
+name.
+
+A question asks for `one`, `unique`, `all`, `count`, `classify`, `min`, `max` or
+`prove`, as before. A cost is a number or `["tuple", a, b, …]` with two or more
+numbers, which is compared from its first number on. A solution without a cost
+takes no part.
+
+A question has a meaning only if it is well-formed. This excludes questions that
+would mean something else than they seem to say.
+
+- Every expression has one kind: number, truth value or label. An operator gets
+  parts of the right kind, and the values of a domain have one kind. A rule and a
+  claim are truth values, and a cost is a number. The theorems in
+  [`Kinds.lean`](../Problema/Kinds.lean) prove that no expression ever has a value of
+  another kind.
+- A name has 1 to 32 ASCII letters, digits or `_`, and no digit at first. A label
+  has 1 to 32 printable ASCII characters. A label with `$` at first would be a
+  parameter of the dictionary, so it is refused here.
+- The names can be put in an order in which each domain uses earlier names only. So
+  the values never depend on each other in a circle.
+- Each family can read its arguments with some numbers in place of the names in
+  them. So a misspelt operation or a calculation in a wrong place is refused,
+  instead of having no results in any row.
+
+[`General.check`](../Problema/Verdict.lean) settles a question in one
+calculation. It tests the witness and the answer, and it searches the domains if
+they are finite: it chooses the names one by one, as soon as their domains are
+known, and tests each part of the rule as soon as its names have values. A
+certificate can also show rows that settle something: a solution, two different
+solutions, or a counterexample. Then `check` tests these rows and nothing else.
+They are the only evidence about a domain without an end, and an inner question
+over such a domain is not settled at all. The verdict says for each of coverage,
+coherence and validity: yes, no, or not settled. `check_correct` proves that
+everything it settles is true of `General.meaning`. In a certificate the kernel
+evaluates `check`, so nothing that was found outside Lean is trusted. The
+certificate also lists samples: numbers for the names with which each family can
+read its arguments.
+
+`General.whole` is the meaning of every question: of a well-formed question with
+named unknowns its general meaning, and of any other question the meaning in the
+dictionary. [`Posed`](../Problema/Posed.lean) says that both texts of a certificate
+ask the same question and that this is what it means. `Library` defines what each
+family means, and `Solver` adds the calculation to it. A certificate states the
+first for all families and brings the second only for those that the question
+uses. `topic_eq` proves that the others change nothing.
+
+The controlled English of a general question starts with the line "Choose a value
+for each name." and the rules about missing values that hold for every question.
+A line follows for each operator that needs one, such as "A division by 0 has no
+value.", and for each family. No text of the dictionary starts like this
+(`separate`), so a text still has at most one meaning. In `Posed`, a text has only
+printable ASCII characters and line breaks, so no letter of another alphabet can
+pass for one of them.
+
+The dictionary has its own, simpler reading of named unknowns with finite
+domains. A question that needs nothing else is certified with it, which makes the
+certificate shorter. [`Agree.agreement`](../Problema/Agree.lean) proves that the two
+never disagree. If both can read a question without parameters, then their rows give
+the names the same values, the same rows are solutions, one of them has an answer
+if the other has one, and the same answers are correct.
+
 ### Coverage
 
 For the reference feasible predicate $F$, [`Coverage`](../Problema/Family.lean)
@@ -675,7 +787,7 @@ value in the unit interval, including independence indicators.
 `Probability.independent_iff` justifies the division-free test
 $m(A\cap B\cap G)m(G)=m(A\cap G)m(B\cap G)$ for positive conditioning
 mass. `Probability.exact` also checks the weight validation and agreement
-for every list of queries. The [candidate solver](../src/probability.rs)
+for every list of queries. The [candidate solver](../src/probabilities.rs)
 uses bit masks and integer cross products. The [second reading](../src/reference.rs)
 translates the displayed events into predicates over indices, independently
 of these masks. The fidelity proof rewrites the reading using the agreement
@@ -1063,9 +1175,11 @@ is irreducible. Over a finite field `Extension.finite_iff` decides
 irreducibility by testing every candidate factor. Over the rationals
 `certify_sound` accepts evidence by Kronecker's method, and
 `Divides.integral`, Gauss's lemma, restricts the candidate factors to integer
-polynomials. `FieldSystem.exact` transfers the agreement to every bundled
-field. The [Rust solver](../src/fieldsolve.rs) eliminates in exact field
-arithmetic and supplies the evidence. Lean checks both.
+polynomials. `rationalRoot_iff` proves that there is evidence for every
+irreducible monic polynomial with integer coefficients. `FieldSystem.exact`
+transfers the agreement to every bundled field. The
+[Rust solver](../src/fieldsolve.rs) eliminates in exact field arithmetic and
+supplies the evidence. Lean checks both.
 
 **Rational subspaces.** The [typed reference](../Problema/Subspace.lean)
 defines the span in $\mathbb Q^d$ by closure under $au+v$ from zero
