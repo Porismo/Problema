@@ -94,6 +94,7 @@ import Problema.Walk
 import Problema.Depends
 import Problema.Compute
 import Problema.Verdict
+import Problema.Kinds
 import Problema.Phrase
 import Problema.Library
 import Problema.Posed

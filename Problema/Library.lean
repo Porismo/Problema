@@ -5,8 +5,11 @@ import Lean.Meta.Tactic.Delta
 /-!
 All families of the general language. One line registers a family: its word, its reading in
 the dictionary and the namespaces that solve it. The reading defines the results. The
-computation is the same reading with `solve` in place of `reading`, and the theorem `exact`
+calculation is the same reading with `solve` in place of `reading`, and the theorem `exact`
 of each namespace proves that both give the same results.
+
+`Library.solids` is the family by definition, and `Solver.solids` adds its calculation. A
+certificate states what `Library` says and brings only the solvers that it uses.
 -/
 
 namespace Problema.General.Library
@@ -21,7 +24,7 @@ private def solved (x : Name) : MetaM Lean.Expr := do
       proof ← mkFunExt (← mkLambdaFVars #[x] proof)
     return proof
 
-/-- `register solids := Reading.solids by Solid` defines the family `solids`. -/
+/-- `register solids := Reading.solids by Solid` defines the family `solids` and its solver. -/
 elab "register " word:ident " := " read:term " by " spaces:ident,* : command =>
   runTermElabM fun _ => do
     let type ← elabType (← `(Items → Option Reading.Values))
@@ -49,14 +52,18 @@ elab "register " word:ident " := " read:term " by " spaces:ident,* : command =>
       let body := Lean.mkLambda `f .default kind body
       proof ← mkEqTrans proof (← mkCongrArg body equation)
       run := (mkApp body solve).headBeta
-    let name := `Problema.General.Library ++ word.getId
-    let value ← mkAppM ``Family.mk
-      #[mkRawNatLit (word.getId.toString.toUTF8.toList.foldr (fun b n => n * 256 + b.toNat) 0),
-        read, run, proof]
-    addDecl <| .defnDecl {
-      name, levelParams := [], type := mkConst ``Family, value
-      hints := .abbrev, safety := .safe }
-    addDocStringCore name s!"The family `{word.getId}`."
+    let define (space type : Name) (value : Lean.Expr) (doc : String) := do
+      let name := space ++ word.getId
+      addDecl <| .defnDecl {
+        name, levelParams := [], type := mkConst type, value, hints := .abbrev, safety := .safe }
+      addDocStringCore name doc
+      return mkConst name
+    let code := word.getId.toString.toUTF8.toList.foldr (fun b n => n * 256 + b.toNat) 0
+    let family ← define `Problema.General.Library ``Family
+      (← mkAppM ``Family.mk #[mkRawNatLit code, read]) s!"The family `{word.getId}`."
+    let _ ← define `Problema.General.Solver ``Solver
+      (← mkAppM ``Solver.mk #[family, run, ← mkExpectedTypeHint proof (← mkEq read run)])
+      s!"The family `{word.getId}` with its calculation."
 
 register values := Reading.each Reading.fraction by
 register linsolve := Reading.linsolve by LinearSystem

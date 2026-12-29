@@ -1,7 +1,7 @@
 import Problema
 open Problema Problema.General
 
-noncomputable def library : List Family := [Library.divisors, Library.values, Library.polyroots]
+noncomputable def library : List Solver := [Solver.divisors, Solver.values, Solver.polyroots]
 
 /-- `holds "claim"`: the claim is true. `fails "claim"`: it is false or has no value. -/
 macro "holds " claim:str : command => do
@@ -263,7 +263,30 @@ judged "{\"domains\":{\"q\":\"rational\"},\"where\":[\"eq\",[\"mul\",[\"var\",\"
 judged "{\"domains\":{\"q\":\"integer\"},\"where\":[\"eq\",[\"mul\",[\"var\",\"q\"],[\"var\",\"q\"]],[\"div\",4,9]],\"ask\":\"one\"}"
   some [(w!"q", .ratio (mkRat 2 3))], some [(w!"q", .int 0)], [] is ⟨some false, none, some false⟩
 
+-- A question can have no names of its own. What depends on no name is tested once.
+judged "{\"domains\":{},\"where\":true,\"ask\":\"prove\",\"claim\":[\"eq\",[\"sum\",{\"k\":{\"range\":[1,100]}},true,[\"var\",\"k\"]],5050]}"
+  some [], some (), [] is ⟨some true, some true, some true⟩
+judged "{\"domains\":{},\"where\":[\"lt\",2,1],\"ask\":\"one\"}"
+  none, none, [] is ⟨some true, some false, none⟩
+judged "{\"domains\":{\"a\":[1,2]},\"where\":[\"and\",[\"lt\",2,1],[\"lt\",0,[\"var\",\"a\"]]],\"ask\":\"count\"}"
+  none, some (some 0), [] is ⟨some true, some true, some true⟩
+judged "{\"domains\":{\"a\":[1,2]},\"where\":[\"eq\",[\"div\",1,0],1],\"ask\":\"all\"}"
+  none, some [], [] is ⟨some true, some true, some true⟩
+-- Rows that settle nothing are refused.
+judged "{\"domains\":{\"a\":[1,2]},\"where\":true,\"ask\":\"count\"}"
+  none, some (some 2), [[(w!"a", .int 1)]] is ⟨some false, some true, none⟩
+-- A sample shows that a family can read numbers. A label shows nothing.
+example : known [Solver.evolution] [[(w!"u", .word w!"x")]]
+  (question% "{\"domains\":{\"u\":[1,2]},\"where\":[\"eq\",[\"evolution\",[\"system\",[\"start\",0],[\"space\",[\"var\",\"u\"]],[\"equation\",[\"d\",\"f\",\"t\"],1,[\"initial\",3]]],[\"at\",[\"point\",5],\"f\"]],8],\"ask\":\"count\"}") =
+    false := by decide +kernel
+
 /-! ### Certificates and the dictionary -/
+
+-- A text only has letters and signs that everyone can tell apart.
+example {text : String} (h : legible (codes text) = false) : english text = none := by
+  rw [english, h]; rfl
+example : legible (codes "Let $x\u00a0range over 1..3.") = false := by decide +kernel
+
 
 -- Both texts of a certificate ask the same question. Other texts are refused.
 noncomputable def squares : Statement :=
@@ -271,24 +294,31 @@ noncomputable def squares : Statement :=
 theorem squares_known : known [] [] squares = true := by decide +kernel
 example : Posed
     "{\"domains\":{\"q\":\"rational\"},\"where\":[\"eq\",[\"mul\",[\"var\",\"q\"],[\"var\",\"q\"]],[\"div\",4,9]],\"ask\":\"one\"}"
-    "Choose a value for each name. A name takes each value once and leaves out what has no value. An expression has no value if a part that it needs has none. Once a part decides a condition, it needs no others. A condition without a value does not hold.\nA division by 0 has no value.\nLet $q range over the rational numbers.\nRequire (($q * $q) = (4 / 9)).\nFind one solution."
+    "Choose a value for each name. A name takes each value once and leaves out what has no value. An expression has no value if a part that it needs has none. Once a part decides and, or or implies, these need no others. A condition without a value does not hold.\nA division by 0 has no value.\nLet $q range over the rational numbers.\nRequire (($q * $q) = (4 / 9)).\nFind one solution."
     (sense squares_known) := by posed squares_known
 /-- error: (kernel) application type mismatch -/
 #guard_msgs (substring := true) in
 example : Posed
     "{\"domains\":{\"q\":\"rational\"},\"where\":[\"eq\",[\"mul\",[\"var\",\"q\"],[\"var\",\"q\"]],[\"div\",4,9]],\"ask\":\"one\"}"
-    "Choose a value for each name. A name takes each value once and leaves out what has no value. An expression has no value if a part that it needs has none. Once a part decides a condition, it needs no others. A condition without a value does not hold.\nA division by 0 has no value.\nLet $q range over the integers.\nRequire (($q * $q) = (4 / 9)).\nFind one solution."
+    "Choose a value for each name. A name takes each value once and leaves out what has no value. An expression has no value if a part that it needs has none. Once a part decides and, or or implies, these need no others. A condition without a value does not hold.\nA division by 0 has no value.\nLet $q range over the integers.\nRequire (($q * $q) = (4 / 9)).\nFind one solution."
     (sense squares_known) := by posed squares_known
 
--- A certificate cannot bring its own families.
-noncomputable def forged : Family := ⟨w!"divisors", fun _ => none, fun _ => none, rfl⟩
+-- A certificate cannot bring its own families, not even under a name of the library.
+noncomputable def forged : Solver := ⟨⟨w!"divisors", fun _ => none⟩, fun _ => none, rfl⟩
+noncomputable def Fake.divisors : Solver := forged
 noncomputable def one : Statement := question% "{\"domains\":{\"q\":[1]},\"where\":true,\"ask\":\"one\"}"
-theorem one_known : known [forged] [] one = true := by decide +kernel
+theorem forged_known : known [forged] [] one = true := by decide +kernel
+theorem fake_known : known [Fake.divisors] [] one = true := by decide +kernel
 /-- error: forged is no family of the library -/
 #guard_msgs (substring := true) in
 example : Posed "{\"domains\":{\"q\":[1]},\"where\":true,\"ask\":\"one\"}"
-    "Choose a value for each name. A name takes each value once and leaves out what has no value. An expression has no value if a part that it needs has none. Once a part decides a condition, it needs no others. A condition without a value does not hold.\nLet $q range over [1].\nRequire true.\nFind one solution."
-    (sense one_known) := by posed one_known
+    "Choose a value for each name. A name takes each value once and leaves out what has no value. An expression has no value if a part that it needs has none. Once a part decides and, or or implies, these need no others. A condition without a value does not hold.\nLet $q range over [1].\nRequire true.\nFind one solution."
+    (sense forged_known) := by posed forged_known
+/-- error: (kernel) application type mismatch -/
+#guard_msgs (substring := true) in
+example : Posed "{\"domains\":{\"q\":[1]},\"where\":true,\"ask\":\"one\"}"
+    "Choose a value for each name. A name takes each value once and leaves out what has no value. An expression has no value if a part that it needs has none. Once a part decides and, or or implies, these need no others. A condition without a value does not hold.\nLet $q range over [1].\nRequire true.\nFind one solution."
+    (sense fake_known) := by posed fake_known
 
 open Lean Meta Elab Tactic in
 /-- Leave `a = b` to the kernel, which calculates both sides. -/
@@ -313,9 +343,18 @@ example : english "Choose a named assignment.\nLet $a range over 1..$b.\nLet $b 
 local instance : Parameters := ⟨[]⟩
 example {ds : Fields} {rule c : Data} {R : Reference} {n : Meaning Env Env}
     (old : Reading.domains ⟨.named ds, rule, .min c⟩ = some R)
-    (new : meaning library ⟨.named ds, rule, .min c⟩ = some n) :
+    (new : meaning (families library) ⟨.named ds, rule, .min c⟩ = some n) :
     ∃ (ks : List Reading.Kind) (m : Meaning (Reading.Row ks) (Reading.Row ks)), R = ⟨_, _, m⟩ ∧
       ∀ x y, Agree.Written (General.Fields.names ds) ks x y →
         (m.feasible x ↔ n.feasible y) ∧ (m.problem.valid x ↔ n.problem.valid y) :=
   have ⟨ks, m, same, _, _, solutions, _, valid⟩ := Agree.agreement old new
   ⟨ks, m, same, fun x y h => ⟨solutions.iff h, valid x y h⟩⟩
+
+-- A family refuses what it cannot decide. No results would mean that there are none: the sine and
+-- the cosine of x turns meet at 1/8 and 5/8. A field with a root is only refused if there is none.
+example : Reading.rotations i![e!["closed", .int 0, .int 1],
+    e!["eq", e!["sin", .int 1, .int 0], e!["cos", .int 1, .int 0]]] = none := by calculate
+example : (Reading.rationalRoot [10001, 0, 0, 0]).isSome = true := by calculate
+example : (Reading.rationalRoot [4, 0, 0, 0]).isSome = false := by calculate
+example (m : List Int) : (Reading.rationalRoot m).isSome ↔
+    Extension.Irreducible (m.map (Extension.Hom.integers Rat).map) := Reading.rationalRoot_iff m

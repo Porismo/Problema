@@ -76,7 +76,7 @@ end
 
 mutual
 /-- The operators in an expression. `least` stands for a question about a least or a greatest
-value. -/
+value, and `range` for the values `a..b` of a name. -/
 def words : Data → List Nat
   | .list (.cons (.word w) (.cons (.object ds) xs)) =>
     (if w = w!"min" || w = w!"max" then [w!"least"] else []) ++ (wordsIn ds ++ wordsOf xs)
@@ -95,7 +95,7 @@ def wordsIn : Fields → List Nat
   | .nil => []
   | .cons _ (.list xs) ds => wordsOf xs ++ wordsIn ds
   | .cons _ (.object (.cons n (.list xs) .nil)) ds =>
-    (if n = w!"range" then wordsOf xs else []) ++ wordsIn ds
+    (if n = w!"range" then n :: wordsOf xs else []) ++ wordsIn ds
   | .cons _ _ ds => wordsIn ds
 end
 
@@ -113,7 +113,8 @@ def notes : List (Nat × Nat) := [
   (w!"pow", w!"A power needs an integer as its exponent. 0 to the power 0 is 1, and 0 has no \
     negative powers."),
   (w!"when", w!"when(c, e) is e if c is true. Otherwise it has no value."),
-  (w!"least", w!"A least or a greatest value leaves out what has no value.")]
+  (w!"least", w!"A least or a greatest value leaves out what has no value."),
+  (w!"range", w!"a..b stands for the integers from a to b. It is empty if a or b has no value.")]
 
 /-- One line about each of these operators that is in a question. -/
 def remarks (ws : List Nat) : List (Nat × Nat) → List Nat
@@ -140,7 +141,7 @@ def about (f : List Nat) : Nat → List Nat → List Nat
 def explain (seen : List Nat) : List Data → List Nat
   | [] => if seen.isEmpty then []
     else t!"As a value, a family is its only result. Without exactly one result it has no \
-      value. Arguments that do not suit a family give no results.\n"
+      value. If one of its arguments does not suit it, a family has no results at all.\n"
   | d :: ds =>
     match Wording.line d with
     | none => explain seen ds
@@ -176,8 +177,8 @@ def request : Request → List Nat
 /-- What holds for every question. -/
 def first : List Nat :=
   t!"Choose a value for each name. A name takes each value once and leaves out what has no \
-    value. An expression has no value if a part that it needs has none. Once a part decides a \
-    condition, it needs no others. A condition without a value does not hold.\n"
+    value. An expression has no value if a part that it needs has none. Once a part decides \
+    and, or or implies, these need no others. A condition without a value does not hold.\n"
 
 /-- The text of a question. -/
 def write (q : Statement) : List Nat :=

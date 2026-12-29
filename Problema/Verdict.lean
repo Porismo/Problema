@@ -31,7 +31,7 @@ def between (a b : Option Value) (v : Value) : Bool :=
   | .int i, some l, some h => decide (l ≤ i) && decide ((i : Rat) ≤ h)
   | _, _, _ => false
 
-variable (library : List Family)
+variable (library : List Solver)
 
 /-- Whether a value is in a domain, which can be infinite. -/
 def admits : Data → Option (Env → Value → Bool)
@@ -47,7 +47,7 @@ def admits : Data → Option (Env → Value → Bool)
       | [a, b] => some fun r v => between (a r) (b r) v
       | _ => none
     else if n = w!"from" then
-      (source library xs).bind fun (f, ys) =>
+      (supply library xs).bind fun (f, ys) =>
         (results f.run ys).map fun vs r v => decide (v ∈ (vs r).getD [])
     else none
   | _ => none
@@ -75,8 +75,7 @@ def space (ds : Fields) (rule : Data) : Option Space :=
   (fits library ds).bind fun row => (run library rule).map fun f => {
     test := fun x => row x x && yes (f x)
     found := (choices library ds).bind fun cs =>
-      (plan cs.length cs ((split library rule).getD [⟨mentions rule, f⟩])).map fun ss => walk ss
-        [] }
+      (search cs ((split library rule).getD [⟨mentions rule, f⟩])).map fun find => find [] }
 
 namespace Space
 variable (s : Space)
@@ -115,9 +114,10 @@ def lists (ns : List Nat) (xs : List Env) : List Env → Option Bool
   | [x] => if s.test x != decide (x ∈ xs) then some false else none
   | _ => none
 
-/-- There are exactly this many solutions. -/
-def count (n : Option Nat) : Option Bool :=
-  s.found.bind fun ys => if n = some (size 0 ys) then some true else none
+/-- There are exactly this many solutions. Rows in `hints` are of no use here. -/
+def count (n : Option Nat) : List Env → Option Bool
+  | [] => s.found.bind fun ys => if n = some (size 0 ys) then some true else none
+  | _ => none
 
 /-- Whether `hints` is empty or has two different solutions. -/
 def pair : List Env → Bool
@@ -185,7 +185,7 @@ def judge (ns : List Nat) (s : Space) (w : Option Env) (hints : List Env) :
   | .one, a => some ⟨s.covers w, s.any hints, a.map s.test⟩
   | .unique, a => some ⟨s.covers w, s.single hints, a.map s.test⟩
   | .all, a => some ⟨s.covers w, some true, a.bind fun xs => s.lists ns xs hints⟩
-  | .count, a => some ⟨s.covers w, some true, a.bind s.count⟩
+  | .count, a => some ⟨s.covers w, some true, a.bind fun n => s.count n hints⟩
   | .classify, a => some ⟨s.covers w, some true, a.bind fun t => s.shape t hints⟩
   | .min c, a => (price library c).map fun c => optimum s (fun v w => decide (v ≤ w)) c w hints a
   | .max c, a => (price library c).map fun c => optimum s (fun v w => decide (w ≤ v)) c w hints a
@@ -194,11 +194,11 @@ def judge (ns : List Nat) (s : Space) (w : Option Env) (hints : List Env) :
     | some b => ⟨s.covers w, some b, a.map fun _ => b⟩
     | none => ⟨s.covers w, none, none⟩
 
-/-- A family can read its arguments at some row in `samples`. -/
+/-- A family can read its arguments with the numbers in one of the `samples`. -/
 def readable (samples : List Env) : Data → Bool
   | .list (.cons (.word w) xs) =>
-    (mentioned xs).isEmpty || (family library w).any fun f =>
-      samples.any fun r => ((fills r xs).bind f.run).isSome
+    (mentioned xs).isEmpty || (solver library w).any fun f =>
+      samples.any fun r => numeric r && ((fills r xs).bind f.run).isSome
   | _ => false
 
 /-- Settle a question: test the witness, find out whether there is an answer and check the
@@ -240,10 +240,10 @@ theorem between_iff {a b : Option Value} {v : Value} : between a b v = true ↔ 
     rintro ⟨i, l, h, rfl, ha, hb, -⟩
     exact no i l h rfl ha hb
 
-variable {library : List Family}
+variable {library : List Solver}
 
 theorem admits_correct : (d : Data) → {t : Env → Value → Bool} → admits library d = some t →
-    ∃ D, domain library d = some D ∧ ∀ r v, D r v ↔ t r v = true
+    ∃ D, domain (families library) d = some D ∧ ∀ r v, D r v ↔ t r v = true
   | .word w, _, h => by
     rw [admits] at h
     rw [domain]
@@ -301,7 +301,7 @@ theorem admits_correct : (d : Data) → {t : Env → Value → Bool} → admits 
         rw [ite_eq_left hm]
         obtain ⟨⟨F, ys⟩, hs, h⟩ := Option.bind_eq_some_iff.mp h
         obtain ⟨vs, hv, rfl⟩ := Option.map_eq_some_iff.mp h
-        rw [hs]
+        rw [source_supply hs]
         refine ⟨_, by rw [Option.bind_some]; dsimp only; rw [F.exact, hv]; rfl, fun r v => ?_⟩
         cases e : vs r <;> simp [e]
       · contradiction
@@ -315,7 +315,7 @@ theorem admits_correct : (d : Data) → {t : Env → Value → Bool} → admits 
   | .object (.cons _ (.list _) (.cons _ _ _)), _, h => by simp [admits] at h
 
 theorem fits_correct : (ds : Fields) → {t : Env → Env → Bool} → fits library ds = some t →
-    ∃ row, frame library ds = some row ∧ ∀ r x, row r x ↔ t r x = true
+    ∃ row, frame (families library) ds = some row ∧ ∀ r x, row r x ↔ t r x = true
   | .nil, _, h => by
     rw [fits] at h
     cases h
@@ -452,8 +452,11 @@ theorem Exact.lists (e : s.Exact ns p) (xs hints : List Env) :
     · exact .none
   · exact .none
 
-theorem Exact.count (e : s.Exact ns p) (n : Option Nat) : Tells (s.count n)
-    ((Ask.count p).valid n) := by
+theorem Exact.count (e : s.Exact ns p) (n : Option Nat) (hints : List Env) :
+    Tells (s.count n hints) ((Ask.count p).valid n) := by
+  unfold Space.count
+  split
+  case h_2 => exact .none
   intro c h
   obtain ⟨ys, hy, h⟩ := Option.bind_eq_some_iff.mp h
   split at h
@@ -553,8 +556,8 @@ theorem Exact.always (e : s.Exact ns p) (hints : List Env) {f : Fun}
 end Space
 
 theorem space_correct {ds : Fields} {rule : Data} {s : Space} (h : space library ds rule = some s)
-    (nd : (Fields.names ds).Nodup) : ∃ row f, frame library ds = some row ∧
-      term library rule = some f ∧
+    (nd : (Fields.names ds).Nodup) : ∃ row f, frame (families library) ds = some row ∧
+      term (families library) rule = some f ∧
       s.Exact (Fields.names ds) fun x => row x x ∧ f x = some (.bit true) := by
   obtain ⟨t, ht, h⟩ := Option.bind_eq_some_iff.mp h
   obtain ⟨f, hf, rfl⟩ := Option.map_eq_some_iff.mp h
@@ -562,16 +565,16 @@ theorem space_correct {ds : Fields} {rule : Data} {s : Space} (h : space library
   refine ⟨row, f, hrow, run_correct rule hf, fun x => ?_, fun ys hy => ?_⟩
   · rw [Bool.and_eq_true, yes_iff, same]
   · obtain ⟨cs, hc, hy⟩ := Option.bind_eq_some_iff.mp hy
-    obtain ⟨ss, hs, rfl⟩ := Option.map_eq_some_iff.mp hy
+    obtain ⟨find, hs, rfl⟩ := Option.map_eq_some_iff.mp hy
     obtain ⟨row', hrow', rows, sound, names⟩ := choices_correct ds hc
     cases hrow.symm.trans hrow'
     have parts := split_correct rule hf
-    have := walk_listed hs sound parts.1 (names ▸ nd) []
+    have := search_listed hs sound parts.1 (names ▸ nd) []
     rw [names] at this
     simpa only [List.append_nil, ← rows, ← parts.2] using this
 
 theorem price_correct {d : Data} {c : Env → Option (List Rat)} (h : price library d = some c) :
-    cost library d = some c ∧ ∀ a b : Env, (∀ n, a.lookup n = b.lookup n) → c a = c b := by
+    cost (families library) d = some c ∧ ∀ a b : Env, (∀ n, a.lookup n = b.lookup n) → c a = c b := by
   unfold price at h
   unfold cost
   have same {fs : List Fun} (hf : ∀ f ∈ fs, ∀ a b : Env, (∀ n, a.lookup n = b.lookup n) → f a = f b)
@@ -651,7 +654,7 @@ theorem judge_correct {s : Space} {ns : List Nat} {row : Env → Prop} {rule : F
       {hints : List Env} :
     (r : Request) → {a : Option (Answer r)} → {v : Verdict} →
     judge library ns s w hints r a = some v →
-    ∃ m, request library row (fun x => rule x = some (.bit true)) r = some m ∧
+    ∃ m, request (families library) row (fun x => rule x = some (.bit true)) r = some m ∧
       Tells v.covered (Coverage m.feasible w) ∧ Tells v.coherent m.problem.coherent ∧
       ∀ b, a = some b → Tells v.valid (m.problem.valid b.means)
   | .one, a, _, h => by
@@ -673,7 +676,7 @@ theorem judge_correct {s : Space} {ns : List Nat} {row : Env → Prop} {rule : F
     cases h
     refine ⟨_, rfl, e.covers w, .some ⟨fun _ => rfl, fun _ => trivial⟩, ?_⟩
     rintro b rfl
-    exact e.count b
+    exact e.count b hints
   | .classify, a, _, h => by
     cases h
     refine ⟨_, rfl, e.covers w, .some ⟨fun _ => rfl, fun _ => trivial⟩, ?_⟩
@@ -714,7 +717,7 @@ theorem judge_correct {s : Space} {ns : List Nat} {row : Env → Prop} {rule : F
     · exact ⟨e.covers w, .none, fun _ _ => .none⟩
 
 theorem readable_correct {samples : List Env} {c : Data} (h : readable library samples c = true) :
-    Readable library c := by
+    Readable (families library) c := by
   unfold readable at h
   unfold Readable
   split at h
@@ -722,7 +725,8 @@ theorem readable_correct {samples : List Env} {c : Data} (h : readable library s
     · exact .inl (List.isEmpty_iff.mp h)
     · obtain ⟨f, hf, h⟩ := Option.any_eq_true _ _ |>.mp h
       obtain ⟨r, -, h⟩ := List.any_eq_true.mp h
-      exact .inr ⟨f, r, hf, by rwa [f.exact]⟩
+      have h := Bool.and_eq_true_iff.mp h
+      exact .inr ⟨f.toFamily, r, by rw [family_solver, hf]; rfl, h.1, by rw [f.exact]; exact h.2⟩
   · contradiction
 
 theorem entries_names : (ds : Fields) → (entries ds).map Entry.name = Fields.names ds
@@ -747,7 +751,7 @@ theorem declared_nodup {ds : Fields} {rule : Data} {a : Request} (h : declared d
 theorem check_correct {samples : List Env} {q : Statement} {w : Option Env}
     {a : Option (Answer q.request)} {hints : List Env} {v : Verdict}
     (h : check library samples q w a hints = some v) :
-    ∃ m, meaning library q = some m ∧ Tells v.covered (Coverage m.feasible w) ∧
+    ∃ m, meaning (families library) q = some m ∧ Tells v.covered (Coverage m.feasible w) ∧
       Tells v.coherent m.problem.coherent ∧
       ∀ b, a = some b → Tells v.valid (m.problem.valid b.means) := by
   unfold check at h

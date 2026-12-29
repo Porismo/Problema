@@ -238,12 +238,17 @@ noncomputable def whole (q : Statement) : Option Reference :=
   | some m => some m
   | none => @Problema.meaning ⟨[]⟩ q
 
-/-- The question of an English text, in one of the two forms. In its own form, the dictionary
-has to understand the question. -/
+/-- Letters and signs that everyone can tell apart, and line breaks. -/
+def legible (cs : List Nat) : Bool := cs.all fun c => Nat.beq c 10 || (Nat.ble 32 c && Nat.ble c 126)
+
+/-- The question of an English text, in one of the two forms. The dictionary has to understand a
+question in its own form, and the general language one in the other form. -/
 noncomputable def english (text : String) : Option Statement :=
-  match Wording.read text with
-  | some q => if (@Problema.meaning ⟨[]⟩ q).isSome then some q else none
-  | none => Phrase.read text
+  if legible (codes text) then
+    match Wording.read text with
+    | some q => if (@Problema.meaning ⟨[]⟩ q).isSome then some q else none
+    | none => (Phrase.read text).filter fun q => ((topic Library.all).meaning q).isSome
+  else none
 
 /-- Two texts that differ before one of them ends. -/
 def clash : List Nat → List Nat → Bool
@@ -332,10 +337,10 @@ theorem Library.pick_all (places : List Nat) : ∀ F ∈ Library.pick places, F 
   obtain ⟨i, -, h⟩ := List.mem_filterMap.mp h
   exact List.mem_of_getElem? h
 
-/-- What a question means for some families of the library, it means in the whole language. -/
-theorem whole_eq {library : List Family} (listed : ∀ F ∈ library, F ∈ Library.all) {q : Statement}
+/-- What a question means for some families of the library, it means for all of them. -/
+theorem topic_eq {library : List Family} (listed : ∀ F ∈ library, F ∈ Library.all) {q : Statement}
     {m : Meaning Env (Reply q.request)} (h : meaning library q = some m) :
-    whole q = some ⟨Env, Reply q.request, m⟩ := by
+    (topic Library.all).meaning q = some ⟨Env, Reply q.request, m⟩ := by
   have large := meaning_within (Library.within listed) h
   have word : q.topic = (topic Library.all).word := by
     unfold meaning at h
@@ -343,33 +348,30 @@ theorem whole_eq {library : List Family} (listed : ∀ F ∈ library, F ∈ Libr
     split at h
     · next hs => rw [hs]; rfl
     · contradiction
-  have : (topic Library.all).meaning q = some ⟨Env, Reply q.request, m⟩ := by
-    unfold Topic.meaning
-    rw [ite_eq_left word]
-    simp only [topic, large]
-    rfl
-  unfold whole
-  rw [this]
+  unfold Topic.meaning
+  rw [ite_eq_left word]
+  simp only [topic, large]
+  rfl
 
 /-! ### What a check gives -/
 
 /-- Whether the calculation understands a question. It searches nothing to find out. -/
-def known (library : List Family) (samples : List Env) (q : Statement) : Bool :=
+def known (library : List Solver) (samples : List Env) (q : Statement) : Bool :=
   (check library samples q none none []).isSome
 
 section
-variable {library : List Family} {samples : List Env} {q : Statement}
+variable {library : List Solver} {samples : List Env} {q : Statement}
 
-theorem known_means (h : known library samples q = true) : (meaning library q).isSome := by
+theorem known_means (h : known library samples q = true) : (meaning (families library) q).isSome := by
   obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp h
   obtain ⟨m, hm, -⟩ := check_correct hv
   rw [hm]; rfl
 
 /-- What a known question means. -/
 noncomputable def sense (h : known library samples q = true) : Meaning Env (Reply q.request) :=
-  (meaning library q).get (known_means h)
+  (meaning (families library) q).get (known_means h)
 
-theorem sense_eq (k : known library samples q = true) : meaning library q = some (sense k) :=
+theorem sense_eq (k : known library samples q = true) : meaning (families library) q = some (sense k) :=
   (Option.some_get _).symm
 
 variable {k : known library samples q = true} {w : Option Env} {hints : List Env}
@@ -421,19 +423,23 @@ theorem incorrect {a : Answer q.request}
   exact fun c => nomatch (claims.2.2 _ rfl _ hv).mp c
 
 theorem Posed.read {json text : String} (k : known library samples q = true) {places : List Nat}
-    (listed : library = Library.pick places) (json_question : Json.question json = some q)
-    (text_question : Phrase.read text = some q) : Posed json text (sense k) :=
-  ⟨q, json_question, by rw [english, apart text_question, text_question],
-    whole_eq (listed ▸ Library.pick_all places) (sense_eq k)⟩
+    (listed : families library = Library.pick places) (json_question : Json.question json = some q)
+    (text_legible : legible (codes text) = true) (text_question : Phrase.read text = some q) :
+    Posed json text (sense k) := by
+  have means := topic_eq (listed ▸ Library.pick_all places) (sense_eq k)
+  refine ⟨q, json_question, ?_, by rw [whole, means]⟩
+  rw [english, ite_eq_left text_legible, apart text_question, text_question]
+  simp only [Option.filter, means, Option.isSome_some, ite_eq_left]
 
 /-- The JSON text is what the writer prints for the data, so the reader finds it. -/
 theorem Posed.intro {json text : String} (k : known library samples q = true) {places : List Nat}
-    (listed : library = Library.pick places)
+    (listed : families library = Library.pick places)
     (data : Data) (json_text : json = String.ofList (Print.json false data []))
     (json_plain : Print.ascii data = true) (json_question : Statement.ofJson data = some q)
-    (text_question : Phrase.read text = some q) : Posed json text (sense k) :=
+    (text_legible : legible (codes text) = true) (text_question : Phrase.read text = some q) :
+    Posed json text (sense k) :=
   .read k listed (by rw [Json.question, Print.read_json json_text json_plain]; exact json_question)
-    text_question
+    text_legible text_question
 
 end
 
@@ -450,13 +456,13 @@ structure Sight where
   deriving DecidableEq
 
 /-- What a request adds to the view of a row. -/
-def view (library : List Family) (scope : Bool) (rule : Fun) (x : Env) : Request → Option Sight
+def view (library : List Solver) (scope : Bool) (rule : Fun) (x : Env) : Request → Option Sight
   | .min c | .max c => (price library c).map fun c =>
     ⟨scope, yes (rule x) && (c x).isSome, c x, false⟩
   | .prove c => (run library c).map fun c => ⟨scope, yes (rule x), none, yes (c x)⟩
   | _ => some ⟨scope, yes (rule x), none, false⟩
 
-def sight (library : List Family) (q : Statement) (x : Env) : Option Sight :=
+def sight (library : List Solver) (q : Statement) (x : Env) : Option Sight :=
   match q.scope with
   | .named ds => (fits library ds).bind fun row => (run library q.rule).bind fun f =>
     view library (row x x) f x q.request
@@ -477,10 +483,10 @@ theorem Sight.Shows.feasible {A : Type} {s : Sight} {m : Meaning Env A} {x : Env
   · next e => rw [e]; exact b
   · next e => rw [e]; exact ⟨a, b⟩
 
-theorem view_correct {library : List Family} {row : Env → Prop} {scope : Bool} {rule : Fun}
+theorem view_correct {library : List Solver} {row : Env → Prop} {scope : Bool} {rule : Fun}
     {x : Env} (e : row x ↔ scope = true) : (a : Request) → {m : Meaning Env (Reply a)} →
       {s : Sight} →
-    request library row (fun x => rule x = some (.bit true)) a = some m →
+    request (families library) row (fun x => rule x = some (.bit true)) a = some m →
     view library scope rule x a = some s → s.Shows m x
   | .one, _, _, h, k | .unique, _, _, h, k | .all, _, _, h, k | .count, _, _, h, k
   | .classify, _, _, h, k => by
@@ -499,7 +505,7 @@ theorem view_correct {library : List Family} {row : Env → Prop} {scope : Bool}
     cases h
     exact ⟨e, yes_iff.symm, nofun, yes_iff.symm⟩
 
-theorem sight_correct {library : List Family} {samples : List Env} {q : Statement}
+theorem sight_correct {library : List Solver} {samples : List Env} {q : Statement}
     (k : known library samples q = true)
     {x : Env} {s : Sight} (h : sight library q x = some s) : s.Shows (sense k) x := by
   have e := sense_eq k
@@ -525,16 +531,16 @@ elab "question% " text:str : term => do
   let some q := Json.question text.getString | throwError "the text asks no question"
   return q.expr
 
-/-- The families that a closed list names. -/
-private partial def families (library : Lean.Expr) : MetaM (List Name) := do
+/-- The words of the families that a closed list names. -/
+private partial def words (library : Lean.Expr) : MetaM (List String) := do
   match library with
-  | .letE _ _ value body _ => families (body.instantiate1 value)
+  | .letE _ _ value body _ => words (body.instantiate1 value)
   | .const name _ =>
     let some value := (← getConstInfo name).value? | throwError "expected a list of families"
-    families value
+    words value
   | _ => match library.getAppFnArgs with
     | (``List.nil, _) => return []
-    | (``List.cons, #[_, family, rest]) => return family.constName :: (← families rest)
+    | (``List.cons, #[_, .const (.str _ word) _, rest]) => return word :: (← words rest)
     | _ => throwError "expected a list of families"
 
 /-- `posed sensible` proves `Posed "json" "english" reference` for the question that the theorem
@@ -550,8 +556,8 @@ elab "posed " sensible:ident : tactic => liftMetaTactic fun goal => goal.withCon
     | throwError "expected a theorem known library samples question = true"
   let (``General.known, #[library, samples, q]) := left.getAppFnArgs
     | throwError "expected a theorem known library samples question = true"
-  let all ← families (mkConst ``Library.all)
-  let places ← (← families library).mapM fun x => match all.idxOf? x with
+  let all ← words (mkConst ``Library.all)
+  let places ← (← words library).mapM fun x => match all.idxOf? x with
     | some i => pure i
     | none => throwError "{x} is no family of the library"
   let same (level : Nat) (type value : Lean.Expr) :=
@@ -560,13 +566,14 @@ elab "posed " sensible:ident : tactic => liftMetaTactic fun goal => goal.withCon
     same level (mkApp (mkConst ``Option [.ofNat (level - 1)]) type)
       (mkApp2 (mkConst ``Option.some [.ofNat (level - 1)]) type value)
   let found := some' 1 (mkConst ``Statement) q
+  let yes := same 1 (mkConst ``Bool) (toExpr true)
   let start := #[library, samples, q, json, text, known, toExpr places,
-    same 1 (mkApp (mkConst ``List [0]) (mkConst ``Family)) library]
+    same 1 (mkApp (mkConst ``List [0]) (mkConst ``Family)) (mkApp (mkConst ``families) library)]
   if Quote.plain j then
     goal.assign <| mkAppN (mkConst ``Posed.intro) <| start ++ #[data.expr,
-      same 1 (mkConst ``String) json, same 1 (mkConst ``Bool) (toExpr true), found, found]
+      same 1 (mkConst ``String) json, yes, found, yes, found]
   else
-    goal.assign <| mkAppN (mkConst ``Posed.read) <| start ++ #[found, found]
+    goal.assign <| mkAppN (mkConst ``Posed.read) <| start ++ #[found, yes, found]
   return []
 
 end Problema.General

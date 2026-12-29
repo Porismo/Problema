@@ -189,12 +189,14 @@ Two more things are values, so they can stand in expressions too.
 - **A family**, such as `["divisors", ["gcd", 12, ["var", "n"]]]`. Its value is its
   only distinct defined result. With no result or several it has no value. The
   arguments of a family are the numbers of its own language and names that stand
-  for numbers. Numbers that do not suit the family give no results.
+  for numbers. If one of them does not suit the family, it has no results at all.
 
 A domain is a set of values: `{"range": [a, b]}` with the integers from `a` to
 `b`, a list of expressions, `{"from": [family, …]}` with the defined results of a
 family, `"integer"` or `"rational"`. Its parts are expressions, which can use the
-other names in any order. A part without a value adds nothing.
+other names in any order. A part of a list that has no value adds nothing, and a
+range without one of its ends is empty. A question can also have no names, as in
+`"domains": {}`. It has one empty row.
 
 A question asks for `one`, `unique`, `all`, `count`, `classify`, `min`, `max` or
 `prove`, as before. A cost is a number or `["tuple", a, b, …]` with two or more
@@ -206,15 +208,17 @@ would mean something else than they seem to say.
 
 - Every expression has one kind: number, truth value or label. An operator gets
   parts of the right kind, and the values of a domain have one kind. A rule and a
-  claim are truth values, and a cost is a number.
-- A name has up to 32 ASCII letters, digits or `_`, and no digit at first. A label
-  has up to 32 printable ASCII characters. A label with `$` at first would be a
+  claim are truth values, and a cost is a number. The theorems in
+  [`Kinds.lean`](../Problema/Kinds.lean) prove that no expression ever has a value of
+  another kind.
+- A name has 1 to 32 ASCII letters, digits or `_`, and no digit at first. A label
+  has 1 to 32 printable ASCII characters. A label with `$` at first would be a
   parameter of the dictionary, so it is refused here.
 - The names can be put in an order in which each domain uses earlier names only. So
   the values never depend on each other in a circle.
-- Each family can read its arguments for some values of the names in them. So a
-  misspelt operation or a calculation in a wrong place is refused, instead of
-  having no results in any row.
+- Each family can read its arguments with some numbers in place of the names in
+  them. So a misspelt operation or a calculation in a wrong place is refused,
+  instead of having no results in any row.
 
 [`General.check`](../Problema/Verdict.lean) settles a question in one
 calculation. It tests the witness and the answer, and it searches the domains if
@@ -227,21 +231,23 @@ over such a domain is not settled at all. The verdict says for each of coverage,
 coherence and validity: yes, no, or not settled. `check_correct` proves that
 everything it settles is true of `General.meaning`. In a certificate the kernel
 evaluates `check`, so nothing that was found outside Lean is trusted. The
-certificate also lists samples: values of the names with which each family can
+certificate also lists samples: numbers for the names with which each family can
 read its arguments.
 
 `General.whole` is the meaning of every question: of a well-formed question with
 named unknowns its general meaning, and of any other question the meaning in the
 dictionary. [`Posed`](../Problema/Posed.lean) says that both texts of a certificate
-ask the same question and that this is what it means. The calculation in a
-certificate uses only the families that the question needs. `whole_eq` proves that
-the others change nothing.
+ask the same question and that this is what it means. `Library` defines what each
+family means, and `Solver` adds the calculation to it. A certificate states the
+first for all families and brings the second only for those that the question
+uses. `topic_eq` proves that the others change nothing.
 
 The controlled English of a general question starts with the line "Choose a value
 for each name." and the rules about missing values that hold for every question.
 A line follows for each operator that needs one, such as "A division by 0 has no
 value.", and for each family. No text of the dictionary starts like this
-(`separate`), so a text still has at most one meaning.
+(`separate`), so a text still has at most one meaning. In `Posed`, a text has only
+printable ASCII characters and line breaks, so no two names look the same.
 
 The dictionary has its own, simpler reading of named unknowns with finite
 domains. A question that needs nothing else is certified with it, which makes the

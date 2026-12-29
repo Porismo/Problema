@@ -536,7 +536,9 @@ def counting : Items → Option Values
 The Rust printer proves primality and irreducibility in the reference. Here the
 same facts are decided, so a field or ring is read only if it is one. Over the
 rationals the evidence is found the way Rust finds it; any evidence that the
-kernel accepts gives the same field, since proofs are not compared. -/
+kernel accepts gives the same field, since proofs are not compared. Where Rust
+finds no points, Kronecker's search at the first points still decides, so that
+only a reducible polynomial is refused. -/
 
 /-- The integers modulo a prime. -/
 def primeField (p : Nat) : Option Number.Field :=
@@ -583,11 +585,13 @@ def insertPoint (p : Nat × Int) : List (Nat × Int) → List (Nat × Int)
   | q :: qs =>
     if p.1 < q.1 ∨ (p.1 = q.1 ∧ p.2 ≤ q.2) then p :: q :: qs else q :: insertPoint p qs
 
-/-- Kronecker's search at the e points with the fewest divisors. -/
+/-- Kronecker's search at the e points with the fewest divisors, or at the first e points
+if fewer than e have small values. -/
 def kroneckerEvidence (m : List Int) (e : Nat) : Option Extension.Evidence := do
   let ps ← kroneckerPoints m (List.range 40)
   let ts := ((ps.foldr insertPoint []).take e).map (·.2)
-  if ts.length = e then some (.values ts) else none
+  if ts.length = e then some (.values ts)
+  else some (.values ((List.range e).map kroneckerPoint))
 
 /-- Evidence that no monic factor has degree e. -/
 def evidenceAt (m : List Int) (e : Nat) : Option Extension.Evidence :=
@@ -607,6 +611,116 @@ def rationalRoot (m : List Int) : Option Number.Field :=
       some (Number.adjoin Number.rationals (m.map (Extension.Hom.integers Rat).map)
         (Extension.certify_sound m ev h))
     else none
+
+section
+omit [Parameters]
+
+private theorem moduloEvidence_refutes {m : List Int} {e : Nat} {qs : List Nat}
+    {ev : Extension.Evidence} (h : moduloEvidence m e qs = some ev) : ev.refutes m e = true := by
+  induction qs with
+  | nil => contradiction
+  | cons q qs ih =>
+    rw [moduloEvidence] at h
+    split at h
+    · contradiction
+    · split at h
+      · rename_i found
+        cases h
+        exact found
+      · exact ih h
+
+private theorem points_distinct (n : Nat) : ((List.range n).map kroneckerPoint).Nodup := by
+  refine List.pairwise_map.mpr (List.nodup_range.imp fun {a b} ne h => ne ?_)
+  simp only [kroneckerPoint] at h
+  split at h <;> split at h <;> omega
+
+/-- Without an integer root the search finds points, each of them once. -/
+private theorem kroneckerPoints_some {m : List Int}
+    (h : ∀ t, Extension.value (m ++ [1]) t ≠ 0) (ks : List Nat) :
+    ∃ ps, kroneckerPoints m ks = some ps ∧
+      (ps.map (·.2)).Sublist (ks.map kroneckerPoint) := by
+  induction ks with
+  | nil => exact ⟨[], rfl, .slnil⟩
+  | cons k ks ih =>
+    obtain ⟨ps, eq, sub⟩ := ih
+    simp only [kroneckerPoints, eq, Option.bind_eq_bind, Option.bind_some, h, ↓reduceIte]
+    split
+    · exact ⟨_, rfl, sub.cons_cons _⟩
+    · exact ⟨_, rfl, sub.cons _⟩
+
+private theorem insertPoint_perm (p : Nat × Int) (ps : List (Nat × Int)) :
+    (insertPoint p ps).Perm (p :: ps) := by
+  induction ps with
+  | nil => exact .refl _
+  | cons q ps ih =>
+    rw [insertPoint]
+    split
+    · exact .refl _
+    · exact (ih.cons q).trans (.swap p q ps)
+
+private theorem sorted_perm (ps : List (Nat × Int)) : (ps.foldr insertPoint []).Perm ps := by
+  induction ps with
+  | nil => exact .refl _
+  | cons p ps ih => exact (insertPoint_perm p _).trans (ih.cons p)
+
+/-- The evidence for an irreducible polynomial is found and holds. -/
+private theorem evidenceAt_some {m : List Int}
+    (h : Extension.Irreducible (m.map (Extension.Hom.integers Rat).map)) {e : Nat}
+    (pos : 0 < e) (half : e ≤ m.length / 2) :
+    ∃ ev, evidenceAt m e = some ev ∧ ev.refutes m e = true := by
+  unfold evidenceAt
+  cases found : moduloEvidence m e smallPrimes with
+  | some ev => exact ⟨ev, rfl, moduloEvidence_refutes found⟩
+  | none =>
+    obtain ⟨ps, eq, sub⟩ := kroneckerPoints_some (Extension.no_root h (by omega)) (List.range 40)
+    simp only [kroneckerEvidence, eq, Option.bind_eq_bind, Option.bind_some]
+    split
+    · rename_i len
+      refine ⟨_, rfl, Extension.kronecker_complete h pos half ?_ len⟩
+      exact ((List.take_sublist e _).map _).nodup
+        (((sorted_perm ps).map (·.2)).nodup_iff.mpr (sub.nodup (points_distinct 40)))
+    · exact ⟨_, rfl, Extension.kronecker_complete h pos half (points_distinct e) (by simp)⟩
+
+private theorem evidence_some {m : List Int}
+    (h : Extension.Irreducible (m.map (Extension.Hom.integers Rat).map)) (es : List Nat)
+    (range : ∀ e ∈ es, 0 < e ∧ e ≤ m.length / 2) :
+    ∃ evs, evidence m es = some evs ∧ evs.length = es.length ∧
+      ∀ i (hi : i < es.length), (evs.getD i (.modulo 0)).refutes m es[i] = true := by
+  induction es with
+  | nil => exact ⟨[], rfl, rfl, fun i hi => absurd hi (Nat.not_lt_zero i)⟩
+  | cons e es ih =>
+    obtain ⟨first, rest⟩ := List.forall_mem_cons.mp range
+    obtain ⟨ev, eq, good⟩ := evidenceAt_some h first.1 first.2
+    obtain ⟨evs, eqs, len, all⟩ := ih rest
+    refine ⟨ev :: evs, by simp [evidence, eq, eqs], by simp [len], ?_⟩
+    rintro (_ | i) hi
+    · exact good
+    · exact all i (by simpa using hi)
+
+/-- A root is adjoined exactly if the polynomial is irreducible, so a refusal shows that it
+is not. -/
+theorem rationalRoot_iff (m : List Int) :
+    (rationalRoot m).isSome ↔
+      Extension.Irreducible (m.map (Extension.Hom.integers Rat).map) := by
+  constructor
+  · intro h
+    cases eq : evidence m ((List.range (m.length / 2)).map (· + 1)) with
+    | none => simp [rationalRoot, eq] at h
+    | some ev =>
+      by_cases c : Extension.certify m ev = true
+      · exact Extension.certify_sound m ev c
+      · simp [rationalRoot, eq, c] at h
+  · intro h
+    obtain ⟨ev, eq, len, all⟩ := evidence_some h ((List.range (m.length / 2)).map (· + 1))
+      (by simp; omega)
+    simp only [List.length_map, List.length_range, List.getElem_map, List.getElem_range]
+      at len all
+    have c : Extension.certify m ev = true := by
+      simp only [Extension.certify, Bool.and_eq_true, Nat.blt_eq, beq_iff_eq, List.all_eq_true,
+        List.mem_range]
+      exact ⟨⟨by simpa using h.1, len⟩, fun i hi => all i (len ▸ hi)⟩
+    simp [rationalRoot, eq, c]
+end
 
 /-- The integers modulo p with a root of an irreducible polynomial adjoined. -/
 def primeRoot (p : Nat) (cs : List Int) : Option Number.Field :=

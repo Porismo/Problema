@@ -3,7 +3,8 @@ import Problema.General
 A search over the values of several names. Each name has a list of values that can
 depend on the other names. `plan` puts the names in an order in which each list is
 known when it is needed, and tests each part of the rule as soon as its names have
-values. `walk` finds the rows. The theorems say that it finds each solution once.
+values. `walk` finds the rows. `search` first tests what depends on none of the names.
+The theorems say that it finds each solution once.
 -/
 
 namespace Problema.General
@@ -453,5 +454,38 @@ theorem walk_listed {cs : List Choice} {ps : List Part} {ss : List Step}
       obtain ⟨v, hv⟩ := lookup_some hn
       rw [← agree, List.lookup_append, hv]
       rfl
+
+/-- The solutions of some choices and conditions. A condition that depends on none of the names
+is tested once, before the search. -/
+def search (cs : List Choice) (ps : List Part) : Option (Env → List Env) :=
+  let early (p : Part) := ready (cs.map Choice.name) p.names
+  (plan cs.length cs (ps.filter fun p => !early p)).map fun ss r =>
+    if (ps.filter early).all fun p => yes (p.value r) then walk ss r else []
+
+theorem search_listed {cs : List Choice} {ps : List Part} {find : Env → List Env}
+    (h : search cs ps = some find) (hc : ∀ c ∈ cs, c.Sound) (hp : ∀ p ∈ ps, p.Sound)
+    (nd : (cs.map Choice.name).Nodup) (r : Env) :
+    Listed (cs.map Choice.name)
+      (fun x => Row cs (x ++ r) x ∧ ∀ p ∈ ps, p.value (x ++ r) = some (.bit true)) r (find r) := by
+  obtain ⟨ss, hs, rfl⟩ := Option.map_eq_some_iff.mp h
+  have base := walk_listed hs hc (fun p m => hp p (List.mem_filter.mp m).1) nd r
+  have same {x : Env} (row : Row cs (x ++ r) x) {p : Part} (m : p ∈ ps)
+      (e : ready (cs.map Choice.name) p.names = true) : p.value (x ++ r) = p.value r :=
+    hp p m _ _ (agree_of_ready e fun n hn => ((row_iff nd).mp row).1 ▸ hn)
+  dsimp only
+  split
+  · next tests =>
+    refine ⟨base.once, fun x => (base.mem x).trans (and_congr_right fun row => ?_), base.same⟩
+    refine ⟨fun h p m => ?_, fun h p m => h p (List.mem_filter.mp m).1⟩
+    by_cases e : ready (cs.map Choice.name) p.names = true
+    · rw [same row m e]
+      exact yes_iff.mp (List.all_eq_true.mp tests p (List.mem_filter.mpr ⟨m, e⟩))
+    · exact h p (List.mem_filter.mpr ⟨m, by simpa using e⟩)
+  · next tests =>
+    refine ⟨.nil, fun x => ⟨nofun, fun ⟨row, h⟩ => absurd ?_ tests⟩, nofun⟩
+    refine List.all_eq_true.mpr fun p m => yes_iff.mpr ?_
+    have m := List.mem_filter.mp m
+    rw [← same row m.1 m.2]
+    exact h p m.1
 
 end Problema.General

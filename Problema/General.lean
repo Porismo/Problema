@@ -182,13 +182,11 @@ def table (fs : List Fun) (rs : List (List Value)) : Fun :=
 
 /-! ### Families -/
 
-/-- A family of mathematical questions. `read` gives the results by definition and
-`run` computes them. A result can be undefined. -/
+/-- A family of mathematical questions. `read` gives the results by definition. A result can
+be undefined. -/
 structure Family where
   word : Nat
   read : Items → Option Reading.Values
-  run : Items → Option Reading.Values
-  exact : read = run
 
 /-- A value as it is written in a question. -/
 def Value.data : Value → Data
@@ -596,11 +594,15 @@ def used (ds : Fields) (rule : Data) (a : Request) : List Data :=
     | .prove c => calls c
     | _ => [])
 
-/-- For some values of the names in them, a family can read its arguments. `results` looks at
-arguments without names. -/
+/-- Every name has a number. -/
+def numeric (r : Env) : Bool := r.all fun x => x.2.rational.isSome
+
+/-- With some numbers for the names in them, a family can read its arguments. `results` looks
+at arguments without names. -/
 def Readable : Data → Prop
   | .list (.cons (.word w) xs) =>
-    mentioned xs = [] ∨ ∃ f r, family library w = some f ∧ ((fills r xs).bind f.read).isSome
+    mentioned xs = [] ∨ ∃ f r, family library w = some f ∧ numeric r = true ∧
+      ((fills r xs).bind f.read).isSome
   | _ => False
 
 /-! ### Whole questions -/

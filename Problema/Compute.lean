@@ -403,14 +403,47 @@ def span (a b : Option Value) : List Value :=
 /-- The answer to a question about other unknowns: a search, then a summary of what it found. -/
 def reckon (w : Nat) (cs : List Choice) (ps : List Part) (es : List Fun) : Option Fun :=
   if (cs.map Choice.name).Nodup then
-    (plan cs.length cs ps).bind fun ss =>
+    (search cs ps).bind fun find =>
       match es with
-      | [] => (counters.lookup w).map fun g r => g (walk ss r)
-      | [e] => (observers.lookup w).map fun g r => g ((walk ss r).map e)
+      | [] => (counters.lookup w).map fun g r => g (find r)
+      | [e] => (observers.lookup w).map fun g r => g ((find r).map e)
       | _ => none
   else none
 
-variable (library : List Family)
+/-- A family with a calculation that finds its results. -/
+structure Solver extends Family where
+  run : Items → Option Reading.Values
+  exact : read = run
+
+/-- What the solvers are about. -/
+def families (library : List Solver) : List Family := library.map Solver.toFamily
+
+variable (library : List Solver)
+
+/-- The solver for a family. -/
+def solver (w : Nat) : Option Solver := library.find? fun f => f.word == w
+
+/-- The solver for the family in `{"from": [family, …]}` and the arguments. -/
+def supply : Items → Option (Solver × Items)
+  | .cons (.word w) xs => (solver library w).map fun f => (f, xs)
+  | _ => none
+
+variable {library} in
+theorem family_solver {w : Nat} : family (families library) w =
+    (solver library w).map Solver.toFamily := by
+  unfold family families solver
+  rw [List.find?_map]; rfl
+
+variable {library} in
+theorem source_supply {xs ys : Items} {F : Solver} (h : supply library xs = some (F, ys)) :
+    source (families library) xs = some (F.toFamily, ys) := by
+  unfold supply at h
+  unfold source
+  split at h
+  · obtain ⟨G, hG, e⟩ := Option.map_eq_some_iff.mp h
+    cases e
+    simp only [family_solver, hG, Option.map_some]
+  · contradiction
 
 mutual
 /-- The value of an expression. -/
@@ -437,7 +470,7 @@ def compute (w : Nat) : Items → Option Fun
     else
       match operators.lookup w with
       | some op => (run x).bind fun f => (runs xs).bind fun fs => op (f :: fs)
-      | none => (family library w).bind fun f =>
+      | none => (solver library w).bind fun f =>
         (results f.run (.cons x xs)).map fun vs r => (vs r).bind only
 
 def runs : Items → Option (List Fun)
@@ -463,7 +496,7 @@ def pool : Data → Option (Env → List Value)
       | [a, b] => some fun r => span (a r) (b r)
       | _ => none
     else if n = w!"from" then
-      (source library xs).bind fun (f, ys) => (results f.run ys).map fun vs r => once
+      (supply library xs).bind fun (f, ys) => (results f.run ys).map fun vs r => once
         ((vs r).getD [])
     else none
   | _ => none
@@ -535,14 +568,14 @@ theorem reckon_correct {w : Nat} {cs : List Choice} {ps : List Part} {es : List 
   unfold reckon at h
   split at h
   · next nd =>
-    obtain ⟨ss, plan, h⟩ := Option.bind_eq_some_iff.mp h
-    have listed : ∀ r, Listed (cs.map Choice.name) (solutions row rule r) r (walk ss r) := by
+    obtain ⟨find, found, h⟩ := Option.bind_eq_some_iff.mp h
+    have listed : ∀ r, Listed (cs.map Choice.name) (solutions row rule r) r (find r) := by
       intro r
       have : solutions row rule r = fun x => Row cs (x ++ r) x ∧ ∀ p ∈ ps, p.value (x ++ r) = some
         (.bit true) := by
         funext x
         exact propext (and_congr (hrow _ _) (hr _))
-      exact this ▸ walk_listed plan hc hp nd r
+      exact this ▸ search_listed found hc hp nd r
     split at h
     · obtain ⟨g, hg, rfl⟩ := Option.map_eq_some_iff.mp h
       obtain ⟨c, hc, eq⟩ := counted hg
@@ -579,15 +612,15 @@ theorem chain_both : (fs : List Fun) → {f : Fun} → chain both fs = some f �
     rw [this]
     simp
 
-variable {library : List Family}
+variable {library : List Solver}
 
 /-- The operations whose first argument does not declare names. -/
 theorem plain_correct {w : Nat} (x : Data) {xs : Items} {f : Fun}
     (h : compute library w (.cons x xs) = some f) (hx : ∀ ds, x ≠ .object ds)
-    (one : ∀ {f}, run library x = some f → term library x = some f)
-    (many : ∀ {fs}, runs library xs = some fs → terms library xs = some fs)
-    (row : ∀ es, x = .list es → ∀ {fs}, runs library es = some fs → terms library es = some fs) :
-    operation library w (.cons x xs) = some f := by
+    (one : ∀ {f}, run library x = some f → term (families library) x = some f)
+    (many : ∀ {fs}, runs library xs = some fs → terms (families library) xs = some fs)
+    (row : ∀ es, x = .list es → ∀ {fs}, runs library es = some fs → terms (families library) es = some fs) :
+    operation (families library) w (.cons x xs) = some f := by
   rw [compute.eq_def] at h
   rw [operation.eq_def]
   split at h
@@ -619,7 +652,7 @@ theorem plain_correct {w : Nat} (x : Data) {xs : Items} {f : Fun}
           exact h
         · next ho =>
           obtain ⟨F, hF, h⟩ := Option.bind_eq_some_iff.mp h
-          simp only [ho, hF, Option.bind_some, F.exact]
+          simp only [ho, family_solver, hF, Option.map_some, Option.bind_some, F.exact]
           exact h
 
 /-- A rule that `and` joins from several parts. -/
@@ -655,7 +688,7 @@ theorem defined_congr {a b : Env} : {fs : List Fun} → (∀ f ∈ fs, f a = f b
       defined_congr fun g hg => h g (.tail _ hg)]
 
 /-- A rule as its only part. -/
-theorem whole_correct {d : Data} {f : Fun} (h : term library d = some f) :
+theorem whole_correct {d : Data} {f : Fun} (h : term (families library) d = some f) :
     (∀ p ∈ (none : Option (List Part)).getD [⟨mentions d, f⟩], p.Sound) ∧
       ∀ y, f y = some (.bit true) ↔ ∀ p ∈ (none : Option (List Part)).getD [⟨mentions d, f⟩],
         p.value y = some (.bit true) := by
@@ -663,7 +696,7 @@ theorem whole_correct {d : Data} {f : Fun} (h : term library d = some f) :
   exact fun _ _ e => term_agree d h e
 
 mutual
-theorem run_correct : (d : Data) → {f : Fun} → run library d = some f → term library d = some f
+theorem run_correct : (d : Data) → {f : Fun} → run library d = some f → term (families library) d = some f
   | .int _, _, h => by rw [run] at h; rw [term]; exact h
   | .bool _, _, h => by rw [run] at h; rw [term]; exact h
   | .word _, _, h => by rw [run] at h; rw [term]; exact h
@@ -681,7 +714,7 @@ theorem run_correct : (d : Data) → {f : Fun} → run library d = some f → te
   | .list (.cons (.object _) _), _, h => by simp [run] at h
 
 theorem compute_correct (w : Nat) : (xs : Items) → {f : Fun} → compute library w xs = some f →
-    operation library w xs = some f
+    operation (families library) w xs = some f
   | .nil, _, h => by rw [compute] at h; contradiction
   | .cons (.object _) .nil, _, h => by simp [compute] at h
   | .cons (.object ds) (.cons d xs), f, h => by
@@ -706,7 +739,7 @@ theorem compute_correct (w : Nat) : (xs : Items) → {f : Fun} → compute libra
     (fun h => runs_correct xs h) fun _ he _ hf => by cases he; exact runs_correct es hf
 
 theorem runs_correct : (xs : Items) → {fs : List Fun} → runs library xs = some fs →
-    terms library xs = some fs
+    terms (families library) xs = some fs
   | .nil, _, h => by rw [runs] at h; rw [terms]; exact h
   | .cons x xs, _, h => by
     rw [runs] at h
@@ -758,7 +791,7 @@ theorem splits_correct : (xs : Items) → {fs : List Fun} → runs library xs = 
     · simp only [List.forall_mem_cons, List.mem_append, or_imp, forall_and, one.2 y, all y]
 
 theorem pool_correct : (d : Data) → {vs : Env → List Value} → pool library d = some vs →
-    ∃ D, domain library d = some D ∧ (∀ r v, D r v ↔ v ∈ vs r) ∧ (∀ r, (vs r).Nodup) ∧
+    ∃ D, domain (families library) d = some D ∧ (∀ r v, D r v ↔ v ∈ vs r) ∧ (∀ r, (vs r).Nodup) ∧
       ∀ a b, Agree (mentions d) a b → vs a = vs b
   | .list xs, _, h => by
     rw [pool] at h
@@ -792,6 +825,7 @@ theorem pool_correct : (d : Data) → {vs : Env → List Value} → pool library
         rw [ite_eq_left hm]
         obtain ⟨⟨F, ys⟩, hs, h⟩ := Option.bind_eq_some_iff.mp h
         obtain ⟨vs, hv, rfl⟩ := Option.map_eq_some_iff.mp h
+        have hs := source_supply hs
         rw [hs]
         refine ⟨_, by rw [Option.bind_some]; dsimp only; rw [F.exact, hv]; rfl, fun r v => ?_,
           fun r => nodup_once _, fun a b e => ?_⟩
@@ -811,7 +845,7 @@ theorem pool_correct : (d : Data) → {vs : Env → List Value} → pool library
   | .object (.cons _ (.list _) (.cons _ _ _)), _, h => by simp [pool] at h
 
 theorem choices_correct : (ds : Fields) → {cs : List Choice} → choices library ds = some cs →
-    ∃ row, frame library ds = some row ∧ (∀ r x, row r x ↔ Row cs r x) ∧ (∀ c ∈ cs, c.Sound) ∧
+    ∃ row, frame (families library) ds = some row ∧ (∀ r x, row r x ↔ Row cs r x) ∧ (∀ c ∈ cs, c.Sound) ∧
       cs.map Choice.name = Fields.names ds
   | .nil, _, h => by
     rw [choices] at h
