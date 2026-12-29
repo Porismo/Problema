@@ -1713,7 +1713,7 @@ fn probabilities_against_equiprobable_tickets() -> Result<()> {
                     .iter()
                     .filter(|i| a.contains(i) && b.contains(i))
                     .count();
-                let values = probability::values(&e)?;
+                let values = probabilities::values(&e)?;
                 if n == 0 {
                     assert_eq!(values, [None, None]);
                 } else {
@@ -2126,7 +2126,7 @@ fn regression_input_limits() -> Result<()> {
 }
 
 // The same data as a design with one predictor. Slope is coefficient 1.
-fn as_design(e: &V) -> V {
+pub(crate) fn as_design(e: &V) -> V {
     let mut d = e.as_array().unwrap().clone();
     d[2] = j!(["predictors", d[2]]);
     for q in &mut d[4..] {
@@ -3501,19 +3501,22 @@ fn rust_names_the_topics_of_the_lean_dictionary() -> Result<()> {
         .split(',')
         .map(|s| s.trim().trim_start_matches('.'))
         .collect();
-    assert_eq!(lean, reference::TOPICS);
-    for (p, topic) in [
-        (example("roots"), "integer"),
-        (
-            j!({"ask":"one","booleans":["a"],"where":["var","a"]}),
-            "booleans",
-        ),
-        (
-            j!({"ask":"one","where":["ratios",["eq",["div",["var","x"],2],1]]}),
-            "ratio",
-        ),
-    ] {
-        assert_eq!(reference::topic(&p), Some(topic));
-    }
+    let general = [
+        example("roots"),
+        j!({"ask":"one","where":["ratios",["eq",["div",["var","x"],2],1]]}),
+        j!({"ask":"one","domains":{"a":[0,1]},"where":["eq",["var","a"],1]}),
+        j!({"ask":"one","integers":["a"],"where":["eq",["var","a"],1]}),
+        j!({"ask":"one","booleans":["a"],"where":["var","a"]}),
+        j!({"ask":"one","sets":{"universes":{"u":[1]},"variables":[["a","u"]]},"where":["empty",["var","a"]]}),
+    ];
+    let registered = fragments::FAMILIES
+        .iter()
+        .map(|f| j!({"ask":"one","where":[f.tag]}));
+    let rust: Vec<&str> = general
+        .into_iter()
+        .chain(registered)
+        .filter_map(|p| reference::topic(&p))
+        .collect();
+    assert_eq!(lean, rust);
     Ok(())
 }

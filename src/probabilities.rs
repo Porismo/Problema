@@ -3,6 +3,10 @@
 use super::*;
 use fractions::Fraction;
 
+pub(crate) use reference::probabilities as reading;
+pub(crate) const WORDING: &str = "Choose $x from distinct defined probabilities and independence indicators (1 if true, 0 if false). Weights must be defined and nonnegative. Conditioning requires positive mass.";
+pub(crate) const OPERATORS: &[&str] = &["probabilities", "chance", "independent", "event"];
+
 fn event(e: &V, len: usize, depth: usize, size: &mut usize) -> Result<String> {
     *size += 1;
     ensure!(depth <= 12 && *size <= 127, "event expression too large");
