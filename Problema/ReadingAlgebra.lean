@@ -778,9 +778,7 @@ termination_by structural d => d
 /-- `len` scalars after the word `tag`. -/
 def fieldColumn (K : Number.Field) (tag len : Nat) : Data → Option (List (Option K.carrier))
   | .list (.cons (.word w) xs) =>
-    if w = tag then (each (fieldScalar K) xs).bind fun es =>
-      if es.length = len then some es else none
-    else none
+    if w = tag then (each (fieldScalar K) xs).bind (exactly len) else none
   | _ => none
 
 def fieldsolveQuery (K : Number.Field) (n : Nat) : Data → Option (Elimination.Query K.carrier)
@@ -831,6 +829,24 @@ def numberRing : Data → Option Number.Ring
   | _ => none
 termination_by structural d => d
 
+/-- Whether a ring is a field. -/
+def isField : Data → Bool
+  | e!["rationals"] | e!["modulo", _] | e!["adjoin" | _] => true
+  | _ => false
+
+mutual
+/-- Whether a calculation divides. -/
+def divides : Data → Bool
+  | .word w => Nat.beq w w!"div"
+  | .list xs => divideAny xs
+  | _ => false
+termination_by structural x => x
+def divideAny : Items → Bool
+  | .nil => false
+  | .cons x xs => divides x || divideAny xs
+termination_by structural x => x
+end
+
 /-- A scalar of a ring. `root k` is the root adjoined k steps before the last. -/
 def ringScalar (R : Number.Ring) : Data → Option (Option R.carrier)
   | e!["root"] => some R.roots[0]?
@@ -879,17 +895,21 @@ def ringPolynomial (R : Number.Ring) (n : Nat) : Data → Option (Option (RingPo
   | d => do some (Option.map (RingPolynomial.Expr.const (n := n)) (← ringScalar R d))
 termination_by structural d => d
 
+/-- Only the points of a finite ring can be tried, as `functional` does. -/
 def ringpolyQuery (R : Number.Ring) (n : Nat) : Data → Option (RingPolynomial.Query n R.carrier)
   | e!["evaluate" | xs] => do some (.evaluate (← exactly n (← each (ringScalar R) xs)))
   | e!["identity", q] => do some (.identity (← ringPolynomial R n q))
-  | e!["functional", q] => do some (.functional (← ringPolynomial R n q))
+  | e!["functional", q] => do
+    let q ← ringPolynomial R n q
+    if R.elements.isSome then some (.functional q) else none
   | e!["coefficient" | es] => do some (.coefficient (← ringKey n es))
   | e!["coefficients"] => some .coefficients
   | _ => none
 
-/-- A polynomial over a ring and what is asked about it. -/
+/-- A polynomial over a ring and what is asked about it. Only a field has a division. -/
 def ringpoly : Items → Option Values
   | i![r, e!["part", j], n, p | qs] => (numberRing r).bind fun R => do
+    if !isField r && (divides p || divideAny qs) then none else
     let n ← nat n
     let j ← below (Exact.parts (0 : R.carrier)).length j
     some (RingPolynomial.reading R j n (← ringPolynomial R n p) (← each (ringpolyQuery R n) qs))
