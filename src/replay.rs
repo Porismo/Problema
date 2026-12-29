@@ -102,6 +102,17 @@ fn release(
     extra: Option<&Path>,
     source: Option<&str>,
 ) -> Result<V> {
+    library::get()?.with(|lean, root| replay(lean, root, module, targets, extra, source))
+}
+
+fn replay(
+    lean: &Path,
+    root: &Path,
+    module: &str,
+    targets: &[String],
+    extra: Option<&Path>,
+    source: Option<&str>,
+) -> Result<V> {
     let set: Set<_> = targets.iter().map(String::as_str).collect();
     ensure!(
         !set.is_empty() && set.len() == targets.len(),
@@ -114,14 +125,15 @@ fn release(
             .all(|s| s.split('.').all(identifier)),
         "invalid proof name"
     );
-    let library = library::get()?;
-    let base = library.root.join(library::MODULES);
-    let path = std::env::join_paths(extra.into_iter().chain([base.as_path()]))?;
+    // Lean's own modules come first, so no other folder can replace one.
+    let own = lean.join("lib/lean");
+    let base = root.join(library::MODULES);
+    let path = std::env::join_paths([Some(own.as_path()), extra, Some(&base)].iter().flatten())?;
     let tool = |name: &str| {
-        let mut cmd = Command::new(library.lean.join("bin").join(name));
+        let mut cmd = Command::new(lean.join("bin").join(name));
         // The exporter would ask the first `lean` in PATH for its folder.
-        cmd.env("LEAN_SYSROOT", &library.lean);
-        cmd.env("LEAN_PATH", &path).current_dir(&library.root);
+        cmd.env("LEAN_SYSROOT", lean);
+        cmd.env("LEAN_PATH", &path).current_dir(root);
         cmd
     };
     let names = targets

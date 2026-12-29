@@ -11,13 +11,15 @@ What changed, newest first. Dates are those of the merge.
 - `problema` works without the checkout it was built in, and
   [`cargo install`](README.md#install) is enough to install it. Until now it
   stopped working when the checkout was moved or deleted.
-  - The program holds the sources of its [Lean library](docs/guide.md#run). If the
-    checkout has no built library, the first certificate builds one in your cache
-    folder. That takes some minutes, once for each version of the library.
+  - The program holds the sources of its [Lean library](docs/guide.md#run). An
+    installed program builds the library in your cache folder for its first
+    certificate. That takes some minutes, once for each version of the library.
+    A program inside a checkout uses what `lake build` has put there.
     `PROBLEMA_ROOT` can name a built checkout to use instead.
-  - A library that was compiled from other sources is refused. After a change to a
-    Lean file, both `lake build` and `cargo build` have to run. Until now a
-    forgotten `lake build` went unnoticed.
+  - A library that was compiled from other sources is refused, and so is a result
+    if the library changes during the run. After a change to a Lean file, both
+    `lake build` and `cargo build` have to run. Until now a forgotten `lake build`
+    went unnoticed.
   - After moving a checkout, `cargo clean -p problema` is no longer needed.
 - A cost can have any type with a total order, such as the rational numbers. Until
   now it had to be an integer. Questions about exact results are now minimized

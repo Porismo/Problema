@@ -3,9 +3,15 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::{env, fs};
 
-fn modules(folder: &Path, files: &mut Vec<PathBuf>) {
+/// Collect the Lean files in a folder. The tests in src/library.rs use this too.
+pub fn modules(folder: &Path, files: &mut Vec<PathBuf>) {
     for entry in fs::read_dir(folder).unwrap() {
-        let path = entry.unwrap().path();
+        let entry = entry.unwrap();
+        // An editor may keep a hidden file beside the one that is open.
+        if entry.file_name().as_encoded_bytes().starts_with(b".") {
+            continue;
+        }
+        let path = entry.path();
         if path.is_dir() {
             modules(&path, files);
         } else if path.extension().is_some_and(|x| x == "lean") {

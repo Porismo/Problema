@@ -45,7 +45,8 @@ jobs:
           cp -R . "$RUNNER_TEMP/copy"
           cargo install --locked --debug --target-dir target --root "$RUNNER_TEMP/installed" --path "$RUNNER_TEMP/copy"
           rm -rf "$RUNNER_TEMP/copy"
-          "$RUNNER_TEMP/installed/bin/problema" verify examples/roots.json tests/roots-proof.json
+          cd "$RUNNER_TEMP"
+          installed/bin/problema verify "$GITHUB_WORKSPACE/examples/roots.json" "$GITHUB_WORKSPACE/tests/roots-proof.json"
       - name: Replay the library
         if: matrix.suite == 'proofs'
         run: lake env leanchecker -v Problema

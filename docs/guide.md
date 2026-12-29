@@ -140,17 +140,34 @@ order:
 
 1. In the folder that the environment variable `PROBLEMA_ROOT` names, if it is
    set. This has to be a checkout of the same version where `lake build` has run.
-   Name only a folder that you trust, because its modules check your certificates.
 2. In the checkout that the program was built in, if `lake build` has run there.
-   An installed program goes on without this checkout when it has changed.
+   Only a program inside this checkout looks there, for example in
+   `target/debug`. An installed program does not. If Cargo's target folder is
+   somewhere else, set `PROBLEMA_ROOT` to the checkout.
 3. In `problema/<hash>` in your cache folder. That is `$XDG_CACHE_HOME`, or else
    `~/Library/Caches` on macOS and `~/.cache` on Linux. The first certificate
    builds the library there, once for each version of it. This takes some minutes
-   and about 150 MB. You can delete these folders at any time.
+   and about 150 MB. You can delete these folders whenever `problema` is not
+   running.
 
 A library with other sources, or with modules compiled from other sources, is
-refused. After a change to a Lean file, run `lake build` and
-`cargo build --locked` again.
+refused. A result does not count if the library changes during the run. After a
+change to a Lean file, run `lake build` and `cargo build --locked` again.
+
+These modules check your certificates, and the program cannot tell a forged
+library from a real one. So nobody else should be able to write to the folder of
+the library. The same holds for Lake's own cache, because `lake build` in a
+checkout may take modules from there. `LAKE_ARTIFACT_CACHE=false lake build` does
+not, and neither does the program when it builds the library itself.
+
+**Your own Lean files.** `lake env lean` finds the library only from its own
+folder. After an install without a checkout, that is the folder in your cache.
+Give the full path of your file there:
+
+```sh
+cd ~/.cache/problema/<hash>
+lake env lean /path/to/Roots.lean
+```
 
 The [Rust API](../src/lib.rs) uses the same JSON objects as the CLI and finds
 the Lean library in the same way, also from another crate. Use
@@ -532,7 +549,8 @@ $x^2=9$. The displayed coordinate is $y=10-x$. The minimum occurs at
 $x=-3$, so the correct displayed answer is $13$. The second input, $2$,
 is the bound for the separate universal question.
 
-Run `lake env lean examples/Compositions.lean` for [all sixty-six families](../examples/Compositions.lean).
+Run `lake env lean examples/Compositions.lean` in a [built checkout](#run) for
+[all sixty-six families](../examples/Compositions.lean).
 The [coverage rules](../standard/README.md#typed-proofs) distinguish proofs over
 these inputs from the operational limits of the JSON tools below.
 
@@ -723,7 +741,8 @@ JSON and English texts of each concrete question, but not of the template, so
 the symbolic proof reports `UNPROVED wording`.
 
 To try an unseen value, append the following to `Splits.lean` and run
-`lake env lean Splits.lean`. Question indices start at zero.
+`lake env lean Splits.lean`. After an install, this has to run
+[in the folder of the library](#run). Question indices start at zero.
 
 ```lean
 #eval (Family3.evaluate 17).answer.value  -- some (some 18)
