@@ -35,7 +35,18 @@ jobs:
           tar --zstd -xf "$RUNNER_TEMP/lean.tar.zst" --strip-components=1 -C "$RUNNER_TEMP/lean"
           echo "$RUNNER_TEMP/lean/bin" >> "$GITHUB_PATH"
       - name: Build the library
+        if: matrix.suite != 'builds'
         run: lake build
+      # In this suite the installed program builds the library, in the user's
+      # cache. The steps below use it as well, because this checkout has none.
+      - name: Install the program, delete its sources and verify a certificate
+        if: matrix.suite == 'builds'
+        run: |
+          cp -R . "$RUNNER_TEMP/copy"
+          cargo install --locked --debug --target-dir target --root "$RUNNER_TEMP/installed" --path "$RUNNER_TEMP/copy"
+          rm -rf "$RUNNER_TEMP/copy"
+          cd "$RUNNER_TEMP"
+          installed/bin/problema verify "$GITHUB_WORKSPACE/examples/roots.json" "$GITHUB_WORKSPACE/tests/roots-proof.json"
       - name: Replay the library
         if: matrix.suite == 'proofs'
         run: lake env leanchecker -v Problema

@@ -10,7 +10,7 @@ A small example of the behavior you want to change is the best place to start, w
 
 ## Propose a change
 
-1. Follow the [installation instructions](README.md#install) and create a branch from the latest `main`.
+1. Clone the repository, [build it in the checkout](docs/guide.md#run) and create a branch from the latest `main`.
 2. Keep the change focused on one result. Include a regression test. For a new mathematical family, follow the [coverage standard](standard/README.md#adding-a-family). If the set of supported inputs changes, update the examples and the [coverage register](standard/README.md#updating-the-register).
 3. Run the [checks](#checks) and note which ones you ran.
 4. Open a pull request with a [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/) title. Say what changed and how you checked it. Add a line to the [changelog](CHANGELOG.md) if a reader would notice the change.

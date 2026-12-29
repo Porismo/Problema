@@ -63,7 +63,7 @@ fn canonical(mut v: V) -> String {
 // The repository workload is a collection of separate inputs. Keep the
 // wire budget per suite and the common decoder for the entire collection.
 fn workload() -> Result<V> {
-    let source = fs::read_to_string(replay::root().join("standard/benchmarks.json"))?;
+    let source = fs::read_to_string(library::checkout().join("standard/benchmarks.json"))?;
     wire::decode(&source)
 }
 
@@ -220,9 +220,11 @@ fn outcome(bundle: &V, p: &V, q: &str, e: &V) -> &'static str {
 fn proof(s: &V, len: usize) -> Result<()> {
     let f = &s["template"];
     let r = family::prove(f, None, None)?;
-    let mut targets = vec!["faithful", "coverage", "resolved", "verified", "covered"];
+    let mut targets = vec![
+        "faithful", "stated", "coverage", "resolved", "verified", "covered",
+    ];
     if has(f, "steps") {
-        targets.push("designed");
+        targets.extend(["seeded", "designed"]);
     }
     ensure!(
         r["scope"] == "all integers" && r["parameters"] == j!(["n"]),
@@ -549,7 +551,12 @@ pub enum Mode {
 /// Replay the complete workload. Publication requires all mandatory cells
 /// and allows only explicit input/search declines on out-of-scope probes.
 pub fn run(mode: Mode, summary: Option<&Path>) -> Result<()> {
-    let root = replay::root();
+    let root = library::checkout();
+    ensure!(
+        root.join("standard").exists(),
+        "`problema measure` needs the checkout it was built in, which is no longer in {}",
+        root.display()
+    );
     let catalog = read(root.join("standard/catalog.json"))?;
     let scopes = read(root.join("standard/scopes.json"))?;
     let data = workload()?;

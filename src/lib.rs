@@ -13,6 +13,7 @@ mod fractions;
 mod fragments;
 mod generate;
 pub mod language;
+mod library;
 mod limits;
 mod linear;
 mod logic;

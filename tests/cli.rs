@@ -150,17 +150,32 @@ fn intent_and_atomic_failure() {
 }
 
 #[test]
+fn a_named_library_is_never_passed_over() {
+    let output = Command::new(env!("CARGO_BIN_EXE_problema"))
+        .env("PROBLEMA_ROOT", "examples")
+        .args(["generate", "examples/roots.json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    let message = String::from_utf8(output.stderr).unwrap();
+    assert!(message.contains("/examples: cannot read "), "{message}");
+}
+
+#[test]
 fn symbolic_replay_and_checked_grid() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("family.json");
     let path = file.to_str().unwrap();
     let output = cli(&["family", "examples/design.json", "--symbolic"], 0);
-    assert!(String::from_utf8_lossy(&output.stderr).contains("UNPROVED wording"));
+    assert!(output.stderr.is_empty());
     fs::write(&file, output.stdout).unwrap();
     let mut report = read(path).unwrap();
     assert_eq!(report["scope"], "all integers");
     for i in 0..3 {
-        assert!(report["provenance"]["axioms"][format!("Family{i}.designed")].is_array());
+        for goal in ["stated", "seeded", "designed"] {
+            assert!(report["provenance"]["axioms"][format!("Family{i}.{goal}")].is_array());
+        }
     }
     let args = ["family", "examples/design.json", "--check", path];
     let output = cli(&args, 0);

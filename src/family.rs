@@ -300,6 +300,39 @@ impl Binders {
     }
 }
 
+/// Lean reads the texts of a template as it reads those of a question. `$n` then
+/// stands for the value of the parameter `n`.
+fn stated(
+    name: &str,
+    template: &V,
+    text: &str,
+    binding: &Map<String, V>,
+    binders: &Binders,
+    reference: &str,
+) -> Option<String> {
+    let topic = reference::topic(template)?;
+    let values = binding
+        .keys()
+        .enumerate()
+        .map(|(i, n)| format!("(w!{}, _p{i})", reference::literal(&format!("${n}"))))
+        .collect::<Vec<_>>()
+        .join(", ");
+    Some(format!(
+        "theorem {name}{} : Stated (@Topic.{topic} ⟨[{values}]⟩) {} {} {} := by stated\n",
+        binders.bind,
+        reference::literal(&template.to_string()),
+        reference::literal(text),
+        binders.call(reference)
+    ))
+}
+
+/// Whether Lean has read the texts of every template in a report.
+pub fn wording_proved(report: &V) -> bool {
+    let texts = report["statements"].as_array().map_or(0, Vec::len);
+    let proofs = &report["provenance"]["axioms"];
+    (0..texts).all(|i| has(proofs, &format!("Family{i}.stated")))
+}
+
 fn declarations(
     seed: &V,
     steps: Option<&V>,
@@ -386,6 +419,10 @@ theorem covered{bind} :
 "
     );
     let mut targets = vec!["faithful", "coverage", "resolved", "verified", "covered"];
+    if let Some(theorem) = stated("stated", raw, &text, binding, &binders, "reference") {
+        code += &theorem;
+        targets.push("stated");
+    }
     let design = match (bits, recipe) {
         (Some(r), _) => Some(r.proof(seed, &p, binding, &binders)?),
         (_, Some(r)) => Some(r.proof(seed, &p, binding, &binders)?),
@@ -393,7 +430,7 @@ theorem covered{bind} :
     };
     let statement = if let Some((extra, original)) = design {
         code += &extra;
-        targets.push("designed");
+        targets.extend(["seeded", "designed"]);
         j!({"seed":original,"generated":text})
     } else {
         j!(text)
@@ -557,17 +594,102 @@ mod tests {
         crate::tests::reject_lean(&code, &names);
         Ok(())
     }
+
+    /// Changes the JSON text of a theorem, its English text, and both. The last two places
+    /// of `old` are in these texts.
+    fn reject_texts(code: &str, names: &[String], theorem: &str, old: &str, new: &str) {
+        let (before, line) = code.split_once(&format!("theorem {theorem}")).unwrap();
+        let (line, after) = line.split_once('\n').unwrap();
+        let places: Vec<_> = line.match_indices(old).map(|(i, _)| i).collect();
+        let [.., json, english] = places[..] else {
+            panic!("{line}")
+        };
+        assert_eq!(old.len(), new.len());
+        for changed in [&[json][..], &[english], &[json, english]] {
+            let mut line = line.to_owned();
+            for i in changed {
+                line.replace_range(*i..i + old.len(), new);
+            }
+            let code = format!("{before}theorem {theorem}{line}\n{after}");
+            crate::tests::reject_lean(&code, names);
+        }
+    }
+
+    /// Only `stated` and `seeded` quote the texts, so only they can notice these changes.
+    #[test]
+    fn altered_template_wording() -> Result<()> {
+        let f = j!({"parameters":{"a":[1],"b":[1]},"where":["le","$a","$b"],"questions":[{"ask":"count"}]});
+        let t = templates(&f, true)?;
+        let (code, _, names) = declarations(&t.questions[0], None, &t.binding, &mut Set::new(), 0)?;
+        reject_texts(&code, &names, "stated", "$a", "$b");
+        let f = read("examples/encoded.json")?;
+        let t = templates(&f, true)?;
+        let (q, steps) = (&t.questions[2], Some(&f["steps"]));
+        let (code, _, names) = declarations(q, steps, &t.binding, &mut Set::new(), 0)?;
+        reject_texts(&code, &names, "seeded", "-2", "-3");
+        Ok(())
+    }
+
+    /// Lean reads such names in a slower way than short ASCII names.
+    #[test]
+    fn long_and_foreign_parameter_names() -> Result<()> {
+        for name in ["N".repeat(64), "\u{f1}".into()] {
+            let bound = format!("${name}");
+            let f = j!({"parameters":{(name):[1]},"where":["le",2,bound],"questions":[{"ask":"count"}]});
+            assert!(wording_proved(&prove(&f, None, None)?));
+        }
+        Ok(())
+    }
+
+    /// Lean reads the template of every task in the coverage standard. A reader must not look
+    /// at a number that depends on a parameter, because the kernel cannot decide anything
+    /// about it for all values at once.
+    #[test]
+    fn every_template_is_read() -> Result<()> {
+        let suites: V = serde_json::from_str(include_str!("../standard/benchmarks.json"))?;
+        let mut texts = vec![];
+        let mut read = |f: &V| -> Result<()> {
+            let t = templates(f, true)?;
+            // Without a bound, a cost or a claim, the questions differ only in `ask`.
+            let own = |q: &V| ["bound", "cost", "claim"].iter().any(|k| has(q, k));
+            let (own, alike): (Vec<_>, Vec<_>) = t.questions.iter().partition(|q| own(q));
+            for q in own.into_iter().chain(alike.first().copied()) {
+                let (i, steps) = (texts.len(), f.get("steps"));
+                let (code, ..) = declarations(q, steps, &t.binding, &mut Set::new(), i)?;
+                let (meaning, rest) = code.split_once("def evaluate").unwrap();
+                let stated = rest.lines().find(|l| l.starts_with("theorem stated"));
+                texts.push(format!("{meaning}{}\nend Family{i}\n", stated.unwrap()));
+            }
+            Ok(())
+        };
+        let results = array(&suites)?.iter().map(|s| read(&s["template"]));
+        // Six of the others have a parameter where a number is needed. The rules of four are
+        // outside what a proof for all integers covers, such as an `or` or a product of unknowns.
+        assert_eq!(results.filter(Result::is_err).count(), 10);
+        for (i, texts) in texts.chunks(200).enumerate() {
+            let names: Vec<_> = (0..texts.len())
+                .map(|k| format!("Family{}.stated", 200 * i + k))
+                .collect();
+            replay::check(&(replay::HEADER.to_owned() + &texts.concat()), &names)?;
+        }
+        Ok(())
+    }
+
     #[test]
     fn encoding_must_preserve_source_cost() -> Result<()> {
         let f = read("examples/encoded.json")?;
         let t = templates(&f, true)?;
-        let (source, _, names) = declarations(
+        let (source, _, mut names) = declarations(
             &t.questions[2],
             Some(&f["steps"]),
             &t.binding,
             &mut Set::new(),
             0,
         )?;
+        // Without `seeded`, which would notice the change too, `designed` has to.
+        let (source, seeded) = source.split_once("theorem seeded").unwrap();
+        let source = format!("{source}{}", seeded.split_once('\n').unwrap().1);
+        names.retain(|n| !n.ends_with(".seeded"));
         let (before, seed) = source.split_once("def seed").unwrap();
         let wrong = seed.replacen("Int.negSucc 1", "Int.negSucc 2", 1);
         assert_ne!(wrong, seed);

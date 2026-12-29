@@ -112,13 +112,12 @@ Each row runs from the repository root. Follow the link for the method, its limi
 ## Run
 
 Use rustup and the full [Lean 4.37.1 distribution](https://github.com/leanprover/lean4/releases/tag/v4.37.1)
-on Linux or macOS. With elan installed, `lake build` selects the pinned version.
-Cargo selects Rust 1.100.0 from [rust-toolchain.toml](../rust-toolchain.toml).
-Build and run from a clean, trusted checkout. The binary and library use the
-built Lean modules and Nanoda policy in that checkout. After moving it, run
-`cargo clean -p problema` and build again, because Cargo does not notice the move.
+on Linux or macOS. With elan installed, `lake build` and `problema` select the
+pinned version. Cargo selects Rust 1.100.0 from
+[rust-toolchain.toml](../rust-toolchain.toml).
 [Build switches](reference.md#build-switches) add the coverage standard or leave
-out the exporter.
+out the exporter. To work in a checkout, build the Lean library and the program
+there. To use `problema` elsewhere, [install it](../README.md#install).
 
 ```sh
 lake build
@@ -135,7 +134,47 @@ the terms with Lean, exports the theorems and their dependencies, then invokes
 the independent [Nanoda](https://github.com/ammkrn/nanoda_lib) type checker.
 The optional Lean file is written only on success and must be a new path.
 
-The [Rust API](../src/lib.rs) uses the same JSON objects as the CLI. Use
+**Lean library.** Its definitions are part of what a certificate means, so the
+program holds the sources of the library. It looks for compiled modules in this
+order:
+
+1. In the folder that the environment variable `PROBLEMA_ROOT` names, if it is
+   set. This has to be a checkout of the same version where `lake build` has run.
+2. In the checkout that the program was built in, if `lake build` has run there.
+   Only a program inside this checkout looks there, for example in
+   `target/debug`. An installed program does not. If Cargo's target folder is
+   somewhere else, set `PROBLEMA_ROOT` to the checkout.
+3. In `problema/<hash>` in your cache folder. That is `$XDG_CACHE_HOME`, or else
+   `~/Library/Caches` on macOS and `~/.cache` on Linux. The first certificate
+   builds the library there, once for each version of it. This takes some minutes
+   and about 150 MB. You can delete these folders whenever `problema` is not
+   running.
+
+A library is refused if it has other sources, or if Lake says that its modules
+were compiled from other sources. A result does not count if the library changes
+during the run. After a change to a Lean file, run `lake build` and
+`cargo build --locked` again. Do not edit a Lean file while `lake build` runs:
+Lake can then take a module that was compiled with the edited text for one that
+was compiled with the saved text. If this has happened, delete `.lake/build`
+before the next `lake build`.
+
+These modules check your certificates, and the program cannot tell a forged
+library from a real one. So nobody else should be able to write to the folder of
+the library. The same holds for Lake's own cache, because `lake build` in a
+checkout may take modules from there. `LAKE_ARTIFACT_CACHE=false lake build` does
+not, and neither does the program when it builds the library itself.
+
+**Your own Lean files.** `lake env lean` finds the library only from its own
+folder. After an install without a checkout, that is the folder in your cache.
+Give the full path of your file there:
+
+```sh
+cd ~/.cache/problema/<hash>
+lake env lean /path/to/Roots.lean
+```
+
+The [Rust API](../src/lib.rs) uses the same JSON objects as the CLI and finds
+the Lean library in the same way, also from another crate. Use
 `read` or `parse_json` at the input boundary to reject duplicate keys and
 oversized data. `generate` and `verify` return checked results. Inspect
 `refuted()` before using a result as an answer. For families, `expand`
@@ -514,7 +553,8 @@ $x^2=9$. The displayed coordinate is $y=10-x$. The minimum occurs at
 $x=-3$, so the correct displayed answer is $13$. The second input, $2$,
 is the bound for the separate universal question.
 
-Run `lake env lean examples/Compositions.lean` for [all sixty-six families](../examples/Compositions.lean).
+Run `lake env lean examples/Compositions.lean` in a [built checkout](#run) for
+[all sixty-six families](../examples/Compositions.lean).
 The [coverage rules](../standard/README.md#typed-proofs) distinguish proofs over
 these inputs from the operational limits of the JSON tools below.
 
@@ -700,12 +740,16 @@ The second command reconstructs the theorems and compares the report.
 The third verifies the family first, then generates and independently checks
 the requested concrete rows. The sample values affect only the grid. In
 template wording, a string beginning with `$` denotes an integer parameter.
-The printed parameter list gives the Lean argument order. Lean reads the
-JSON and English texts of each concrete question, but not of the template, so
-the symbolic proof reports `UNPROVED wording`.
+The printed parameter list gives the Lean argument order. As for a concrete
+question, the theorem `stated` quotes the JSON and English texts of each
+question, with the shared fields of the template filled in. It proves for all
+values of the parameters that both mean what the other theorems are about. If
+the template has `steps`, `stated` quotes the generated question, and `seeded`
+says the same of the question from which the design starts.
 
 To try an unseen value, append the following to `Splits.lean` and run
-`lake env lean Splits.lean`. Question indices start at zero.
+`lake env lean Splits.lean`. After an install, this has to run
+[in the folder of the library](#run). Question indices start at zero.
 
 ```lean
 #eval (Family3.evaluate 17).answer.value  -- some (some 18)

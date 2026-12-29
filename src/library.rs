@@ -1,0 +1,529 @@
+//! The Lean library that checks every certificate. Its definitions are part of
+//! what a certificate means, so the program holds the sources. It only uses
+//! modules compiled from them, and compiles them itself where there are none.
+use super::*;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::os::unix::fs::{MetadataExt, symlink};
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::sync::OnceLock;
+use std::{env, fs, io};
+
+// Written by build.rs: every file with its path, and one hash of them all.
+include!(concat!(env!("OUT_DIR"), "/sources.rs"));
+
+/// Where Lake puts the compiled modules.
+pub(crate) const MODULES: &str = ".lake/build/lib/lean";
+/// The folder of a build has this name until it is complete.
+const UNFINISHED: &str = "unfinished-";
+
+pub(crate) struct Library {
+    /// The folder of the Lean installation.
+    lean: PathBuf,
+    /// The folder with the sources and the compiled modules.
+    root: PathBuf,
+    /// The state of that folder when it was checked.
+    state: String,
+}
+
+impl Library {
+    /// Do some work with the folders of Lean and of the library. Somebody may
+    /// change the library at any time. So the work only counts if the library is
+    /// still as it was when it was checked.
+    pub(crate) fn with<T>(&self, work: impl FnOnce(&Path, &Path) -> Result<T>) -> Result<T> {
+        let result = work(&self.lean, &self.root);
+        ensure!(
+            state(&self.root).is_ok_and(|x| x == self.state),
+            "the Lean library in {} changed during this run. Run the command again",
+            self.root.display()
+        );
+        result
+    }
+}
+
+/// Find the library, once for the whole process. A failed build is not tried
+/// again for the next batch.
+pub(crate) fn get() -> Result<&'static Library> {
+    static LIBRARY: OnceLock<Result<Library>> = OnceLock::new();
+    let library = LIBRARY.get_or_init(find).as_ref();
+    library.map_err(|e| anyhow::anyhow!("{e:#}"))
+}
+
+/// The folder this program was built in. It may be gone.
+pub(crate) fn checkout() -> &'static Path {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+}
+
+fn find() -> Result<Library> {
+    let lean = installation()?;
+    let variable = |name| env::var_os(name).map(PathBuf::from);
+    let program = env::current_exe().unwrap_or_default();
+    let (root, remedy) = choose(
+        variable("PROBLEMA_ROOT"),
+        uses_checkout(checkout(), &program).then(checkout),
+        variable("XDG_CACHE_HOME"),
+        env::home_dir(),
+    )?;
+    if !root.exists() {
+        eprintln!(
+            "Building the Lean library of Problema in {}. This happens once and takes some minutes.",
+            root.display()
+        );
+        let build = |folder: &Path| {
+            let built = lake(&lean, folder, &["build"], io::stderr().into())?;
+            ensure!(built, "`lake build` failed");
+            fits(&lean, folder).map(drop)
+        };
+        fill(&root, build).with_context(|| format!("cannot build {}", root.display()))?;
+    }
+    let state = fits(&lean, &root).map_err(|e| {
+        let root = root.display();
+        anyhow::anyhow!("cannot use the Lean library in {root}: {e:#}. {remedy}")
+    })?;
+    Ok(Library { lean, root, state })
+}
+
+/// The folder of the pinned Lean. Elan downloads it if it is missing, so this
+/// has no time limit and shows what elan reports.
+fn installation() -> Result<PathBuf> {
+    let pinned = include_str!("../lean-toolchain").trim();
+    let version = pinned.split(":v").last().unwrap();
+    let advice = format!(
+        "Problema needs Lean {version}. Install elan (https://github.com/leanprover/elan) and put it first in PATH"
+    );
+    let output = Command::new("lean")
+        .arg("--print-prefix")
+        .env("ELAN_TOOLCHAIN", pinned)
+        .stderr(Stdio::inherit())
+        .output()
+        .with_context(|| format!("cannot start `lean`. {advice}"))?;
+    ensure!(
+        output.status.success(),
+        "`lean --print-prefix` failed. {advice}"
+    );
+    let lean = PathBuf::from(std::str::from_utf8(&output.stdout)?.trim());
+    let header = fs::read_to_string(lean.join("include/lean/version.h")).unwrap_or_default();
+    ensure!(
+        header.contains(&format!("LEAN_VERSION_STRING \"{version}\"")),
+        "`lean` belongs to {}. {advice}",
+        lean.display()
+    );
+    Ok(lean)
+}
+
+/// Whether to use the library in the checkout. Only a program inside does. An
+/// installed program must not depend on what happens there.
+fn uses_checkout(checkout: &Path, program: &Path) -> bool {
+    // The program may have been started through a link.
+    let paths = checkout
+        .canonicalize()
+        .ok()
+        .zip(program.canonicalize().ok());
+    paths.is_some_and(|(checkout, program)| program.starts_with(checkout))
+        && checkout.join(MODULES).join("Problema.olean").exists()
+}
+
+/// The folder to use, and what helps if its library does not fit.
+fn choose(
+    named: Option<PathBuf>,
+    checkout: Option<&Path>,
+    cache: Option<PathBuf>,
+    home: Option<PathBuf>,
+) -> Result<(PathBuf, &'static str)> {
+    if let Some(root) = named {
+        let root = root
+            .canonicalize()
+            .with_context(|| format!("cannot use PROBLEMA_ROOT={}", root.display()))?;
+        let remedy = "PROBLEMA_ROOT has to name a checkout of the same version. Delete `.lake/build` there and run `LAKE_ARTIFACT_CACHE=false lake build`";
+        return Ok((root, remedy));
+    }
+    if let Some(root) = checkout {
+        let remedy = "Delete `.lake/build` there, run `LAKE_ARTIFACT_CACHE=false lake build` and build this program again";
+        return Ok((root.into(), remedy));
+    }
+    let system = if cfg!(target_os = "macos") {
+        "Library/Caches"
+    } else {
+        ".cache"
+    };
+    let cache = [cache, home.map(|home| home.join(system))]
+        .into_iter()
+        .flatten()
+        .find(|folder| folder.is_absolute())
+        .context("no folder for the Lean library. Set HOME, XDG_CACHE_HOME or PROBLEMA_ROOT")?;
+    let remedy = "Delete that folder and run the command again";
+    Ok((cache.join("problema").join(HASH), remedy))
+}
+
+/// Check that a folder has the sources of this program and modules compiled
+/// from them. Return its state.
+fn fits(lean: &Path, root: &Path) -> Result<String> {
+    let state = state(root)?;
+    // Lake needs 0.3 s, so its answer is kept until a module changes.
+    let answer = root.join(".lake/build/problema");
+    if !fs::read_to_string(&answer).is_ok_and(|x| x == state) {
+        compiled(lean, root)?;
+        ensure!(self::state(root)? == state, "it changed during this check");
+        // Lake is asked every time about a folder that cannot be written.
+        let _ = fs::write(answer, &state);
+    }
+    Ok(state)
+}
+
+/// Compare the sources in a folder with those of this program. The result is
+/// another one after any change to a module.
+fn state(root: &Path) -> Result<String> {
+    let mut state = DefaultHasher::new();
+    HASH.hash(&mut state);
+    for (file, source) in SOURCES {
+        let found = fs::read(root.join(file)).with_context(|| format!("cannot read {file}"))?;
+        ensure!(
+            found == *source,
+            "{file} differs from the one this program was built with"
+        );
+        let module = root.join(MODULES).join(file).with_extension("olean");
+        let data = module.metadata().ok();
+        // A program can set the time of the last change, but not `ctime`.
+        data.map(|x| (x.len(), x.modified().ok(), x.ctime(), x.ctime_nsec()))
+            .hash(&mut state);
+    }
+    Ok(state.finish().to_string())
+}
+
+/// Check that the modules in a folder were compiled from the sources of this
+/// program. Lake can tell, but it would believe its old hashes of the modules,
+/// and another `lakefile` in that folder. So it gets a new folder without them.
+/// Lake's own records can be wrong if somebody edits a file while it builds, so
+/// the advice after a refusal is always to build from the start.
+fn compiled(lean: &Path, root: &Path) -> Result<()> {
+    let temp = linked(root)?;
+    ensure!(
+        lake(lean, temp.path(), &["build", "--no-build"], Stdio::null())?,
+        "its modules are missing or were compiled from other sources"
+    );
+    // Lake compares only what the modules were compiled from. Each trace also
+    // has the hash of the module that Lean made then.
+    for file in modules() {
+        let module = temp.path().join(MODULES).join(file);
+        let Ok(hash) = fs::read_to_string(module.with_extension("olean.hash")) else {
+            // Lake does not look at a new file that nothing imports.
+            continue;
+        };
+        let trace: V = serde_json::from_slice(&fs::read(module.with_extension("trace"))?)?;
+        ensure!(
+            trace["outputs"]["o"][0] == format!("{hash}.olean"),
+            "its module for {file} is not the one that Lake compiled"
+        );
+    }
+    Ok(())
+}
+
+/// A new folder with the sources of this program and links to the modules in
+/// another folder.
+fn linked(root: &Path) -> Result<tempfile::TempDir> {
+    let temp = tempfile::tempdir()?;
+    write(temp.path())?;
+    for file in modules() {
+        // Lake wants to see all of these.
+        for (folder, kind) in [
+            (MODULES, "olean"),
+            (MODULES, "ilean"),
+            (MODULES, "trace"),
+            (".lake/build/ir", "c"),
+        ] {
+            let part = Path::new(folder).join(file).with_extension(kind);
+            let link = temp.path().join(&part);
+            fs::create_dir_all(link.parent().unwrap())?;
+            symlink(root.join(part), link)?;
+        }
+    }
+    Ok(temp)
+}
+
+/// The sources that Lean compiles.
+fn modules() -> impl Iterator<Item = &'static str> {
+    let files = SOURCES.iter().map(|x| x.0);
+    files.filter(|x| x.ends_with(".lean"))
+}
+
+/// Run Lake in a folder and tell whether it succeeds. These settings of a user
+/// would bring in modules from Lake's own cache or from another Lean.
+fn lake(lean: &Path, root: &Path, args: &[&str], output: Stdio) -> Result<bool> {
+    let lake = lean.join("bin/lake");
+    let status = Command::new(&lake)
+        .args(args)
+        .current_dir(root)
+        .env("LAKE_ARTIFACT_CACHE", "false")
+        .env_remove("LAKE_OVERRIDE_LEAN")
+        .env_remove("LEAN_GITHASH")
+        .stdout(output)
+        .status()
+        .with_context(|| format!("cannot start {}", lake.display()))?;
+    Ok(status.success())
+}
+
+/// Build the library under another name and rename it when it is complete. So
+/// no process ever sees a part of it, and an interrupted build is not used.
+fn fill(root: &Path, build: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
+    let cache = root.parent().unwrap();
+    fs::create_dir_all(cache)?;
+    // One process builds and the others wait. The lock ends with its process.
+    let lock = fs::File::create(cache.join("lock"))?;
+    lock.lock()?;
+    if root.exists() {
+        return Ok(());
+    }
+    for entry in fs::read_dir(cache)? {
+        let entry = entry?;
+        if entry.file_name().to_string_lossy().starts_with(UNFINISHED) {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
+    let temp = tempfile::Builder::new()
+        .prefix(UNFINISHED)
+        .tempdir_in(cache)?;
+    write(temp.path())?;
+    build(temp.path())?;
+    Ok(fs::rename(temp.path(), root)?)
+}
+
+fn write(root: &Path) -> Result<()> {
+    for (file, source) in SOURCES {
+        let path = root.join(file);
+        fs::create_dir_all(path.parent().unwrap())?;
+        fs::write(path, source)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[allow(dead_code)]
+#[path = "../build.rs"]
+mod build;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    fn refusal(root: &Path) -> String {
+        format!("{:#}", fits(&get().unwrap().lean, root).unwrap_err())
+    }
+
+    #[test]
+    fn folders_are_tried_in_order() -> Result<()> {
+        let choice = |named: Option<&Path>, checkout, cache: Option<&Path>, home: Option<&Path>| {
+            let [named, cache, home] = [named, cache, home].map(|x| x.map(PathBuf::from));
+            choose(named, checkout, cache, home).map(|x| x.0)
+        };
+        let temp = tempfile::tempdir()?;
+        let named = temp.path().canonicalize()?;
+        let [checkout, cache, home] = ["/checkout", "/cache", "/home"].map(|x| Some(Path::new(x)));
+        assert_eq!(choice(Some(&named), checkout, cache, home)?, named);
+        assert_eq!(choice(None, checkout, cache, home)?, checkout.unwrap());
+        let cached = |folder| Path::new(folder).join("problema").join(HASH);
+        assert_eq!(choice(None, None, cache, home)?, cached("/cache"));
+        let system = if cfg!(target_os = "macos") {
+            "/home/Library/Caches"
+        } else {
+            "/home/.cache"
+        };
+        assert_eq!(choice(None, None, None, home)?, cached(system));
+        // A relative path would mean another folder in every working directory.
+        let relative = Some(Path::new("cache"));
+        assert_eq!(choice(None, None, relative, home)?, cached(system));
+        assert!(choice(None, None, relative, None).is_err());
+        // A named folder is never passed over.
+        let missing = named.join("missing");
+        let error = choice(Some(&missing), checkout, cache, home).unwrap_err();
+        assert!(error.to_string().contains(missing.to_str().unwrap()));
+        Ok(())
+    }
+
+    #[test]
+    fn only_a_program_inside_uses_the_checkout() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let [checkout, bin] = ["checkout", "bin"].map(|x| temp.path().join(x));
+        let modules = checkout.join(MODULES);
+        for folder in [&modules, &bin] {
+            fs::create_dir_all(folder)?;
+        }
+        let [inside, installed, link] = [
+            checkout.join("problema"),
+            bin.join("problema"),
+            bin.join("link"),
+        ];
+        fs::write(&inside, "")?;
+        fs::write(&installed, "")?;
+        symlink(&inside, &link)?;
+        assert!(!uses_checkout(&checkout, &inside));
+        fs::write(modules.join("Problema.olean"), "")?;
+        assert!(uses_checkout(&checkout, &inside));
+        assert!(uses_checkout(&checkout, &link));
+        assert!(!uses_checkout(&checkout, &installed));
+        Ok(())
+    }
+
+    #[test]
+    fn unbuilt_and_changed_sources_are_refused() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        write(temp.path())?;
+        assert!(refusal(temp.path()).contains("modules are missing"));
+        for file in ["Problema/Core.lean", "nanoda.json"] {
+            let path = temp.path().join(file);
+            let source = fs::read(&path)?;
+            fs::write(&path, "changed")?;
+            assert!(refusal(temp.path()).starts_with(&format!("{file} differs")));
+            fs::remove_file(&path)?;
+            assert!(refusal(temp.path()).starts_with(&format!("cannot read {file}")));
+            fs::write(&path, source)?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn modules_from_other_sources_are_refused() -> Result<()> {
+        let library = get()?;
+        // With links, this test never writes into the library in use.
+        let temp = linked(&library.root)?;
+        let folder = temp.path().join(MODULES);
+        // Lake prefers this file to `lakefile.toml`, and it has nothing to compile.
+        let lakefile = "import Lake\nopen Lake DSL\npackage problema\n";
+        fs::write(temp.path().join("lakefile.lean"), lakefile)?;
+        fits(&library.lean, temp.path())?;
+        let replace = |files: &[(&str, &[u8])]| -> Result<()> {
+            let _ = fs::remove_file(temp.path().join(".lake/build/problema"));
+            let links = files.iter().map(|x| fs::read_link(folder.join(x.0)));
+            let links = links.collect::<io::Result<Vec<_>>>()?;
+            for (file, content) in files {
+                fs::remove_file(folder.join(file))?;
+                fs::write(folder.join(file), content)?;
+            }
+            let message = refusal(temp.path());
+            assert!(message.contains("its module"), "{message}");
+            for ((file, _), link) in files.iter().zip(links) {
+                fs::remove_file(folder.join(file))?;
+                symlink(link, folder.join(file))?;
+            }
+            Ok(())
+        };
+        let module = fs::read(folder.join("Problema/Core.olean"))?;
+        let trace = fs::read(folder.join("Problema/Core.trace"))?;
+        // Compiled from another source, as after a forgotten `lake build`.
+        replace(&[
+            ("Problema/Family.olean", &module),
+            ("Problema/Family.trace", &trace),
+        ])?;
+        // Another module or a part of one. Nothing imports `Problema`.
+        replace(&[("Problema/Family.olean", &module)])?;
+        replace(&[("Problema.olean", &module)])?;
+        replace(&[("Problema/Core.olean", &module[..module.len() / 2])])?;
+        // After `lake build --rehash`, other modules rely on the wrong one. Only
+        // the hash in its own trace still differs.
+        let trace = fs::read_to_string(folder.join("Problema/Family.trace"))?;
+        let trace = trace.replace(".olean\"", "0.olean\"");
+        replace(&[("Problema/Family.trace", trace.as_bytes())])?;
+        fits(&library.lean, temp.path()).map(drop)
+    }
+
+    #[test]
+    fn work_with_a_library_that_changes_does_not_count() -> Result<()> {
+        let library = get()?;
+        let temp = linked(&library.root)?;
+        let module = temp.path().join(MODULES).join("Problema/Family.olean");
+        let source = fs::read_link(&module)?;
+        fs::remove_file(&module)?;
+        fs::copy(source, &module)?;
+        let library = Library {
+            lean: library.lean.clone(),
+            root: temp.path().into(),
+            state: fits(&library.lean, temp.path())?,
+        };
+        library.with(|_, _| Ok(()))?;
+        // This leaves the length and the time of the last change as they were.
+        let change = || -> Result<()> {
+            let file = fs::File::open(&module)?;
+            Ok(file.set_modified(file.metadata()?.modified()?)?)
+        };
+        let refused = |result: Result<()>| {
+            let message = result.unwrap_err().to_string();
+            assert!(message.contains("changed during this run"), "{message}");
+        };
+        refused(library.with(|_, _| change()));
+        // It also explains why the work has failed.
+        refused(library.with(|_, _| bail!("lean failed")));
+        Ok(())
+    }
+
+    #[test]
+    fn a_library_that_changes_during_the_check_is_refused() -> Result<()> {
+        let library = get()?;
+        let temp = linked(&library.root)?;
+        let module = temp.path().join(MODULES).join("Problema/Family.olean");
+        // This Lake puts a copy in place of a module before it looks. A shell
+        // writes it, because no thread here may have an open program.
+        let lean = tempfile::tempdir()?;
+        let script = r#"#!/bin/sh
+            cp "$MODULE" "$MODULE.copy" && mv "$MODULE.copy" "$MODULE"
+            exec "$LAKE" "$@""#;
+        let script = script
+            .replace("$MODULE", module.to_str().unwrap())
+            .replace("$LAKE", library.lean.join("bin/lake").to_str().unwrap());
+        let write =
+            r#"mkdir "$0/bin" && printf "%s" "$1" > "$0/bin/lake" && chmod +x "$0/bin/lake""#;
+        let shell = Command::new("sh")
+            .args(["-c", write])
+            .args([lean.path().as_os_str(), script.as_ref()])
+            .status()?;
+        assert!(shell.success());
+        let message = fits(lean.path(), temp.path()).unwrap_err().to_string();
+        assert!(message.contains("changed during this check"), "{message}");
+        // Nothing was recorded, and the same library fits when it stays the same.
+        assert!(!temp.path().join(".lake/build/problema").exists());
+        fits(&library.lean, temp.path()).map(drop)
+    }
+
+    #[test]
+    fn hidden_files_are_no_sources() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let source = temp.path().join("Core.lean");
+        fs::write(&source, "")?;
+        // With such a link, Emacs shows that it has the file open.
+        symlink("user@host", temp.path().join(".#Core.lean"))?;
+        let mut files = vec![];
+        build::modules(temp.path(), &mut files);
+        assert_eq!(files, [source]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_part_of_a_library_is_never_used() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let cache = temp.path().join("problema");
+        let root = cache.join(HASH);
+        assert!(fill(&root, |_| bail!("stopped")).is_err());
+        assert!(!root.exists());
+        // An interrupted build leaves its folder.
+        fs::create_dir_all(cache.join(UNFINISHED.to_owned() + "1/.lake"))?;
+        let builds = AtomicUsize::new(0);
+        let build = |folder: &Path| {
+            assert!(!root.exists() && folder.join("Problema/Core.lean").exists());
+            builds.fetch_add(1, Ordering::Relaxed);
+            std::thread::sleep(Duration::from_millis(50));
+            Ok(fs::write(folder.join("complete"), "")?)
+        };
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    fill(&root, build).unwrap();
+                    assert!(root.join("complete").exists());
+                });
+            }
+        });
+        assert_eq!(builds.into_inner(), 1);
+        // Only the library and the lock stay.
+        assert_eq!(fs::read_dir(cache)?.count(), 2);
+        Ok(())
+    }
+}

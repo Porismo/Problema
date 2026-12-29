@@ -8,6 +8,15 @@ What changed, newest first. Dates are those of the merge.
 
 ### 2026-12-29
 
+- `family --symbolic` proves its wording too. For each question, the theorem `stated`
+  quotes the JSON and English texts and proves that they mean what the rest of the
+  proof is about, for every value of the parameters. In a design it quotes the
+  generated question, and `seeded` the one from which the design starts. Until now
+  only Rust had read these texts, and the command said `UNPROVED wording`. Reports
+  have the new theorems, so make those that you replay with `--check` again. This
+  includes reports of `relate` about designs. A few templates close to the limits
+  of 64 KiB and 90 seconds no longer fit, above all if a parameter has a name with
+  letters beyond ASCII.
 - The Lean library has one [general language](docs/specification.md#the-general-language)
   for questions with named unknowns. Domains, rules, costs and claims are
   expressions with exact numbers, truth values and labels. A question about other
@@ -39,9 +48,23 @@ What changed, newest first. Dates are those of the merge.
     quantifier binds, a list of the wrong length, a coordinate, outcome or predictor
     that does not exist, a root of multiplicity 0, a division in a ring that is no
     field, a functional identity over an infinite ring, and an `evolution` system
-    that names something twice or needs a derivative of the order that it defines.
+    that names something twice, uses other characters than letters and digits in a
+    name or needs a derivative of the order that it defines.
     Only the limits on sizes belong to the commands alone. They include the smallest
     sizes, such as one equation or two axes.
+- `problema` works without the checkout it was built in, and
+  [`cargo install`](README.md#install) is enough to install it. Until now it
+  stopped working when the checkout was moved or deleted.
+  - The program holds the sources of its [Lean library](docs/guide.md#run). An
+    installed program builds the library in your cache folder for its first
+    certificate. That takes some minutes, once for each version of the library.
+    A program inside a checkout uses what `lake build` has put there.
+    `PROBLEMA_ROOT` can name a built checkout to use instead.
+  - A library is refused if Lake says that it was compiled from other sources, and
+    a result does not count if the library changes during the run. After a change to
+    a Lean file, both `lake build` and `cargo build` have to run. Until now a
+    forgotten `lake build` went unnoticed.
+  - After moving a checkout, `cargo clean -p problema` is no longer needed.
 - A cost can have any type with a total order, such as the rational numbers. Until
   now it had to be an integer. Questions about exact results are now minimized
   and maximized by the numbers themselves. A maximum needs no negation, and

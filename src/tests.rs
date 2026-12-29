@@ -1005,9 +1005,11 @@ fn universal_evaluators_outside_the_sample_grids() -> Result<()> {
         let report = family::prove(&f, None, Some(&path))?;
         assert_eq!(report["parameters"], j!(sorted(&f["parameters"])?));
         let targets = &report["provenance"]["axioms"];
-        assert_eq!(obj(targets)?.len(), if name == "split" { 40 } else { 41 });
+        assert_eq!(obj(targets)?.len(), if name == "split" { 48 } else { 49 });
         for i in 0..8 {
-            for goal in ["faithful", "coverage", "resolved", "verified", "covered"] {
+            for goal in [
+                "faithful", "stated", "coverage", "resolved", "verified", "covered",
+            ] {
                 assert!(has(targets, &format!("Family{i}.{goal}")));
             }
         }

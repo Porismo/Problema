@@ -7,9 +7,6 @@ use std::time::Duration;
 use wait_timeout::ChildExt;
 
 pub(crate) const HEADER: &str = "import Problema\nopen Problema\nset_option autoImplicit false\n";
-pub(crate) fn root() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-}
 
 // Files keep the subprocess pipes from deadlocking during large proof exports.
 fn run(cmd: &mut Command, input: &[u8]) -> Result<Vec<u8>> {
@@ -19,7 +16,6 @@ fn run(cmd: &mut Command, input: &[u8]) -> Result<Vec<u8>> {
     let mut stdout = tempfile::tempfile()?;
     let mut stderr = tempfile::tempfile()?;
     let mut child = cmd
-        .current_dir(root())
         .stdin(stdin)
         .stdout(stdout.try_clone()?)
         .stderr(stderr.try_clone()?)
@@ -106,6 +102,17 @@ fn release(
     extra: Option<&Path>,
     source: Option<&str>,
 ) -> Result<V> {
+    library::get()?.with(|lean, root| replay(lean, root, module, targets, extra, source))
+}
+
+fn replay(
+    lean: &Path,
+    root: &Path,
+    module: &str,
+    targets: &[String],
+    extra: Option<&Path>,
+    source: Option<&str>,
+) -> Result<V> {
     let set: Set<_> = targets.iter().map(String::as_str).collect();
     ensure!(
         !set.is_empty() && set.len() == targets.len(),
@@ -118,13 +125,15 @@ fn release(
             .all(|s| s.split('.').all(identifier)),
         "invalid proof name"
     );
-    let prefix = run(Command::new("lean").arg("--print-prefix"), &[])?;
-    let tools = Path::new(std::str::from_utf8(&prefix)?.trim()).join("bin");
-    let base = root().join(".lake/build/lib/lean");
-    let path = std::env::join_paths(extra.into_iter().chain([base.as_path()]))?;
+    // Lean's own modules come first, so no other folder can replace one.
+    let own = lean.join("lib/lean");
+    let base = root.join(library::MODULES);
+    let path = std::env::join_paths([Some(own.as_path()), extra, Some(&base)].iter().flatten())?;
     let tool = |name: &str| {
-        let mut cmd = Command::new(tools.join(name));
-        cmd.env("LEAN_PATH", &path);
+        let mut cmd = Command::new(lean.join("bin").join(name));
+        // The exporter would ask the first `lean` in PATH for its folder.
+        cmd.env("LEAN_SYSROOT", lean);
+        cmd.env("LEAN_PATH", &path).current_dir(root);
         cmd
     };
     let names = targets
