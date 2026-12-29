@@ -130,18 +130,23 @@ def rotationsEquation : Data → Option (Option Rotation.Equation)
   | e!["eq", l, r] => do some (Rotation.equation (← wave l) (← wave r))
   | _ => none
 
-/-- With equal or opposite rates an equation can hold on a whole interval. -/
-def sameRates (e : Rotation.Equation) : Bool :=
-  decide (e.lhs.rate = e.rhs.rate) || decide (e.lhs.rate = -e.rhs.rate)
+/-- How often a wave repeats in one turn. -/
+def rate : Data → Option Int
+  | .list (.cons _ (.cons k _)) => int k
+  | _ => none
 
-/-- The first equation has to limit the solutions to single points. -/
+/-- With equal or opposite rates an equation can hold on a whole interval. The rates of the
+first equation are integers of different size, so its solutions are single points. -/
+def anchored : Data → Option Unit
+  | e!["eq", l, r] => do if (← rate l).natAbs = (← rate r).natAbs then none else some ()
+  | _ => none
+
 def rotations : Items → Option Values
   | i![i, e | es] => do
     let (left, right, l, r) ← window i
-    let first ← rotationsEquation e
-    let rest ← each rotationsEquation es
-    if first.any sameRates then none
-    else some (Rotation.reading (Rotation.problem left right l r first rest))
+    let _ ← anchored e
+    some (Rotation.reading (Rotation.problem left right l r (← rotationsEquation e)
+      (← each rotationsEquation es)))
   | _ => none
 
 /-! ### Solids made of boxes -/
