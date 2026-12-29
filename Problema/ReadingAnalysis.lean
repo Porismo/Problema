@@ -388,16 +388,14 @@ def regions : Items → Option Values
 
 /-! ### Integers with quantifiers -/
 
-/-- The number of a quantifier, counted outwards. It stands inside `d` of them. -/
-def quantifier (d : Nat) (k : Data) : Option Nat := (nat k).filter (· < d)
-
+/-- A term inside `d` quantifiers, which are counted outwards. -/
 def projectionsTerm (d : Nat) : Data → Option (Option IntProjection.Term)
   | e!["axis"] => some (IntProjection.term none (some 1) (some 0))
   | e!["affine", a, b] => do some (IntProjection.term none (← fraction a) (← fraction b))
   | e!["offset", k, a, b] => do
-    some (IntProjection.term (some (← quantifier d k)) (← fraction a) (← fraction b))
+    some (IntProjection.term (some (← below d k)) (← fraction a) (← fraction b))
   | e!["bound", k] => do
-    some (IntProjection.term (some (← quantifier d k)) (some 0) (some 0))
+    some (IntProjection.term (some (← below d k)) (some 0) (some 0))
   | x => do some (IntProjection.term none (some 0) (← fraction x))
 
 def comparison (t : Fraction.Test) (d : Nat) (a b : Data) :

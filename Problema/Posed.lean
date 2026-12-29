@@ -356,11 +356,11 @@ theorem topic_eq {library : List Family} (listed : ∀ F ∈ library, F ∈ Libr
 /-! ### What a check gives -/
 
 /-- Whether the calculation understands a question. It searches nothing to find out. -/
-def known (library : List Solver) (samples : List Env) (q : Statement) : Bool :=
+noncomputable def known (library : Tools) (samples : List Env) (q : Statement) : Bool :=
   (check library samples q none none []).isSome
 
 section
-variable {library : List Solver} {samples : List Env} {q : Statement}
+variable {library : Tools} {samples : List Env} {q : Statement}
 
 theorem known_means (h : known library samples q = true) : (meaning (families library) q).isSome := by
   obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp h
@@ -422,24 +422,19 @@ theorem incorrect {a : Answer q.request}
   obtain ⟨v, hv, claims⟩ := settled (k := k) h
   exact fun c => nomatch (claims.2.2 _ rfl _ hv).mp c
 
-theorem Posed.read {json text : String} (k : known library samples q = true) {places : List Nat}
-    (listed : families library = Library.pick places) (json_question : Json.question json = some q)
-    (text_legible : legible (codes text) = true) (text_question : Phrase.read text = some q) :
-    Posed json text (sense k) := by
-  have means := topic_eq (listed ▸ Library.pick_all places) (sense_eq k)
-  refine ⟨q, json_question, ?_, by rw [whole, means]⟩
-  rw [english, ite_eq_left text_legible, apart text_question, text_question]
-  simp only [Option.filter, means, Option.isSome_some, ite_eq_left]
-
-/-- The JSON text is what the writer prints for the data, so the reader finds it. -/
+/-- The JSON text is what the writer prints for the data, so the reader finds it. The names and
+labels of a question are short and ASCII. -/
 theorem Posed.intro {json text : String} (k : known library samples q = true) {places : List Nat}
     (listed : families library = Library.pick places)
     (data : Data) (json_text : json = String.ofList (Print.json false data []))
     (json_plain : Print.ascii data = true) (json_question : Statement.ofJson data = some q)
     (text_legible : legible (codes text) = true) (text_question : Phrase.read text = some q) :
-    Posed json text (sense k) :=
-  .read k listed (by rw [Json.question, Print.read_json json_text json_plain]; exact json_question)
-    text_legible text_question
+    Posed json text (sense k) := by
+  have means := topic_eq (listed ▸ Library.pick_all places) (sense_eq k)
+  refine ⟨q, ?_, ?_, by rw [whole, means]⟩
+  · rw [Json.question, Print.read_json json_text json_plain]; exact json_question
+  · rw [english, ite_eq_left text_legible, apart text_question, text_question]
+    simp only [Option.filter, means, Option.isSome_some, ite_eq_left]
 
 end
 
@@ -455,17 +450,20 @@ structure Sight where
   claim : Bool
   deriving DecidableEq
 
-/-- What a request adds to the view of a row. -/
-def view (library : List Solver) (scope : Bool) (rule : Fun) (x : Env) : Request → Option Sight
-  | .min c | .max c => (price library c).map fun c =>
-    ⟨scope, yes (rule x) && (c x).isSome, c x, false⟩
-  | .prove c => (run library c).map fun c => ⟨scope, yes (rule x), none, yes (c x)⟩
-  | _ => some ⟨scope, yes (rule x), none, false⟩
+/-- What a request adds to the view of a row. There is no view if something in it is not settled. -/
+noncomputable def view (library : Tools) (scope rule : Bool) (x : Env) :
+    Request → Option Sight
+  | .min c | .max c => (price library c).bind fun c => (c.cost.at x).map fun c =>
+    ⟨scope, rule && c.isSome, c, false⟩
+  | .prove c => (run library c).bind fun c => (c.value.at x).map fun c =>
+    ⟨scope, rule, none, yes c⟩
+  | _ => some ⟨scope, rule, none, false⟩
 
-def sight (library : List Solver) (q : Statement) (x : Env) : Option Sight :=
+noncomputable def sight (library : Tools) (q : Statement) (x : Env) : Option Sight :=
   match q.scope with
   | .named ds => (fits library ds).bind fun row => (run library q.rule).bind fun f =>
-    view library (row x x) f x q.request
+    (row x x).bind fun scope => (f.value.at x).bind fun rule =>
+      view library scope (yes rule) x q.request
   | _ => none
 
 /-- A view shows what the meaning says about the row. -/
@@ -483,29 +481,35 @@ theorem Sight.Shows.feasible {A : Type} {s : Sight} {m : Meaning Env A} {x : Env
   · next e => rw [e]; exact b
   · next e => rw [e]; exact ⟨a, b⟩
 
-theorem view_correct {library : List Solver} {row : Env → Prop} {scope : Bool} {rule : Fun}
+theorem view_correct {library : Tools} {row : Env → Prop} {scope : Bool} {rule : Fun}
     {x : Env} (e : row x ↔ scope = true) : (a : Request) → {m : Meaning Env (Reply a)} →
       {s : Sight} →
     request (families library) row (fun x => rule x = some (.bit true)) a = some m →
-    view library scope rule x a = some s → s.Shows m x
+    view library scope (yes (rule x)) x a = some s → s.Shows m x
   | .one, _, _, h, k | .unique, _, _, h, k | .all, _, _, h, k | .count, _, _, h, k
   | .classify, _, _, h, k => by
     cases h; cases k
     exact ⟨e, yes_iff.symm, nofun, by simp [Question.asserts]⟩
   | .min c, _, _, h, k | .max c, _, _, h, k => by
-    obtain ⟨c, hc, rfl⟩ := Option.map_eq_some_iff.mp k
-    rw [request, (price_correct hc).1] at h
+    obtain ⟨p, hp, k⟩ := Option.bind_eq_some_iff.mp k
+    obtain ⟨v, hv, rfl⟩ := Option.map_eq_some_iff.mp k
+    obtain ⟨c, hc, right⟩ := price_correct hp
+    rw [request, hc] at h
     cases h
+    cases right.cost.at hv
     refine ⟨e, by simp only [Bool.and_eq_true, yes_iff], ?_, by simp [Question.asserts]⟩
     intro v hv
     exact heq_of_eq (congrArg (Option.getD · []) hv)
   | .prove c, _, _, h, k => by
-    obtain ⟨c, hc, rfl⟩ := Option.map_eq_some_iff.mp k
-    rw [request, run_correct _ hc] at h
+    obtain ⟨l, hl, k⟩ := Option.bind_eq_some_iff.mp k
+    obtain ⟨v, hv, rfl⟩ := Option.map_eq_some_iff.mp k
+    obtain ⟨c, hc, right⟩ := run_correct _ hl
+    rw [request, hc] at h
     cases h
+    cases right.at hv
     exact ⟨e, yes_iff.symm, nofun, yes_iff.symm⟩
 
-theorem sight_correct {library : List Solver} {samples : List Env} {q : Statement}
+theorem sight_correct {library : Tools} {samples : List Env} {q : Statement}
     (k : known library samples q = true)
     {x : Env} {s : Sight} (h : sight library q x = some s) : s.Shows (sense k) x := by
   have e := sense_eq k
@@ -516,11 +520,15 @@ theorem sight_correct {library : List Solver} {samples : List Env} {q : Statemen
   · next ds hs =>
     simp only [hs] at e
     obtain ⟨row, hrow, h⟩ := Option.bind_eq_some_iff.mp h
-    obtain ⟨f, hf, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨l, hl, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨scope, hx, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨rule, hr, h⟩ := Option.bind_eq_some_iff.mp h
     obtain ⟨D, hD, same⟩ := fits_correct ds hrow
+    obtain ⟨f, hf, right⟩ := run_correct _ hl
+    cases right.at hr
     split at e
-    · rw [hD, Option.bind_some, run_correct _ hf, Option.bind_some] at e
-      exact view_correct (row := fun x => D x x) (same x x) _ e h
+    · rw [hD, Option.bind_some, hf, Option.bind_some] at e
+      exact view_correct (row := fun x => D x x) (same x x _ hx) _ e h
     · contradiction
   · contradiction
 
@@ -567,13 +575,10 @@ elab "posed " sensible:ident : tactic => liftMetaTactic fun goal => goal.withCon
       (mkApp2 (mkConst ``Option.some [.ofNat (level - 1)]) type value)
   let found := some' 1 (mkConst ``Statement) q
   let yes := same 1 (mkConst ``Bool) (toExpr true)
-  let start := #[library, samples, q, json, text, known, toExpr places,
-    same 1 (mkApp (mkConst ``List [0]) (mkConst ``Family)) (mkApp (mkConst ``families) library)]
-  if Quote.plain j then
-    goal.assign <| mkAppN (mkConst ``Posed.intro) <| start ++ #[data.expr,
-      same 1 (mkConst ``String) json, yes, found, yes, found]
-  else
-    goal.assign <| mkAppN (mkConst ``Posed.read) <| start ++ #[found, yes, found]
+  goal.assign <| mkAppN (mkConst ``Posed.intro) #[library, samples, q, json, text, known,
+    toExpr places,
+    same 1 (mkApp (mkConst ``List [0]) (mkConst ``Family)) (mkApp (mkConst ``families) library),
+    data.expr, same 1 (mkConst ``String) json, yes, found, yes, found]
   return []
 
 end Problema.General

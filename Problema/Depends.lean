@@ -15,6 +15,16 @@ theorem of_lookup {α β : Type} [BEq α] [LawfulBEq α] {k : α} {v : β} :
     · next e => cases h; exact eq_of_beq e ▸ .head _
     · exact .tail _ (of_lookup h)
 
+theorem lookup_pair {α β : Type} {R : α → β → Prop} : (l : List (Nat × α)) → (m : List (Nat × β)) →
+    l.map Prod.fst = m.map Prod.fst → (∀ p ∈ l.zip m, R p.1.2 p.2.2) → {w : Nat} → {a : α} →
+    l.lookup w = some a → ∃ b, m.lookup w = some b ∧ R a b
+  | (n, a) :: l, (k, b) :: m, h, all, w, c, e => by
+    obtain ⟨rfl, h'⟩ := List.cons.inj h
+    dsimp only [List.lookup] at e ⊢
+    cases hw : w == n with
+    | true => rw [hw] at e; cases e; exact ⟨b, rfl, all _ (.head _)⟩
+    | false => rw [hw] at e; exact lookup_pair l m h' (fun p hp => all p (.tail _ hp)) e
+
 theorem values_agree {a b : Env} : (fs : List Fun) → (∀ f ∈ fs, f a = f b) →
     values fs a = values fs b
   | [], _ => rfl

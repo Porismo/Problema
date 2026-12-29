@@ -58,7 +58,7 @@ structure Choice where
 def Part.Sound (p : Part) : Prop := ∀ a b, Agree p.names a b → p.value a = p.value b
 
 structure Choice.Sound (c : Choice) : Prop where
-  depends : ∀ a b, Agree c.names a b → c.values a = c.values b
+  depends : ∀ a b, Agree c.names a b → ∀ v, v ∈ c.values a ↔ v ∈ c.values b
   once : ∀ r, (c.values r).Nodup
 
 /-- Every name has one of its values and every condition is true. -/
@@ -157,7 +157,7 @@ theorem Holds.agree {cs : List Choice} {ps : List Part} (hc : ∀ c ∈ cs, c.So
     Holds cs ps b :=
   ⟨fun c m => by
     obtain ⟨v, hv, hd⟩ := ha.1 c m
-    exact ⟨v, h _ ▸ hv, (hc c m).depends a b (fun n _ => h n) ▸ hd⟩,
+    exact ⟨v, h _ ▸ hv, ((hc c m).depends a b (fun n _ => h n) v).mp hd⟩,
    fun p m => (hp p m a b fun n _ => h n) ▸ ha.2 p m⟩
 
 /-- One step of a walk: the choice and the tests that it decides, then the rest. -/
@@ -186,7 +186,7 @@ theorem holds_step {cs : List Choice} {ps : List Part} (hc : ∀ c ∈ cs, c.Sou
     · intro h
       obtain ⟨d, hd, e⟩ := List.mem_map.mp (hz _ h)
       simp [e] at hd
-  have hd : c.values (z ++ (c.name, v) :: r) = c.values r := by
+  have hd : ∀ w, w ∈ c.values (z ++ (c.name, v) :: r) ↔ w ∈ c.values r := by
     have := agree_of_ready rc (r := r) hz'
     rw [List.append_assoc] at this
     exact (hc c m).depends _ _ this
@@ -198,7 +198,7 @@ theorem holds_step {cs : List Choice} {ps : List Part} (hc : ∀ c ∈ cs, c.Sou
     refine ⟨?_, ?_, ?_, ?_⟩
     · obtain ⟨w, hw, hv⟩ := h.1 c m
       cases hl.symm.trans hw
-      exact hd ▸ hv
+      exact (hd v).mp hv
     · intro p hm
       have := List.mem_filter.mp hm
       exact ht p this.1 this.2 ▸ h.2 p this.1
@@ -209,7 +209,7 @@ theorem holds_step {cs : List Choice} {ps : List Part} (hc : ∀ c ∈ cs, c.Sou
     · by_cases e : d.name = c.name
       · have : d = c := eq_of_name nd hm m e
         subst this
-        exact ⟨v, hl, hd ▸ h1⟩
+        exact ⟨v, hl, (hd v).mpr h1⟩
       · exact h3 d (List.mem_filter.mpr ⟨hm, by simpa using e⟩)
     · by_cases e : ready ((cs.filter fun d => d.name != c.name).map Choice.name) p.names = true
       · exact ht p hm e ▸ h2 p (List.mem_filter.mpr ⟨hm, e⟩)
@@ -303,10 +303,13 @@ theorem walk_once : (n : Nat) → (cs : List Choice) → (ps : List Part) → {s
 
 /-! ### Rows -/
 
-/-- Every name in order, with one of its values. -/
-def Row : List Choice → Env → Env → Prop
+/-- Every name in order, with one of the values that it can have. -/
+def Row : List (Nat × (Env → Value → Prop)) → Env → Env → Prop
   | [], _, x => x = []
-  | c :: cs, r, x => ∃ v y, x = (c.name, v) :: y ∧ v ∈ c.values r ∧ Row cs r y
+  | (n, D) :: ds, r, x => ∃ v y, x = (n, v) :: y ∧ D r v ∧ Row ds r y
+
+/-- A name and the values that it can have. -/
+def Choice.domain (c : Choice) : Nat × (Env → Value → Prop) := (c.name, fun r v => v ∈ c.values r)
 
 /-- The names with their values, in order. -/
 def arrange : List Nat → Env → Env
@@ -316,14 +319,14 @@ def arrange : List Nat → Env → Env
     | some v => (n, v) :: arrange ns y
     | none => arrange ns y
 
-theorem row_iff : {cs : List Choice} → (cs.map Choice.name).Nodup → {r x : Env} →
-    (Row cs r x ↔ named x = cs.map Choice.name ∧
-      ∀ c ∈ cs, ∃ v, x.lookup c.name = some v ∧ v ∈ c.values r)
+theorem row_iff : {ds : List (Nat × (Env → Value → Prop))} → (ds.map Prod.fst).Nodup →
+    {r x : Env} → (Row ds r x ↔ named x = ds.map Prod.fst ∧
+      ∀ d ∈ ds, ∃ v, x.lookup d.1 = some v ∧ d.2 r v)
   | [], _, r, x => by simp [Row, named]
-  | c :: cs, nd, r, x => by
+  | (n, D) :: ds, nd, r, x => by
     have nd := List.nodup_cons.mp nd
-    have ne : ∀ d ∈ cs, (d.name == c.name) = false := fun d hd =>
-      beq_false_of_ne fun e => nd.1 (e ▸ List.mem_map_of_mem hd)
+    have ne : ∀ d ∈ ds, (d.1 == n) = false := fun d hd =>
+      beq_false_of_ne fun e => nd.1 (List.mem_map.mpr ⟨d, hd, e⟩)
     rw [Row]
     constructor
     · rintro ⟨v, y, rfl, hv, hy⟩
@@ -337,12 +340,16 @@ theorem row_iff : {cs : List Choice} → (cs.map Choice.name).Nodup → {r x : E
       match x, names with
       | (m, v) :: y, names =>
         obtain ⟨rfl, names'⟩ := List.cons.inj names
-        obtain ⟨w, hw, hv⟩ := all c (.head _)
+        obtain ⟨w, hw, hv⟩ := all _ (.head _)
         rw [List.lookup, beq_self_eq_true] at hw
         cases hw
         refine ⟨v, y, rfl, hv, (row_iff nd.2).mpr ⟨names', fun d hd => ?_⟩⟩
         have := all d (.tail _ hd)
         rwa [List.lookup, ne d hd] at this
+
+theorem domain_names (cs : List Choice) :
+    (cs.map Choice.domain).map Prod.fst = cs.map Choice.name := by
+  rw [List.map_map]; rfl
 
 theorem lookup_arrange (y : Env) (m : Nat) : (ns : List Nat) →
     (arrange ns y).lookup m = if m ∈ ns then y.lookup m else none
@@ -394,10 +401,10 @@ structure Listed (ns : List Nat) (s : Env → Prop) (r : Env) (ys : List Env) : 
 theorem walk_listed {cs : List Choice} {ps : List Part} {ss : List Step}
     (h : plan cs.length cs ps = some ss) (hc : ∀ c ∈ cs, c.Sound) (hp : ∀ p ∈ ps, p.Sound)
     (nd : (cs.map Choice.name).Nodup) (r : Env) :
-    Listed (cs.map Choice.name)
-      (fun x => Row cs (x ++ r) x ∧ ∀ p ∈ ps, p.value (x ++ r) = some (.bit true)) r (walk ss r) :=
-        by
+    Listed (cs.map Choice.name) (fun x => Row (cs.map Choice.domain) (x ++ r) x ∧
+      ∀ p ∈ ps, p.value (x ++ r) = some (.bit true)) r (walk ss r) := by
   let ns := cs.map Choice.name
+  have nd' := domain_names cs ▸ nd
   have names := plan_names _ _ _ h
   have mem := mem_walk _ _ _ h hc hp nd r
   have value : ∀ y ∈ walk ss r, ∀ n ∈ ns, ∃ v, y.lookup n = some v := by
@@ -427,13 +434,16 @@ theorem walk_listed {cs : List Choice} {ps : List Part} {ss : List Step}
     · rintro ⟨y, hy, rfl⟩
       have ok := Holds.agree hc hp (fun n => (same y hy n).symm) ((mem y).mp hy).2
       have nm := named_arrange y ns (value y hy)
-      refine ⟨(row_iff nd).mpr ⟨nm, fun c hc => ?_⟩, ok.2⟩
+      refine ⟨(row_iff nd').mpr ⟨nm.trans (domain_names cs).symm, List.forall_mem_map.mpr
+        fun c hc => ?_⟩, ok.2⟩
       obtain ⟨v, hv, hd⟩ := ok.1 c hc
       refine ⟨v, ?_, hd⟩
+      show (arrange ns y).lookup c.name = _
       rw [lookup_arrange, ite_eq_left (List.mem_map_of_mem hc)]
       rwa [same y hy] at hv
     · rintro ⟨row, tests⟩
-      obtain ⟨nm, all⟩ := (row_iff nd).mp row
+      obtain ⟨nm, all⟩ := (row_iff nd').mp row
+      rw [domain_names] at nm
       have has : ∀ n ∈ chosen ss, ∃ v, x.lookup n = some v := fun n hn =>
         lookup_some (nm ▸ (names n).mp hn)
       have agree : ∀ n, (x ++ r).lookup n = (arrange (chosen ss) x ++ r).lookup n := by
@@ -445,8 +455,8 @@ theorem walk_listed {cs : List Choice} {ps : List Part} {ss : List Step}
       have hy : arrange (chosen ss) x ++ r ∈ walk ss r := by
         refine (mem _).mpr ⟨⟨_, rfl, named_arrange x _ has⟩,
           Holds.agree hc hp agree ⟨fun c hc => ?_, tests⟩⟩
-        obtain ⟨v, hv, hd⟩ := all c hc
-        exact ⟨v, by rw [List.lookup_append, hv]; rfl, hd⟩
+        obtain ⟨v, hv, hd⟩ := all _ (List.mem_map_of_mem hc)
+        exact ⟨v, by rw [List.lookup_append, show x.lookup c.name = _ from hv]; rfl, hd⟩
       refine ⟨_, hy, ?_⟩
       show arrange (cs.map Choice.name) _ = x
       rw [← nm]
@@ -465,13 +475,14 @@ def search (cs : List Choice) (ps : List Part) : Option (Env → List Env) :=
 theorem search_listed {cs : List Choice} {ps : List Part} {find : Env → List Env}
     (h : search cs ps = some find) (hc : ∀ c ∈ cs, c.Sound) (hp : ∀ p ∈ ps, p.Sound)
     (nd : (cs.map Choice.name).Nodup) (r : Env) :
-    Listed (cs.map Choice.name)
-      (fun x => Row cs (x ++ r) x ∧ ∀ p ∈ ps, p.value (x ++ r) = some (.bit true)) r (find r) := by
+    Listed (cs.map Choice.name) (fun x => Row (cs.map Choice.domain) (x ++ r) x ∧
+      ∀ p ∈ ps, p.value (x ++ r) = some (.bit true)) r (find r) := by
   obtain ⟨ss, hs, rfl⟩ := Option.map_eq_some_iff.mp h
   have base := walk_listed hs hc (fun p m => hp p (List.mem_filter.mp m).1) nd r
-  have same {x : Env} (row : Row cs (x ++ r) x) {p : Part} (m : p ∈ ps)
+  have same {x : Env} (row : Row (cs.map Choice.domain) (x ++ r) x) {p : Part} (m : p ∈ ps)
       (e : ready (cs.map Choice.name) p.names = true) : p.value (x ++ r) = p.value r :=
-    hp p m _ _ (agree_of_ready e fun n hn => ((row_iff nd).mp row).1 ▸ hn)
+    hp p m _ _ (agree_of_ready e fun n hn => by
+      rwa [((row_iff (domain_names cs ▸ nd)).mp row).1, domain_names] at hn)
   dsimp only
   split
   · next tests =>

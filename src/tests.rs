@@ -70,7 +70,7 @@ fn replay_public_library_and_foundations() -> Result<()> {
         assert!(scope.is_empty());
     }
     names.sort();
-    assert_eq!(names.len(), 1881);
+    assert_eq!(names.len(), 2242);
     let r = replay::independent("Problema", &names, None)?;
     let deps = obj(&r["axioms"])?;
     let mut foundation = j!({});
@@ -431,7 +431,7 @@ fn rejected_inputs_and_false_proofs() -> Result<()> {
     assert_eq!(cases.lines().count(), 92);
     for (i, line) in cases.lines().enumerate() {
         let case: V = serde_json::from_str(line)?;
-        // Two formerly oversized inputs now have certified routes. Keep
+        // Four formerly oversized inputs now have certified routes. Keep
         // their exact migration fixtures and require full positive replay.
         let p = &case["input"];
         if case["op"] == "input"
@@ -439,6 +439,22 @@ fn rejected_inputs_and_false_proofs() -> Result<()> {
         {
             assert_eq!(language::parse(&language::render(p)?)?, *p);
             assert_eq!(generate(p, true)?.certificate["answer"], 4097);
+            continue;
+        }
+        if case["op"] == "input"
+            && *p == j!({"domains":{"x":[0,1],"y":{"range":[1,2049]}},"where":true,"ask":"count"})
+        {
+            assert_eq!(language::parse(&language::render(p)?)?, *p);
+            assert_eq!(generate(p, true)?.certificate["answer"], 4098);
+            continue;
+        }
+        if case["op"] == "expand" && p["parameters"] == j!({"b":[4096],"k":[0]}) {
+            let grid = family::expand(p)?;
+            assert_eq!(grid.len(), 1);
+            assert_eq!(
+                generate(&grid[0], true)?.certificate["answer"],
+                j!({"x":4096,"flag":true})
+            );
             continue;
         }
         if case["op"] == "generate"
@@ -1043,10 +1059,10 @@ fn universal_evaluators_outside_the_sample_grids() -> Result<()> {
 
 #[test]
 fn symbolic_scope_is_independent_of_samples() -> Result<()> {
-    let mut f = j!({"parameters":{"b":[4096],"k":[0]},"domains":{"x":{"range":["$k","$b"]},"flag":[false,true]},
+    let mut f = j!({"parameters":{"b":[100_000],"k":[0]},"domains":{"x":{"range":["$k","$b"]},"flag":[false,true]},
         "where":["table",[["var","x"],["var","flag"]],[["$b",true]]],
         "questions":[{"ask":"min","cost":["if",["var","flag"],"$k","$b"]}]});
-    assert!(family::expand(&f).is_err());
+    assert!(family::certify(&f, None, false).is_err());
     let report = family::prove(&f, None, None)?;
     f["parameters"] = j!({"k":[7],"b":[4]});
     assert_eq!(family::prove(&f, Some(&report), None)?, report);
@@ -1789,6 +1805,45 @@ fn probabilities_conditioning_and_independence() -> Result<()> {
         .replace("union", "intersection"));
     assert!(verify::prepare(&ps[1], bad, Judgment::Fidelity, 0).is_err());
     Ok(())
+}
+
+/// A question that is refused for its size says what the limit is.
+#[test]
+fn refusals_name_the_limit() {
+    let many = |tag: &str, n: usize| {
+        let ones = std::iter::repeat_n(j!(1), n);
+        V::Array([j!(tag)].into_iter().chain(ones).collect())
+    };
+    let [w, x] = ["weights", "values"].map(|tag| many(tag, 65));
+    let mut columns = vec![j!("predictors")];
+    columns.extend(vec![many("values", 10); 9]);
+    let [few, y] = ["weights", "values"].map(|tag| many(tag, 10));
+    for (e, reason) in [
+        (x.clone(), "at most 64 candidate values"),
+        (
+            j!(["probabilities", w, ["chance", ["full"]]]),
+            "at most 64 outcomes and 64 queries",
+        ),
+        (
+            j!(["moments", w, ["expectation", x]]),
+            "at most 64 outcomes and 64 queries",
+        ),
+        (
+            j!(["estimation", ["sample", w, x], ["support"]]),
+            "at most 64 sample outcomes",
+        ),
+        (
+            j!(["regression", w, x, x, ["slope"]]),
+            "at most 64 observations and 64 queries",
+        ),
+        (
+            j!(["regression", few, columns, y, ["mse"]]),
+            "between one and 8 predictors",
+        ),
+    ] {
+        let error = propose(&j!({"where":e,"ask":"one"})).err().unwrap();
+        assert!(error.to_string().contains(reason), "{error:#}");
+    }
 }
 
 #[test]

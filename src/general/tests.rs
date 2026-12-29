@@ -1,0 +1,953 @@
+//! What the search finds has to pass Lean, and nothing else may pass.
+use super::*;
+use crate::tests::reject_lean;
+use generate::candidate;
+use verify::{Case, Judgment, prepare_model};
+
+fn example(name: &str) -> V {
+    read(format!("examples/general/{name}.json")).unwrap()
+}
+
+fn proposal(p: &V, i: usize) -> Result<(V, Case, usize)> {
+    let m = model(p)?;
+    let b = candidate(p, &m)?;
+    let size = m.size();
+    Ok((b.clone(), prepare_model(p, m, b, Judgment::All, i)?, size))
+}
+
+/// Certify many questions, a few Lean runs at a time.
+fn release(mut cases: Vec<Case>) -> Result<Vec<V>> {
+    let part = cases.len().div_ceil(3).max(1);
+    let done = std::thread::scope(|scope| {
+        let threads = cases.chunks_mut(part).map(|chunk| {
+            scope.spawn(|| -> Result<Vec<V>> {
+                let mut out = vec![];
+                for run in chunk.chunks_mut(limits::BATCH) {
+                    let done = verify::release(run, Check::default())?;
+                    out.extend(done.into_iter().map(|o| o.certificate));
+                }
+                Ok(out)
+            })
+        });
+        let threads: Vec<_> = threads.collect();
+        collect(threads.into_iter().map(|t| t.join().unwrap()))
+    })?;
+    Ok(done.into_iter().flatten().collect())
+}
+
+/// A fixed seed keeps any counterexample reproducible.
+struct Random {
+    state: u64,
+    /// The names that have a value here, with their types.
+    scope: Vec<(String, Type)>,
+    names: usize,
+}
+
+impl Random {
+    fn new(seed: u64) -> Self {
+        let mut r = Self {
+            state: seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 1,
+            scope: vec![],
+            names: 0,
+        };
+        (0..4).for_each(|_| _ = r.below(2));
+        r
+    }
+
+    fn below(&mut self, n: usize) -> usize {
+        self.state = self.state.wrapping_mul(6364136223846793005).wrapping_add(1);
+        (self.state >> 33) as usize % n
+    }
+
+    fn pick(&mut self, xs: &[V]) -> V {
+        xs[self.below(xs.len())].clone()
+    }
+
+    fn word(&mut self, xs: &[&'static str]) -> &'static str {
+        xs[self.below(xs.len())]
+    }
+
+    fn name(&mut self, kind: Type) -> Option<V> {
+        let known = self.scope.iter().filter(|(_, t)| *t == kind);
+        let known: Vec<_> = known.map(|(n, _)| j!(["var", n])).collect();
+        (!known.is_empty()).then(|| self.pick(&known))
+    }
+
+    fn fresh(&mut self) -> String {
+        self.names += 1;
+        // The dictionary order differs from the order of the names.
+        let first = self.word(&["a", "m", "x", "Z", "_"]);
+        format!("{first}{}", self.names)
+    }
+
+    fn constant(&mut self, kind: Type) -> V {
+        match kind {
+            Type::Number => match self.below(9) {
+                0 => j!(["div", 1, 2]),
+                1 => j!(["div", -4, 6]),
+                n => j!(n as i64 - 4),
+            },
+            Type::Truth => j!(self.below(2) == 0),
+            Type::Label => j!(self.word(&["red", "true", "a\"b\\", "$x. Let 1..2"])),
+        }
+    }
+
+    fn leaf(&mut self, kind: Type) -> V {
+        if self.below(3) > 0
+            && let Some(x) = self.name(kind)
+        {
+            return x;
+        }
+        self.constant(kind)
+    }
+
+    /// An argument of a family is a number or a name.
+    fn family(&mut self) -> V {
+        let arg = |r: &mut Self| {
+            r.name(Type::Number)
+                .filter(|_| r.below(3) > 0)
+                .unwrap_or_else(|| j!(r.below(30)))
+        };
+        let (a, b, c) = (arg(self), arg(self), arg(self));
+        match self.below(4) {
+            0 => j!(["divisors", ["gcd", a, b]]),
+            1 => j!(["divisors", ["lcm", a, b], ["gcd", b, c]]),
+            2 => j!(["values", ["div", a, b], ["add", b, 1]]),
+            _ => j!(["values", ["sub", ["mul", a, b], c]]),
+        }
+    }
+
+    fn expr(&mut self, kind: Type, depth: usize) -> V {
+        if depth == 0 || self.below(5) == 0 {
+            return self.leaf(kind);
+        }
+        let d = depth - 1;
+        match self.below(12) {
+            0 => {
+                let c = self.expr(Type::Truth, d);
+                return j!(["if", c, self.expr(kind, d), self.expr(kind, d)]);
+            }
+            1 => return j!(["when", self.expr(Type::Truth, d), self.expr(kind, d)]),
+            2 => return self.inner("unique", kind, d),
+            _ => (),
+        }
+        let any = [Type::Number, Type::Truth, Type::Label][self.below(3)];
+        match kind {
+            Type::Number => match self.below(12) {
+                0..=2 => {
+                    let tag = self.word(&["add", "mul"]);
+                    let mut xs = vec![j!(tag), self.expr(kind, d), self.expr(kind, d)];
+                    if self.below(3) == 0 {
+                        xs.push(self.expr(kind, d));
+                    }
+                    V::Array(xs)
+                }
+                3 | 4 => {
+                    let tag = self.word(&["sub", "div", "mod", "min", "max"]);
+                    j!([tag, self.expr(kind, d), self.expr(kind, d)])
+                }
+                5 => j!([self.word(&["neg", "abs", "floor"]), self.expr(kind, d)]),
+                6 => j!(["pow", self.leaf(kind), self.below(6) as i64 - 2]),
+                7 => self.family(),
+                8 => {
+                    let tag = self.word(&["sum", "product", "min", "max"]);
+                    self.inner(tag, kind, d)
+                }
+                _ => self.inner("count", kind, d),
+            },
+            Type::Truth => match self.below(12) {
+                0..=2 => {
+                    let tag = self.word(&["le", "lt", "ge", "gt"]);
+                    j!([tag, self.expr(Type::Number, d), self.expr(Type::Number, d)])
+                }
+                3 => j!([
+                    self.word(&["eq", "ne"]),
+                    self.expr(any, d),
+                    self.expr(any, d)
+                ]),
+                4 => j!([
+                    "distinct",
+                    self.expr(any, d),
+                    self.expr(any, d),
+                    self.expr(any, d)
+                ]),
+                5 => j!(["not", self.expr(kind, d)]),
+                6 | 7 => j!([
+                    self.word(&["and", "or"]),
+                    self.expr(kind, d),
+                    self.expr(kind, d)
+                ]),
+                8 => j!(["implies", self.expr(kind, d), self.expr(kind, d)]),
+                9 => {
+                    let rows: Vec<_> = (0..self.below(4))
+                        .map(|_| {
+                            // Rows hold integers, truth values and labels.
+                            let n = self.below(5) as i64 - 1;
+                            let x = if any == Type::Number {
+                                j!(n)
+                            } else {
+                                self.constant(any)
+                            };
+                            j!([x, self.below(2) == 0])
+                        })
+                        .collect();
+                    j!([
+                        "table",
+                        [self.expr(any, d), self.expr(Type::Truth, d)],
+                        rows
+                    ])
+                }
+                10 => self.inner("exists", kind, d),
+                _ => self.inner("prove", kind, d),
+            },
+            Type::Label => self.leaf(kind),
+        }
+    }
+
+    /// A condition that often limits a name without an end.
+    fn limit(&mut self, name: &str) -> V {
+        let x = j!(["var", name]);
+        let (a, b) = (self.leaf(Type::Number), self.leaf(Type::Number));
+        match self.below(8) {
+            0 => j!(["le", ["abs", x], a]),
+            1 => j!(["eq", ["mul", x, x], a]),
+            2 => j!(["and", ["ge", x, a], ["lt", x, ["add", a, 3]]]),
+            3 => j!(["eq", ["mul", 2, x], a]),
+            4 => j!(["le", ["add", ["mul", x, x], ["mul", x, a]], 6]),
+            5 => j!(["table", [x], [[1], [3], [-2]]]),
+            6 => j!(["or", ["eq", x, a], ["eq", ["sub", x, 1], b]]),
+            _ => j!(["not", ["or", ["gt", x, 3], ["lt", ["add", x, a], b]]]),
+        }
+    }
+
+    /// A rule for some names. Most of those without an end get a limit.
+    fn rule(&mut self, domains: &V, depth: usize) -> V {
+        let mut parts = vec![j!("and")];
+        for (name, d) in domains.as_object().unwrap() {
+            if d.is_string() && self.below(5) > 0 {
+                parts.push(self.limit(name));
+            }
+        }
+        let rest = if self.below(3) == 0 {
+            j!(true)
+        } else {
+            self.expr(Type::Truth, depth)
+        };
+        if parts.len() == 1 {
+            return rest;
+        }
+        let i = 1 + self.below(parts.len());
+        parts.insert(i, rest);
+        V::Array(parts)
+    }
+
+    fn inner(&mut self, tag: &str, kind: Type, depth: usize) -> V {
+        let outside = self.scope.len();
+        let n = 1 + self.below(2);
+        let domains = self.domains(n, depth);
+        let rule = self.rule(&domains, depth);
+        let mut xs = vec![j!(tag), domains, rule];
+        if OBSERVING.contains(&tag) {
+            xs.push(self.expr(kind, depth));
+        }
+        self.scope.truncate(outside);
+        V::Array(xs)
+    }
+
+    fn domains(&mut self, n: usize, depth: usize) -> V {
+        let mut out = vec![];
+        for _ in 0..n {
+            let kind = [Type::Number, Type::Number, Type::Truth, Type::Label][self.below(4)];
+            let d = match (kind, self.below(5)) {
+                (Type::Number, 0) => j!(self.word(&["integer", "integer", "rational"])),
+                (Type::Number, 1 | 2) => {
+                    let (a, b) = (self.expr(kind, depth.min(1)), self.below(5) as i64);
+                    let b = if self.below(2) == 0 {
+                        j!(["add", a, b])
+                    } else {
+                        j!(b)
+                    };
+                    j!({"range": [a, b]})
+                }
+                (Type::Number, 3) => j!({"from": self.family()}),
+                _ => {
+                    let mut xs: Vec<V> = vec![];
+                    for _ in 0..self.below(4) {
+                        let x = self.expr(kind, depth.min(1));
+                        if !xs.contains(&x) {
+                            xs.push(x);
+                        }
+                    }
+                    if xs.is_empty() {
+                        xs.push(self.constant(kind));
+                    }
+                    V::Array(xs)
+                }
+            };
+            let name = self.fresh();
+            out.push((name.clone(), d));
+            self.scope.push((name, kind));
+        }
+        // The order in the text is free.
+        if self.below(2) == 0 {
+            out.reverse();
+        }
+        V::Object(out.into_iter().collect())
+    }
+
+    fn question(&mut self) -> V {
+        self.scope.clear();
+        self.names = 0;
+        let ask = self.word(&[
+            "one", "unique", "all", "count", "classify", "min", "max", "prove",
+        ]);
+        let n = 1 + self.below(3);
+        let domains = self.domains(n, 1);
+        let rule = self.rule(&domains, 3);
+        let mut p = j!({"domains": domains, "where": rule, "ask": ask});
+        match ask {
+            "min" | "max" => {
+                let cost = self.expr(Type::Number, 2);
+                p["cost"] = if self.below(2) == 0 {
+                    j!(["tuple", cost, self.expr(Type::Number, 1)])
+                } else {
+                    cost
+                };
+            }
+            "prove" => p["claim"] = self.expr(Type::Truth, 2),
+            _ => (),
+        }
+        p
+    }
+}
+
+impl Random {
+    /// A number made of some integer names.
+    fn number(&mut self, depth: usize) -> V {
+        let n = self.below(15) as i64 - 4;
+        if depth == 0 {
+            let name = self.name(Type::Number);
+            return name.filter(|_| self.below(3) > 0).unwrap_or(j!(n));
+        }
+        let d = depth - 1;
+        match self.below(13) {
+            0..=2 => j!(["add", self.number(d), self.number(d)]),
+            3 | 4 => j!(["mul", self.number(d), self.number(d)]),
+            5 => j!([self.word(&["sub", "div"]), self.number(d), self.number(d)]),
+            6 => j!([self.word(&["min", "max"]), self.number(d), self.number(d)]),
+            7 => j!([self.word(&["neg", "abs"]), self.number(d)]),
+            8 => j!(["floor", ["div", self.number(d), n]]),
+            9 => j!(["mod", self.number(d), n]),
+            10 => j!(["pow", self.number(d), self.below(5) as i64 - 1]),
+            11 => j!(["if", self.fact(d), self.number(d), self.number(d)]),
+            _ => self.number(0),
+        }
+    }
+
+    /// A condition on these numbers.
+    fn fact(&mut self, depth: usize) -> V {
+        let d = depth.saturating_sub(1);
+        match self.below(if depth == 0 { 6 } else { 13 }) {
+            0..=2 => j!(["eq", self.number(d + 1), self.number(d)]),
+            3..=6 => {
+                let tag = self.word(&["le", "lt", "ge", "gt"]);
+                j!([tag, self.number(d + 1), self.number(d)])
+            }
+            7 => j!(["or", self.fact(d), self.fact(d)]),
+            8 => j!(["not", self.fact(d)]),
+            9 => j!(["implies", self.fact(d), self.fact(d)]),
+            10 => j!(["if", self.fact(d), self.fact(d), self.fact(d)]),
+            11 => j!(["distinct", self.number(d), self.number(d), self.number(d)]),
+            _ => {
+                let mut cell = || self.below(9) as i64 - 3;
+                let rows = [[cell(), cell()], [cell(), cell()], [cell(), cell()]];
+                j!(["table", [self.number(d), self.number(d)], rows])
+            }
+        }
+    }
+}
+
+/// The search lists all solutions in a box if it says that a rule has limits.
+#[test]
+fn limits_leave_out_no_solution() -> Result<()> {
+    let mut random = Random::new(3);
+    let (mut settled, mut solutions) = (0, 0);
+    while settled < 500 {
+        let n = 1 + random.below(3);
+        let names = &["x", "y", "z"][..n];
+        random.scope = names
+            .iter()
+            .map(|n| ((*n).to_owned(), Type::Number))
+            .collect();
+        let domains = names.iter().map(|n| ((*n).into(), j!("integer")));
+        let domains = V::Object(domains.collect());
+        let ask = |rule: V| j!({"domains": domains, "where": rule, "ask": "all"});
+        let search = search::Search::new(usize::MAX);
+        let row = |f: &mut dyn FnMut(usize) -> i64| -> Vec<_> {
+            let value = |i| (i < n).then(|| Atom::integer(f(i)));
+            (0..NAMES).map(value).collect()
+        };
+        // Every part is true in one row, so that there is a solution.
+        let mut one = row(&mut |_| random.below(9) as i64 - 3);
+        let mut parts = vec![j!("and")];
+        while parts.len() < n + 3 {
+            let e = random.fact(2);
+            // A division by the literal 0 is refused.
+            let Ok(q) = Question::new(&ask(e.clone())) else {
+                continue;
+            };
+            match search.eval(&q.rule, &mut one)? {
+                Some(Atom::Truth(true)) => parts.push(e),
+                Some(_) => parts.push(j!(["not", e])),
+                None => (),
+            }
+        }
+        for name in names {
+            if random.below(2) == 0 {
+                parts.push(j!(["le", ["abs", ["var", name]], 5 + random.below(20)]));
+            }
+        }
+        let p = ask(V::Array(parts));
+        let q = Question::new(&p)?;
+        let Ok(found) = q.all(&[]) else {
+            continue;
+        };
+        settled += 1;
+        let found: Set<_> = found.into_iter().collect();
+        let size = [40i64, 10, 4][n - 1];
+        for i in 0..(2 * size + 1).pow(n as u32) {
+            let mut row = row(&mut |k| i / (2 * size + 1).pow(k as u32) % (2 * size + 1) - size);
+            let holds = search.eval(&q.rule, &mut row)? == Some(Atom::Truth(true));
+            solutions += usize::from(holds);
+            assert_eq!(holds, found.contains(&row), "{p} at {row:?}");
+        }
+        assert!(found.contains(&one));
+    }
+    assert!(solutions > 10_000, "{solutions}");
+    Ok(())
+}
+
+#[test]
+fn random_questions() -> Result<()> {
+    let mut random = Random::new(3);
+    let (mut cases, mut seen) = (vec![], Set::new());
+    while cases.len() < 3 * limits::BATCH {
+        let p = random.question();
+        assert_eq!(phrase::read(&write(&p)?)?, p);
+        // Some questions are refused, too long or not settled.
+        let Ok((b, case, _)) = proposal(&p, cases.len()) else {
+            continue;
+        };
+        let empty = b["coverage"]["status"] == "empty";
+        if empty && random.below(4) > 0 {
+            continue;
+        }
+        seen.insert((p["ask"].to_string(), has(&b, "refutation")));
+        cases.push(case);
+    }
+    // Every request, and a refutation of each that can fail.
+    assert_eq!(seen.len(), 8 + 5);
+    release(cases)?;
+    Ok(())
+}
+
+/// Each family gives its results to a name.
+#[test]
+fn every_family_is_a_domain() -> Result<()> {
+    let mut found = Map::new();
+    for file in std::fs::read_dir("examples")? {
+        let path = file?.path();
+        if path.extension().is_none_or(|x| x != "json") {
+            continue;
+        }
+        let f = read(&path)?;
+        let e = &f["where"];
+        if e[0].as_str().is_some_and(fractions::known) {
+            found.insert(string(&e[0])?.to_owned(), family::expand(&f)?.remove(0));
+        }
+    }
+    assert_eq!(found.len(), 55);
+    let mut cases = vec![];
+    for old in found.values() {
+        let e = &old["where"];
+        let p = j!({"domains":{"x":{"from":e}},"where":true,"ask":"count"});
+        let (b, case, _) = proposal(&p, cases.len())?;
+        assert_eq!(b["answer"], j!(fractions::values(e)?.len()));
+        cases.push(case);
+    }
+    release(cases)?;
+    Ok(())
+}
+
+/// A short form that is too narrow names the question to ask instead.
+#[test]
+fn advice_for_narrow_forms() -> Result<()> {
+    let x = || j!(["var", "x"]);
+    let values = |n: i64| j!(["values", 3, n]);
+    let choice = || j!(["eq", ["if", ["var", "a"], 1, 2], 1]);
+    let both = j!(["exists", {"y":{"from":values(3)}}, ["eq", x(), ["var", "y"]]]);
+    let cases = [
+        (
+            j!({"where":values(2),"ask":"min","cost":["neg",x()]}),
+            j!({"domains":{"x":{"from":values(2)}},"where":true,"ask":"min","cost":["neg",x()]}),
+            j!({"x":3}),
+        ),
+        (
+            j!({"where":["and",["gt",x(),2],values(2),values(3)],"ask":"count"}),
+            j!({"domains":{"x":{"from":values(2)}},"where":["and",["gt",x(),2],both],"ask":"count"}),
+            j!(1),
+        ),
+        (
+            j!({"booleans":["a"],"where":["var","a"],"ask":"prove","claim":choice()}),
+            j!({"domains":{"a":[false,true]},"where":["var","a"],"ask":"prove","claim":choice()}),
+            j!(true),
+        ),
+    ];
+    for (narrow, wide, answer) in cases {
+        let error = format!("{:#}", generate::propose(&narrow).unwrap_err());
+        assert!(error.contains(&wide.to_string()), "{error}");
+        assert_eq!(generate::propose(&wide)?["answer"], answer);
+    }
+    // No form can ask these.
+    for p in [
+        j!({"where":["values",["dif",1,2]],"ask":"count"}),
+        j!({"where":values(2),"ask":"min","cost":["red"]}),
+    ] {
+        let error = format!("{:#}", generate::propose(&p).unwrap_err());
+        assert!(!error.contains("instead"), "{error}");
+    }
+    Ok(())
+}
+
+#[test]
+fn examples_and_their_answers() -> Result<()> {
+    let half = j!(["div", 1, 2]);
+    let wanted = [
+        ("joint", j!({"g":42,"n":8})),
+        ("nearest", j!({"x":half})),
+        ("odd-sums", j!(true)),
+        ("route", j!({"hour":6,"route":"north"})),
+        ("half", j!({"x":["div",3,2]})),
+        ("euler", j!(["counterexample", {"n":40,"v":1681}])),
+        (
+            "unit-fractions",
+            j!([{"x":2,"y":3,"z":6},{"x":2,"y":4,"z":4},{"x":3,"y":3,"z":3}]),
+        ),
+        (
+            "circles",
+            [5, 10, 13, 17, 20, 26, 29, 34, 37, 40]
+                .map(|n| j!({"n":n}))
+                .into_iter()
+                .collect(),
+        ),
+    ];
+    let mut problems: Vec<_> = wanted.iter().map(|(name, _)| example(name)).collect();
+    let primes = family::expand(&example("primes"))?;
+    assert_eq!(primes.len(), 9);
+    problems.extend(primes);
+    for p in &problems {
+        assert_eq!(language::parse(&language::render(p)?)?, *p);
+    }
+    let cases = problems.iter().enumerate();
+    let done = release(collect(cases.map(|(i, p)| Ok(proposal(p, i)?.1)))?)?;
+    for (b, (name, answer)) in done.iter().zip(&wanted) {
+        let key = if *name == "euler" {
+            "refutation"
+        } else {
+            "answer"
+        };
+        assert_eq!(b[key], *answer, "{name}");
+    }
+    let names = ["all", "count", "max"].map(|ask| {
+        let of = |b: &&V| b["problem"]["ask"] == ask;
+        done[wanted.len()..]
+            .iter()
+            .filter(of)
+            .map(|b| b["answer"].clone())
+            .collect::<Vec<_>>()
+    });
+    let small = [2, 3, 5, 7].map(|p| j!({"p":p}));
+    assert_eq!(names[0][0], j!(small));
+    assert_eq!(names[1], [4, 10, 15].map(|n| j!(n)));
+    assert_eq!(names[2], [7, 29, 47].map(|p| j!({"p":p})));
+    Ok(())
+}
+
+/// Names over all integers or all rational numbers. The rule gives them limits.
+#[test]
+fn names_without_an_end() -> Result<()> {
+    let wanted = [
+        (
+            r#"{"domains":{"x":"integer","y":"integer"},"where":["eq",["add",["mul",["var","x"],["var","x"]],["mul",["var","y"],["var","y"]]],25],"ask":"count"}"#,
+            j!(12),
+        ),
+        (
+            r#"{"domains":{"x":"integer","y":"integer"},"where":["and",["eq",["add",["var","x"],["var","y"]],10],["ge",["var","x"],0],["ge",["var","y"],0]],"ask":"all"}"#,
+            (0..=10).map(|x| j!({"x":x,"y":10 - x})).collect(),
+        ),
+        (
+            r#"{"domains":{"x":"integer","y":"integer"},"where":["eq",["mul",["var","x"],["var","y"]],12],"ask":"all"}"#,
+            [-12, -6, -4, -3, -2, -1, 1, 2, 3, 4, 6, 12]
+                .map(|x| j!({"x":x,"y":12 / x}))
+                .into_iter()
+                .collect(),
+        ),
+        (
+            r#"{"domains":{"x":"integer","y":"integer","z":"integer"},"where":["and",["eq",["add",["div",1,["var","x"]],["div",1,["var","y"]],["div",1,["var","z"]]],1],["le",1,["var","x"]],["le",["var","x"],["var","y"]],["le",["var","y"],["var","z"]]],"ask":"all"}"#,
+            j!([{"x":2,"y":3,"z":6},{"x":2,"y":4,"z":4},{"x":3,"y":3,"z":3}]),
+        ),
+        (
+            r#"{"domains":{"n":{"range":[1,40]}},"where":["eq",["count",{"x":"integer","y":"integer"},["eq",["add",["mul",["var","x"],["var","x"]],["mul",["var","y"],["var","y"]]],["var","n"]]],8],"ask":"all"}"#,
+            [5, 10, 13, 17, 20, 26, 29, 34, 37, 40]
+                .map(|n| j!({"n":n}))
+                .into_iter()
+                .collect(),
+        ),
+        (
+            r#"{"domains":{"a":[-1,0,1,2,4,9],"b":[-1,0,1,2,4,9]},"where":["and",["lt",["var","a"],["var","b"]],["lt",["count",{"x":"integer"},["eq",["mul",["var","x"],["var","x"]],["var","a"]]],["count",{"x":"integer"},["eq",["mul",["var","x"],["var","x"]],["var","b"]]]]],"ask":"all"}"#,
+            [
+                (-1, 0),
+                (-1, 1),
+                (-1, 4),
+                (-1, 9),
+                (0, 1),
+                (0, 4),
+                (0, 9),
+                (2, 4),
+                (2, 9),
+            ]
+            .map(|(a, b)| j!({"a":a,"b":b}))
+            .into_iter()
+            .collect(),
+        ),
+        (
+            r#"{"domains":{"x":"integer","y":"integer","z":{"range":[0,50]}},"where":["and",["le",1,["var","x"]],["le",["var","x"],["var","y"]],["eq",["add",["mul",["var","x"],["var","x"]],["mul",["var","y"],["var","y"]]],["mul",["var","z"],["var","z"]]]],"ask":"count"}"#,
+            j!(20),
+        ),
+        (
+            r#"{"domains":{"x":"rational"},"where":["eq",["mul",2,["var","x"]],3],"ask":"unique"}"#,
+            j!({"x":["div",3,2]}),
+        ),
+        // Operators that limit something.
+        (
+            r#"{"domains":{"x":"integer"},"where":["or",["eq",["pow",["var","x"],3],-27],["not",["or",["lt",["var","x"],1],["ge",["abs",["var","x"]],4]]]],"ask":"all"}"#,
+            j!([{"x":-3},{"x":1},{"x":2},{"x":3}]),
+        ),
+        (
+            r#"{"domains":{"x":"integer","y":"integer"},"where":["and",["table",[["min",["var","x"],5],["max",["var","y"],-1]],[[3,7],[4,8]]],["implies",["gt",["var","y"],7],["eq",["floor",["div",["var","x"],2]],1]],["if",["lt",["var","x"],["var","y"]],true,false]],"ask":"all"}"#,
+            j!([{"x":3,"y":7}]),
+        ),
+        // No other solution is better, or none makes the claim fail.
+        (
+            r#"{"domains":{"m":"integer"},"where":["and",["ge",["var","m"],1],["eq",["mod",["var","m"],12],0],["eq",["mod",["var","m"],18],0]],"ask":"min","cost":["var","m"]}"#,
+            j!({"m":36}),
+        ),
+        (
+            r#"{"domains":{"x":"rational"},"where":["le",["mul",2,["var","x"]],3],"ask":"max","cost":["tuple",["var","x"],1]}"#,
+            j!({"x":["div",3,2]}),
+        ),
+        (
+            r#"{"domains":{"x":"integer"},"where":true,"ask":"prove","claim":["ge",["add",["mul",["var","x"],["var","x"]],1],["mul",2,["var","x"]]]}"#,
+            j!(true),
+        ),
+        // A ring cannot have -1 beads. The rule leaves out this row.
+        (
+            r#"{"domains":{"k":{"range":[-1,3]},"x":{"from":["symmetry",["necklaces",["var","k"],2]]}},"where":["and",["ge",["var","x"],0],["ne",["var","k"],-1]],"ask":"count"}"#,
+            j!(4),
+        ),
+        (
+            r#"{"domains":{"k":{"range":[-1,3]}},"where":["implies",["ge",["var","k"],0],["gt",["symmetry",["necklaces",["var","k"],2]],2]],"ask":"all"}"#,
+            j!([{"k":-1},{"k":2},{"k":3}]),
+        ),
+    ];
+    let problems = collect(
+        wanted
+            .iter()
+            .map(|(p, _)| Ok(serde_json::from_str::<V>(p)?)),
+    )?;
+    for p in &problems {
+        assert_eq!(language::parse(&language::render(p)?)?, *p);
+    }
+    let cases = problems.iter().enumerate();
+    let done = release(collect(cases.map(|(i, p)| Ok(proposal(p, i)?.1)))?)?;
+    for (b, (p, answer)) in done.iter().zip(&wanted) {
+        assert_eq!(b["answer"], *answer, "{p}");
+    }
+    Ok(())
+}
+
+#[test]
+fn false_answers() -> Result<()> {
+    let x = || j!(["var", "x"]);
+    let domains = j!({"x":{"range":[-3,3]}});
+    let square = j!(["eq", ["pow", x(), 2], 4]);
+    let ask = |ask: &str| j!({"domains":domains,"where":square,"ask":ask});
+    let mut min = ask("min");
+    min["cost"] = j!(["tuple", ["abs", x()], x()]);
+    let mut prove = ask("prove");
+    prove["claim"] = j!(["gt", x(), -2]);
+    let endless = |rule: V, ask: &str| j!({"domains":{"x":"integer"},"where":rule,"ask":ask});
+    let small = |ask: &str| endless(j!(["le", ["mul", x(), x()], 2]), ask);
+    let mut least = endless(j!(["ge", ["mul", 2, x()], -5]), "min");
+    least["cost"] = x();
+    let edits: Vec<(V, &str, V)> = vec![
+        (ask("count"), "answer", j!(3)),
+        (ask("all"), "answer", j!([{"x":2}])),
+        (ask("all"), "answer", j!([{"x":-2},{"x":2},{"x":3}])),
+        (ask("one"), "answer", j!({"x":3})),
+        (ask("classify"), "answer", j!("singleton")),
+        (ask("classify"), "validity", j!(["two", {"x":2}, {"x":3}])),
+        (min.clone(), "answer", j!({"x":2})),
+        (min, "coverage", j!({"status":"empty"})),
+        (
+            ask("one"),
+            "coverage",
+            j!({"status":"inhabited","witness":{"x":1}}),
+        ),
+        (ask("unique"), "refutation", j!(["two", {"x":2}, {"x":2}])),
+        (prove.clone(), "refutation", j!(["counterexample", {"x":2}])),
+        // A solution is missing, or there is one too many.
+        (small("count"), "answer", j!(2)),
+        (small("count"), "answer", j!(4)),
+        (small("all"), "answer", j!([{"x":-1},{"x":1}])),
+        (
+            small("all"),
+            "answer",
+            j!([{"x":-1},{"x":0},{"x":1},{"x":2}]),
+        ),
+        (least, "answer", j!({"x":-1})),
+        // Without limits, nothing shows that there is no solution.
+        (
+            endless(j!(["gt", x(), 5]), "one"),
+            "refutation",
+            j!(["empty"]),
+        ),
+        (
+            endless(j!(["gt", x(), 5]), "one"),
+            "coverage",
+            j!({"status":"empty"}),
+        ),
+    ];
+    let reject = |(p, key, v): &(V, &str, V)| -> Result<()> {
+        let mut b = proposal(p, 0)?.0;
+        if *key == "refutation" && has(&b, "answer") {
+            for rule in ["answer", "coherence", "validity"] {
+                b.as_object_mut().unwrap().remove(rule);
+            }
+            b["coverage"] = j!({"status":"empty"});
+        }
+        b[*key] = v.clone();
+        match string(&p["ask"])? {
+            "min" if *key == "answer" => b["coherence"] = j!(["optimum", v]),
+            "classify" if *key == "answer" => b["validity"] = j!(["unique"]),
+            _ => (),
+        }
+        let case = verify::prepare(p, b, Judgment::All, 0)?;
+        reject_lean(&case.code, &case.targets);
+        Ok(())
+    };
+    std::thread::scope(|scope| {
+        let threads: Vec<_> = edits
+            .chunks(4)
+            .map(|chunk| scope.spawn(|| collect(chunk.iter().map(reject))))
+            .collect();
+        collect(threads.into_iter().map(|t| t.join().unwrap()))
+    })?;
+    // A claim that fails has no proof, and a wrong list has a counterexample.
+    let mut b = proposal(&prove, 0)?.0;
+    b.as_object_mut().unwrap().remove("refutation");
+    for (k, v) in [("coherence", "universal"), ("validity", "universal")] {
+        b[k] = j!([v]);
+    }
+    b["answer"] = j!(true);
+    let case = verify::prepare(&prove, b, Judgment::All, 0)?;
+    reject_lean(&case.code, &case.targets);
+    let mut b = proposal(&ask("all"), 0)?.0;
+    b.as_object_mut().unwrap().remove("validity");
+    b["answer"] = j!([{"x":2}]);
+    b["counterexample"] = j!({"x":-2});
+    assert!(verify::verify(&ask("all"), &b, Check::default())?.refuted());
+    Ok(())
+}
+
+/// Each judgment alone, and a text that asks something else.
+#[test]
+fn judgments_and_texts() -> Result<()> {
+    let p = example("joint");
+    let (b, ..) = proposal(&p, 0)?;
+    for only in ["fidelity", "coverage", "coherence", "validity"] {
+        let only: Judgment = only.parse()?;
+        let checked = verify::verify(
+            &p,
+            &b,
+            Check {
+                only,
+                ..Check::default()
+            },
+        )?;
+        assert!(!checked.refuted(), "{}", checked.status);
+    }
+    let case = proposal(&p, 0)?.1;
+    for (a, b) in [
+        ("1..$g with", "1..$n with"),
+        ("gcd(84, 126)", "gcd(84, 128)"),
+    ] {
+        assert!(case.code.contains(a));
+        reject_lean(&case.code.replace(a, b), &case.targets);
+    }
+    let mut other = b;
+    other["fidelity"] = j!(write(&example("route"))?);
+    assert!(verify::prepare(&p, other, Judgment::Fidelity, 0).is_err());
+    Ok(())
+}
+
+/// What depends on no name is calculated once, without a search.
+#[test]
+fn questions_without_names() -> Result<()> {
+    for (n, refuted) in [(5050, false), (5051, true)] {
+        let sum = j!(["sum", {"k":{"range":[1,100]}}, true, ["var", "k"]]);
+        let p = j!({"domains":{},"where":true,"ask":"prove","claim":["eq", sum, n]});
+        let checked = verify::verify(&p, &proposal(&p, 0)?.0, Check::default())?;
+        assert_eq!(checked.refuted(), refuted, "{}", checked.status);
+    }
+    let p = j!({"domains":{},"where":["lt",["neg",1],0],"ask":"one"});
+    assert_eq!(generate::propose(&p)?["answer"], j!({}));
+    let p = j!({"domains":{"n":{"range":[1,3]}},"where":["and",["lt",2,1],["lt",["neg",["var","n"]],0]],"ask":"count"});
+    assert_eq!(generate::propose(&p)?["answer"], 0);
+    Ok(())
+}
+
+#[test]
+fn comparisons() -> Result<()> {
+    let p = example("route");
+    let edit = |path: &str, v: V| {
+        let mut p = p.clone();
+        *p.pointer_mut(path).unwrap() = v;
+        p
+    };
+    let claim = |c: V| j!({"domains":{"x":"rational"},"where":["gt",["var","x"],0],"ask":"prove","claim":c});
+    let square = |tag: &str| claim(j!([tag, ["mul", ["var", "x"], ["var", "x"]], ["var", "x"]]));
+    for (left, right, field) in [
+        (p.clone(), edit("/domains/hour/range/1", j!(10)), "scope"),
+        (p.clone(), edit("/where/0", j!("and")), "rule"),
+        (p.clone(), edit("/cost/1/2", j!(6)), "cost"),
+        (square("ge"), square("gt"), "claim"),
+    ] {
+        assert_eq!(compare(&left, &right, None)?["field"], field);
+    }
+    assert!(compare(&p, &p, None).is_err());
+    Ok(())
+}
+
+#[test]
+fn refused_questions() -> Result<()> {
+    let ask = |domains: V, rule: V| j!({"domains":domains,"where":rule,"ask":"count"});
+    let x = || j!(["var", "x"]);
+    let one = || j!({"x":{"range":[1,3]}});
+    let deep = (0..60).fold(x(), |e, _| j!(["neg", e]));
+    let long = j!({"a":{"range":[1,500]},"b":{"range":[1,500]}});
+    let gcd = |a: V| j!(["eq", ["divisors", ["gcd", a, 10]], 1]);
+    // A ring cannot have -1 beads. This is not a ring without colorings.
+    let ring = || j!(["symmetry", ["necklaces", x(), 2]]);
+    let rings = |least: i64| j!({"x":{"range":[least,2]},"y":{"from":ring()}});
+    let refusal = r#"at x = -1: in ["symmetry", ["necklaces", -1, 2]]: expected"#;
+    assert_eq!(generate::propose(&ask(rings(0), j!(true)))?["answer"], 3);
+    for (p, reason) in [
+        (
+            ask(one(), j!(["count", {"x":[1]}, true])),
+            "$x is already a name here",
+        ),
+        (
+            ask(j!({"a":[["count", {"b":[1]}, true]],"b":[2]}), j!(true)),
+            "$b is already a name here",
+        ),
+        (
+            ask(one(), j!(["eq", ["var", "y"], 1])),
+            "$y has no values here",
+        ),
+        (ask(one(), j!(["lt", x(), "a"])), "expected a number"),
+        (
+            ask(one(), j!(["eq", ["div", x(), true], 1])),
+            "expected a number",
+        ),
+        (ask(one(), j!(["floor", x()])), "expected a condition"),
+        (
+            ask(
+                one(),
+                j!(["exists", {"y":"integer"}, ["gt", ["var", "y"], x()]]),
+            ),
+            "at x = 1: the search finds no least and greatest value for $y",
+        ),
+        (
+            ask(one(), j!(["divisors", ["lcm", 2, x()], ["gcd", 2]])),
+            "expected a condition",
+        ),
+        (
+            ask(one(), j!(["bogus", ["neg", 1]])),
+            "there is no operator",
+        ),
+        (
+            ask(j!({"x":[["neg",["var","y"]]],"y":[["neg",x()]]}), j!(true)),
+            "in a circle",
+        ),
+        (ask(j!({"x":[["neg",1],["neg",1]]}), j!(true)), "duplicate"),
+        (
+            ask(j!({"x":{"from":["bogus",1]}}), j!(true)),
+            "there is no family",
+        ),
+        (
+            ask(
+                j!({"x":[],"y":{"from":["divisors",["gcd","x",2]]}}),
+                j!(true),
+            ),
+            "expected integer",
+        ),
+        (ask(one(), j!(["exists", {}, true])), "expected a name"),
+        (ask(one(), j!(["gt", deep, 0])), "too large"),
+        (
+            ask(long, j!(["lt", ["neg", ["var", "a"]], ["var", "b"]])),
+            "too long",
+        ),
+        (ask(j!({"x":"integer"}), j!(["gt", x(), 0])), "no end"),
+        (
+            ask(j!({"x":"integer"}), j!(["gt", x(), 0])),
+            "no least and greatest value for $x",
+        ),
+        (
+            ask(j!({"x":"rational"}), j!(["le", ["abs", x()], 1])),
+            "too many values for $x",
+        ),
+        (
+            ask(j!({"x":"integer"}), j!(["le", ["abs", x()], 1000000])),
+            "too many values for $x",
+        ),
+        (ask(rings(-1), j!(true)), refusal),
+        (
+            ask(j!({"x":{"range":[-1,2]}}), j!(["ge", ring(), 2])),
+            refusal,
+        ),
+        (ask(j!({"é":[["neg",1]]}), j!(true)), "ASCII letters"),
+        (ask(j!({"x\u{a0}y":[["neg",1]]}), j!(true)), "ASCII letters"),
+        (
+            ask(j!({"x":["$a"],"y":[["neg",1]]}), j!(true)),
+            "cannot start with $",
+        ),
+        (
+            ask(one(), gcd(j!(["mod", x(), 5]))),
+            "cannot read its arguments",
+        ),
+        (
+            ask(one(), gcd(j!(["count", {"k":{"range":[1,x()]}}, true]))),
+            "cannot read its arguments",
+        ),
+        (
+            ask(one(), j!(["eq", ["divisors", ["lgcd", x(), 10]], 1])),
+            "cannot read its arguments",
+        ),
+        (ask(j!({"x":["red"]}), gcd(x())), "$x is no number"),
+    ] {
+        let error = generate::propose(&p).expect_err(reason);
+        assert!(format!("{error:#}").contains(reason), "{error:#}");
+    }
+    Ok(())
+}

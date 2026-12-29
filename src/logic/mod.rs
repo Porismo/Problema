@@ -231,6 +231,7 @@ pub(super) fn model(p: &V) -> Result<Model> {
         stmt,
         axes,
         volume: 1,
+        general: None,
     })
 }
 

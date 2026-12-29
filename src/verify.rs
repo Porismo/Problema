@@ -76,60 +76,42 @@ pub(crate) fn common_answer(q: &str, a: &V) -> Result<String> {
         _ => bail!("wrong answer type"),
     })
 }
-fn coverage(p: &V, m: &Model, obs: &V) -> Result<(String, String)> {
-    match string(&obs["status"])? {
+fn coverage(p: &V, m: &Model, obs: &V, only: Judgment) -> Result<(String, String)> {
+    let witness = match string(&obs["status"])? {
         "inhabited" => {
             fields(obs, &["status", "witness"])?;
-            let w = m.witness(&obs["witness"])?;
-            if m.kind == Kind::Scalar && p["where"][0] == "power" {
-                return Ok((
-                    format!("Coverage reference.feasible (some {w})"),
-                    scalar::power_member(&p["where"], &w)?,
-                ));
-            }
-            if m.kind == Kind::Ratio {
-                return Ok((
-                    format!("Coverage reference.feasible (some {w})"),
-                    ratios::member(&p["where"], &w),
-                ));
-            }
-            if m.kind == Kind::Rational {
-                return Ok((
-                    format!("Coverage reference.feasible (some {w})"),
-                    format!(
-                        "by rw [faithful.agree]; exact solutions.member {w} (by decide +kernel)"
-                    ),
-                ));
-            }
-            if m.kind == Kind::Logic {
-                return Ok((
-                    format!("Coverage reference.feasible (some {w})"),
-                    "rfl".into(),
-                ));
-            }
-            Ok((
-                format!("Coverage reference.feasible (some {w})"),
-                "by dsimp only [Coverage, Meaning.feasible, reference] <;> decide".into(),
-            ))
+            Some(m.witness(&obs["witness"])?)
         }
         "empty" => {
             fields(obs, &["status"])?;
-            Ok((
-                "Coverage reference.feasible none".into(),
-                match m.kind {
-                    Kind::Logic => "by rw [faithful.agree]; exact Logic.empty tally".into(),
-                    Kind::System => "(changeOfVars.one region.choose).no rfl".into(),
-                    Kind::Finite => "solutions.empty rfl".into(),
-                    Kind::Ratio=>"by change ¬ ∃ x, expr.holds x; rw [expr.exact]; exact region.choose.no (by decide +kernel)".into(),
-                    Kind::Rational => {
-                        "by rw [faithful.agree]; exact solutions.empty (by decide +kernel)".into()
-                    }
-                    Kind::Scalar => scalar::empty(&p["where"])?,
-                },
-            ))
+            None
         }
         _ => bail!("invalid coverage"),
-    }
+    };
+    let goal = match &witness {
+        Some(w) => format!("Coverage reference.feasible (some {w})"),
+        None => "Coverage reference.feasible none".into(),
+    };
+    let e = &p["where"];
+    let proof = match (&witness, m.kind) {
+        (_, Kind::General) => general::coverage(only).into(),
+        (Some(w), Kind::Scalar) if e[0] == "power" => scalar::power_member(e, w)?,
+        (Some(w), Kind::Ratio) => ratios::member(e, w),
+        (Some(w), Kind::Rational) => {
+            format!("by rw [faithful.agree]; exact solutions.member {w} (by decide +kernel)")
+        }
+        (Some(_), Kind::Logic) => "rfl".into(),
+        (Some(_), _) => "by dsimp only [Coverage, Meaning.feasible, reference] <;> decide".into(),
+        (None, Kind::Logic) => "by rw [faithful.agree]; exact Logic.empty tally".into(),
+        (None, Kind::System) => "(changeOfVars.one region.choose).no rfl".into(),
+        (None, Kind::Finite) => "solutions.empty rfl".into(),
+        (None, Kind::Ratio) => "by change ¬ ∃ x, expr.holds x; rw [expr.exact]; exact region.choose.no (by decide +kernel)".into(),
+        (None, Kind::Rational) => {
+            "by rw [faithful.agree]; exact solutions.empty (by decide +kernel)".into()
+        }
+        (None, Kind::Scalar) => scalar::empty(e)?,
+    };
+    Ok((goal, proof))
 }
 pub(crate) fn fidelity_proof(m: &Model, p: &V) -> &'static str {
     if let Some(f) = fragments::form(&p["where"])
@@ -252,6 +234,7 @@ pub(crate) fn prepare_model(
                 }
                 Proofs::default()
             }
+            (_, Kind::General) => general::proofs(p, &b, &mut m, only)?,
             (_, Kind::Scalar) => scalar::proofs(p, &b, only)?,
             (_, Kind::Ratio) => ratios::proofs(p, &b, only)?,
             (_, Kind::Finite | Kind::Rational) => named::finite(p, &b, &m, only)?,
@@ -277,12 +260,17 @@ pub(crate) fn prepare_model(
     };
     if matches!(only, Fidelity | Coverage | All) {
         if !has(&b, "fidelity") {
-            b["fidelity"] = j!(language::wording(p)?);
+            b["fidelity"] = j!(language::statement(p, &m)?);
         }
         // Decode independently. Equality with the validated public input
         // makes a second compilation of this same question redundant.
-        let reading = language::decode_checked(string(&b["fidelity"])?, false, Some(p))?;
-        m.defs += &reference::meaning(&reading)?;
+        let text = string(&b["fidelity"])?;
+        if m.kind == Kind::General {
+            general::check(p, text)?;
+        } else {
+            let reading = language::decode_checked(text, false, Some(p))?;
+            m.defs += &reference::meaning(&reading)?;
+        }
         add(
             "faithful",
             format!("Faithful reference compiled {stmt}"),
@@ -290,7 +278,11 @@ pub(crate) fn prepare_model(
         );
         // Lean reads the very texts shown to the reader: the problem as
         // compact JSON and the statement in the certificate.
-        if let Some(topic) = reference::topic(p) {
+        if m.kind == Kind::General {
+            let goal = general::stated(p, string(&b["fidelity"])?);
+            add("stated", goal.clone(), "by posed known");
+            stated = Some(goal);
+        } else if let Some(topic) = reference::topic(p) {
             let goal = format!(
                 "Stated Topic.{topic} {} {} reference",
                 reference::literal(&p.to_string()),
@@ -305,7 +297,7 @@ pub(crate) fn prepare_model(
     let mut support = String::new();
     let mut label = String::new();
     if matches!(only, Coverage | All) {
-        let (goal, mut cert) = coverage(p, &m, &b["coverage"])?;
+        let (goal, mut cert) = coverage(p, &m, &b["coverage"], only)?;
         if checked && b["coverage"]["status"] == "empty" {
             cert = "by rw [faithful.agree]; exact Arithmetic.zero counted".into();
         }

@@ -81,6 +81,7 @@ A full check reports each of these separately. [What each one establishes](guide
 | Expression | 63 nodes, depth 12 |
 | Explicit set | 32 entries |
 | Grid | 512 rows, eight parameters |
+| [General language](guide.md#the-general-language) | 1,024 nodes, depth 40, 32 names, 65,536 steps of the search, numbers of 8,192 bits, 4,096 answers |
 
 Families state their own limits beside each example in the [guide](guide.md#find-a-task). The [coverage register](coverage.md) records what lies beyond them.
 

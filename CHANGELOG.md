@@ -36,10 +36,25 @@ What changed, newest first. Dates are those of the merge.
   - `Agree.agreement` proves that the general language and the earlier reading of
     named unknowns never disagree: they have the same solutions and the same correct
     answers.
-  - The commands do not use it yet.
+  - A name over all integers or all rational numbers is searched if the rule limits
+    it, in an inner question too. `x*x + y*y = 25` has 12 solutions. `min`, `max` and
+    `prove` need limits only for solutions that are better than the answer or make
+    the claim fail. Without limits the question is refused, and the message names
+    the unknown.
+  - If a family cannot read its arguments for some values, these do not count as
+    values without results. The rule has to leave them out, or the question is
+    refused.
+  - `generate`, `verify`, `language`, `cover`, `compare` and `family` read the new
+    language wherever they read `domains`. The guide has [an introduction with nine
+    examples](docs/guide.md#the-general-language).
+  - A question that the earlier reading can state is certified as before. Some
+    questions that it refused are now answered, such as a count over more than 4,096
+    rows.
+  - If a short form is too narrow for a question, as with a `cost` for a family, the
+    message shows the question to ask instead.
   - The earlier reading refuses `["mod", a, b]` unless `b` is a positive number, and
     `rotations` with equal or opposite rates in its first equation, as the commands
-    always did.
+    always did. The general language refuses only a zero as `b`.
   - Lean adjoins a root of every irreducible monic polynomial with integer
     coefficients (`rationalRoot_iff`). Until now its search for a proof was limited,
     so it refused some of them, such as $x^4+10001$.

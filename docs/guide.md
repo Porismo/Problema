@@ -43,6 +43,9 @@ Each row runs from the repository root. Follow the link for the method, its limi
 | Check whether the givens have a solution | `problema cover examples/roots.json` |
 | Export a proof to a new file | `problema verify examples/roots.json roots-proof.json --emit Roots.lean` |
 | Find where two questions differ | `problema compare examples/sum.json examples/diagonal.json` |
+| Combine families, conditions and other questions in [one question](#the-general-language) | `problema generate examples/general/joint.json` |
+| Minimize [any cost](#the-general-language), or one cost and then another | `problema generate examples/general/route.json` |
+| Test [any claim](#the-general-language) | `problema generate examples/general/euler.json` |
 | [Invert tests for a confidence set](#finite-hypothesis-tests-and-confidence-intervals) | `problema family examples/inference.json` |
 | [Sum a polynomial over an arithmetic grid](#finite-sums) | `problema family examples/summation.json` |
 | [Intersect lines and certify nearest points](#coordinate-geometry) | `problema family examples/coordinate.json` |
@@ -523,6 +526,137 @@ a false statement. Use `--only fidelity`, `--only coherence` or `--only validity
 to check one judgment. Only a joint positive check certifies a release.
 The verifier reconstructs missing wording, coverage and provenance. Regenerate
 older annotated certificates whose provenance omits a required theorem.
+
+## The general language
+
+One question can combine everything on this page. An unknown is a number, a
+truth value or a label. The result of a family and the answer to a question
+about other unknowns are values too, so they can stand in a domain, in the
+rule, in a cost or in a claim.
+
+What is the greatest common divisor of 84 and 126, and how many divisors does
+it have? [One question](../examples/general/joint.json) asks for both numbers.
+
+```json
+{
+  "domains": {
+    "g": {"from": ["divisors", ["gcd", 84, 126]]},
+    "n": [["count", {"d": {"range": [1, ["var", "g"]]}}, ["eq", ["mod", ["var", "g"], ["var", "d"]], 0]]]
+  },
+  "where": true,
+  "ask": "unique"
+}
+```
+
+```sh
+problema generate examples/general/joint.json
+```
+
+The answer is `{"g": 42, "n": 8}`, with one certificate for both numbers.
+
+| Example | Question | Checked result |
+|---|---|---|
+| [joint](../examples/general/joint.json) | The question above | 42 and 8 |
+| [nearest](../examples/general/nearest.json) | Which rational root of $6x^3-17x^2-5x+6$ is nearest to 1? | 1/2 |
+| [route](../examples/general/route.json) | Which trip is cheapest, and earliest among the cheapest? | `north` at 6 |
+| [odd-sums](../examples/general/odd-sums.json) | Is the sum of the first $n$ odd numbers $n^2$ for $n\le 40$? | Proved |
+| [euler](../examples/general/euler.json) | Is $n^2+n+41$ prime for $n\le 45$? | Refuted by $n=40$ |
+| [half](../examples/general/half.json) | Is there a positive rational $x$ with $4x^2=9$? | 3/2 |
+| [primes](../examples/general/primes.json) | Which numbers up to 10, 30 and 50 are prime? A [grid](#generate-a-family) for `problema family` | 4, 10 and 15 primes |
+| [unit-fractions](../examples/general/unit-fractions.json) | Which integers $1\le x\le y\le z$ have $\frac1x+\frac1y+\frac1z=1$? | (2, 3, 6), (2, 4, 4) and (3, 3, 3) |
+| [circles](../examples/general/circles.json) | For which $n\le 40$ does $x^2+y^2=n$ have 8 integer solutions? | 5, 10, 13, 17, 20, 26, 29, 34, 37 and 40 |
+
+### What an unknown can be
+
+| Domain | Values |
+|---|---|
+| `[e, …]` | Each of these expressions. A list with one expression is a definition |
+| `{"range": [a, b]}` | The integers from `a` to `b` |
+| `{"from": family}` | The results of a [family](#find-a-task), written as in its `where` field |
+| `"integer"`, `"rational"` | Every integer, or every rational number |
+
+A domain can use the other unknowns. Their order does not matter, as long as
+they do not depend on each other in a circle.
+
+### What a value can be
+
+All [operators for finite domains](#compose-a-constraint) work here, with
+rational numbers too. `mod` needs integers, and its divisor can be any
+expression. These are new:
+
+| Expression | Value |
+|---|---|
+| `["div", a, b]` | The exact quotient. `["div", 1, 2]` is one half, in answers too |
+| `["pow", a, n]` | A power with an integer exponent |
+| `["neg", a]`, `["floor", a]` | The opposite number, and the next integer below |
+| `["when", c, e]` | `e` if the condition `c` is true |
+| `["divisors", ["gcd", a, b]]` | The result of a family that has exactly one |
+| `["count", domains, rule]` | How many solutions the inner question has |
+| `["exists", domains, rule]` | Whether it has one |
+| `["sum", domains, rule, e]`, `["product", …]` | `e` at every solution, added or multiplied |
+| `["min", domains, rule, e]`, `["max", …]` | The least or the greatest value of `e` |
+| `["unique", domains, rule, e]` | `e` at the only solution |
+| `["prove", domains, rule, e]` | Whether `e` is true at every solution |
+
+The arguments of a family are numbers and `["var", "n"]`. To use a calculated
+number, give it a name first, as in `"m": [["mod", ["var", "n"], 7]]`. Problema
+refuses a question if a family cannot read its arguments for any values. The
+section of each family says what it reads. A field, for example, takes a root only
+of a polynomial with integer coefficients, and an exponent is at least 0. If a
+family cannot read its arguments for some values, such as −1 beads in a ring, the
+rule has to leave these out.
+
+Numbers, conditions and labels do not mix. `["eq", ["divisors", ["coprime", a, b]], 1]`
+is a condition, and `["divisors", ["coprime", a, b]]` is a number. A name has ASCII
+letters, digits and `_`.
+
+An expression can have no value. Examples are a division by an unknown that is
+zero, a family with two results and the least of no numbers. A condition without a
+value does not hold, and a solution whose cost has no value takes no part in `min`
+and `max`. The controlled English of a question says which of these rules it needs,
+and the [specification](specification.md#the-general-language) has all of them.
+Problema refuses what is probably a slip: a part without names that has no value,
+such as `["div", 1, 0]`, and a value that a list repeats.
+
+A `cost` is a number or `["tuple", a, b, …]`, which compares `a` first and
+then `b`. A `claim` is any condition.
+
+### What the search can settle
+
+Problema chooses the unknowns one after another, as soon as their domains are
+known. It tests each part of an `and` as soon as the names in it have values, so
+add conditions that fail early. The search may visit 65,536 values and parts of
+expressions. Lean repeats all of them.
+
+`"integer"` and `"rational"` have no end, so the rule has to limit the unknown.
+Problema finds the limits itself. $x^2+y^2=25$ and $xy=12$ limit both unknowns, and
+in an inner question the limits can depend on the unknowns around it. All operators
+can limit something, also inside `or`, `not`, `implies` and `if`. A rational unknown
+needs a rule that leaves single numbers, such as $2x=3$.
+
+Some questions need less than that.
+
+- One solution settles `one`, two solutions refute `unique` and one
+  counterexample refutes `prove`. Problema looks for them among small numbers and
+  the numbers in the question.
+- `min` and `max` need limits only for solutions that are better than the answer.
+  The least $m\ge 1$ that 12 and 18 divide is 36, although $m$ has no upper limit.
+- `prove` needs limits only for solutions at which the claim fails. So
+  $x^2+1\ge 2x$ is proved for all integers.
+
+If there are no limits, as for the number of solutions of $x>0$, Problema refuses
+the question and names the unknown. Then add a condition such as
+`["le", ["abs", ["var", "x"]], 100]`. This also helps where Problema overlooks a
+limit, as in $x^2-y^2=45$. For equations and remainders with infinitely many solutions
+use [integer constraints](#solve-integer-systems-without-enumerating-assignments).
+
+`generate`, `verify`, `language`, `cover`, `compare` and `family` read the general
+language. `manifest`, `reformulate` and `family --symbolic` do not. A question
+that needs none of the new words is certified [as before](#finite-domains), with
+a shorter certificate. Lean has [a proof](specification.md#the-general-language)
+that this makes no difference. The short forms, such as a family without `domains`,
+take fewer kinds of questions. If one of them refuses a question that this language
+can ask, the message shows how.
 
 ## Compose certified families
 
@@ -1318,6 +1452,9 @@ Boolean. Use `true` for an unconstrained product.
 For example, `["table",[["var","day"],["var","shift"]],[[1,"am"],[2,"pm"]]]`
 allows precisely the two listed combinations. Any finite relation can be
 specified by its allowed rows, subject to the interface limits.
+
+Other numbers, families and questions about other unknowns can stand in these
+expressions as well. See [the general language](#the-general-language).
 
 ### Choose the question
 

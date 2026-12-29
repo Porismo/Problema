@@ -3,6 +3,7 @@ use super::*;
 use linear::{Interval, Line, optional};
 use model::{Kind, Model};
 mod finite;
+pub(crate) use finite::issue;
 
 pub(crate) fn evaluate(e: &V, row: &V) -> Result<V> {
     if !e.is_array() {
@@ -167,6 +168,7 @@ pub(crate) fn support(p: &V, m: &Model) -> Result<V> {
     }
     let e = &p["where"];
     Ok(observe(match m.kind {
+        Kind::General => general::support(p, m.general.as_ref().unwrap())?,
         Kind::Logic => logic::support(p)?,
         Kind::System => Line::eliminate(p)?.support()?,
         Kind::Finite => finite::support(e, m)?,
@@ -269,6 +271,7 @@ pub(crate) fn candidate(p: &V, m: &Model) -> Result<V> {
         return Ok(Proposal::new(p, plan.witness).total(plan.answer, plan.rule));
     }
     match m.kind {
+        Kind::General => return general::propose(p, m.general.as_ref().unwrap()),
         Kind::Logic => return logic::propose(p),
         Kind::System => {
             let line = Line::eliminate(p)?;

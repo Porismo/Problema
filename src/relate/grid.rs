@@ -111,12 +111,12 @@ pub(super) fn generate(input: &V) -> Result<Design> {
     let mut signals = vec![];
     let mut obs = vec![];
     let cases = family::grid(f, |problem, m| {
-        size += m.volume;
+        let p = generate::candidate(&problem, &m)?;
+        size += m.size();
         ensure!(
             size <= limits::STATES,
             "combined grid work exceeds one verification batch"
         );
-        let p = generate::candidate(&problem, &m)?;
         let case = verify::prepare_model(&problem, m, p, Judgment::All, signals.len())?;
         let (val, proof) = observe(mode, &case, signals.len())?;
         signals.push(val);

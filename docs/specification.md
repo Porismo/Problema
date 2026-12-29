@@ -195,7 +195,8 @@ Two more things are values, so they can stand in expressions too.
   arguments of a family are the numbers of its own language and names that stand
   for numbers. If one of them does not suit the family, it has no results at all.
   The [guide](guide.md) says what suits each family. For example, a field takes a
-  root only of a polynomial with integer coefficients.
+  root only of a polynomial with integer coefficients. No certificate rests on this
+  last rule, as explained below.
 
 A domain is a set of values: `{"range": [a, b]}` with the integers from `a` to
 `b`, a list of expressions, `{"from": [family, …]}` with the defined results of a
@@ -228,18 +229,54 @@ would mean something else than they seem to say.
   instead of having no results in any row.
 
 [`General.check`](../Problema/Verdict.lean) settles a question in one
-calculation. It tests the witness and the answer, and it searches the domains if
-they are finite: it chooses the names one by one, as soon as their domains are
-known, and tests each part of the rule as soon as its names have values. A
-certificate can also show rows that settle something: a solution, two different
-solutions, or a counterexample. Then `check` tests these rows and nothing else.
-They are the only evidence about a domain without an end, and an inner question
-over such a domain is not settled at all. The verdict says for each of coverage,
-coherence and validity: yes, no, or not settled. `check_correct` proves that
-everything it settles is true of `General.meaning`. In a certificate the kernel
-evaluates `check`, so nothing that was found outside Lean is trusted. The
-certificate also lists samples: numbers for the names with which each family can
-read its arguments.
+calculation. It tests the witness and the answer, and it searches the domains: it
+chooses the names one by one, as soon as their domains are known, and tests each
+part of the rule as soon as its names have values. A certificate can also show
+rows that settle something: a solution, two different solutions, or a
+counterexample. Then `check` tests these rows and nothing else. The verdict says
+for each of coverage, coherence and validity: yes, no, or not settled.
+`check_correct` proves that everything it settles is true of `General.meaning`. In
+a certificate the kernel evaluates `check`, so nothing that was found outside Lean
+is trusted. The certificate also lists samples: numbers for the names with which
+each family can read its arguments.
+
+**Names over all integers or all rational numbers** have no list of values. The
+search needs limits for them, and it takes them from the rule. When the names
+before them have values, [`Seek.lean`](../Problema/Seek.lean) keeps an interval for
+each name that waits, and makes it smaller in three steps.
+
+1. It uses every condition a few times. A condition says something about its
+   parts, and this is passed down to the names through all operators. For
+   $x^2+y^2=25$, both names lie between −5 and 5. For $xy=12$ they lie between
+   −12 and 12.
+2. If a name still has no end on one side, the search assumes that the name is
+   far beyond the other end. If the conditions contradict this, it looks for the
+   nearest distance 1, 2, 4, … at which they still do. This gives $1/x+1/y+1/z=1$
+   with $1\le x\le y\le z$ a limit for $x$, then for $y$, then for $z$.
+3. The name with the fewest values comes next: the integers in its interval, up
+   to 65,536 of them. A rational name needs an interval with only one number, or
+   two such intervals on the two sides of 0.
+
+A limit can be wider than necessary, because all conditions are tested again at
+the values. It cannot be too narrow: `Bounds.solve_right` proves that every
+solution is found, and only once. The limits of an inner question can depend on
+the names around it.
+
+**Three outcomes.** An expression has a value in a row, it has none, or the
+calculation does not settle it. Two things are not settled: a question about names
+without limits, and a family that cannot read its arguments in that row. They never
+count as "no value" or "no solutions". An expression with such a part is not
+settled either, except where the other parts decide: a false part decides `and`, a
+true part decides `or`, one part can decide `implies`, and `if` and `when` need
+only the part that the condition selects. In the same way, one false condition
+excludes a row, whatever else is not settled there. So a question can leave out
+the values that a family cannot read. `run_correct` proves that every settled value
+is the one that `General.meaning` gives the expression.
+
+**Optima and claims.** A minimum is right if no solution costs less. The search
+uses this as one more condition, so its limits can be enough: the least $m\ge 1$
+that 12 and 18 divide is 36, although the rule has no greatest $m$. `max` works in
+the same way, and `prove` with the condition that the claim is not true.
 
 `General.whole` is the meaning of every question: of a well-formed question with
 named unknowns its general meaning, and of any other question the meaning in the

@@ -92,7 +92,13 @@ import Problema.Stated
 import Problema.General
 import Problema.Walk
 import Problema.Depends
+import Problema.Interval
+import Problema.Bounds
+import Problema.Estimate
+import Problema.Seek
+import Problema.Observe
 import Problema.Compute
+import Problema.Values
 import Problema.Verdict
 import Problema.Kinds
 import Problema.Phrase

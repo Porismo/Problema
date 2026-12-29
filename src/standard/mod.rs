@@ -431,13 +431,11 @@ impl Worker {
                         continue;
                     }
                 };
-                let weight = cost(&p);
-                if limits::flush(block.cases.len(), block.volume, m.volume)
-                    || block.cost + weight > RUN
+                let (weight, size) = (cost(&p), m.size());
+                if limits::flush(block.cases.len(), block.volume, size) || block.cost + weight > RUN
                 {
                     self.enqueue(std::mem::take(&mut block));
                 }
-                let size = m.volume;
                 let case = external(&p).and_then(|_| {
                     verify::prepare_model(&p, m, candidate, Judgment::All, self.next)
                 });

@@ -100,6 +100,22 @@ pub(crate) fn finite(e: &V) -> bool {
     fragments::find(e).is_some()
 }
 
+/// Whether a word names a family.
+pub(crate) fn known(word: &str) -> bool {
+    fragments::named(word).is_some()
+}
+
+/// Whether a family can read its arguments.
+pub(crate) fn readable(e: &V) -> Result<()> {
+    (family(e)?.raw)(e).map(drop)
+}
+
+/// Whether a family can read its arguments and is small enough.
+pub(crate) fn check(e: &V) -> Result<()> {
+    readable(e)?;
+    family(e)?.check_size.map_or(Ok(()), |check| check(e))
+}
+
 fn family(e: &V) -> Result<&'static fragments::Family> {
     fragments::find(e).context("expected rational values")
 }
@@ -255,5 +271,6 @@ pub(crate) fn model(p: &V, symbolic: bool, cached: &mut Option<Arc<Prepared>>) -
         vars: Map::new(),
         axes: vec![],
         volume: op(&p["where"])?.1.len().max(1),
+        general: None,
     })
 }

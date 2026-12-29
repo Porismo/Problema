@@ -11,6 +11,7 @@ mod exact;
 pub mod family;
 mod fractions;
 mod fragments;
+mod general;
 mod generate;
 pub mod language;
 mod library;

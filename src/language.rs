@@ -2,7 +2,7 @@
 use super::*;
 use model::Model;
 
-const INFIX: [(&str, &str); 14] = [
+pub(crate) const INFIX: [(&str, &str); 14] = [
     ("eq", "="),
     ("ne", "!="),
     ("lt", "<"),
@@ -72,8 +72,23 @@ fn show(e: &V) -> Result<String> {
 }
 pub fn render(p: &V) -> Result<String> {
     external(p)?;
-    Model::new(p, false)?;
-    wording(p)
+    statement(p, &Model::new(p, false)?)
+}
+/// The statement of a question whose model is known.
+pub(crate) fn statement(p: &V, m: &Model) -> Result<String> {
+    if m.general.is_some() {
+        general::write(p)
+    } else {
+        wording(p)
+    }
+}
+pub(crate) fn question(ask: &str) -> Result<&'static str> {
+    let found = QUESTIONS.iter().find(|(k, _)| *k == ask);
+    Ok(found.context("invalid question")?.1)
+}
+pub(crate) fn asked(line: &str) -> Result<&'static str> {
+    let found = QUESTIONS.iter().find(|(_, s)| *s == line);
+    Ok(found.context("invalid question")?.0)
 }
 fn endpoint(v: &V) -> String {
     v.as_str().map_or_else(|| v.to_string(), str::to_owned)
@@ -153,12 +168,7 @@ pub(crate) fn wording(p: &V) -> Result<String> {
                 .unwrap_or_else(|| j!(["le", x(), p["bound"]]));
             format!("Prove {} for every solution.", show(&claim)?)
         }
-        q => QUESTIONS
-            .iter()
-            .find(|(k, _)| *k == q)
-            .context("invalid question")?
-            .1
-            .into(),
+        q => question(q)?.into(),
     });
     Ok(lines.join("\n"))
 }
@@ -358,6 +368,9 @@ fn between<'a>(s: &'a str, left: &str, right: &str) -> Result<&'a str> {
         .context("invalid wording")
 }
 pub fn parse(text: &str) -> Result<V> {
+    if general::begins(text) {
+        return general::parse(text);
+    }
     decode_wording(text, false)
 }
 pub(crate) fn decode_wording(text: &str, template: bool) -> Result<V> {
@@ -474,11 +487,7 @@ pub(crate) fn decode_checked(text: &str, template: bool, validated: Option<&V>) 
             p["bound"] = b.clone();
         }
     } else {
-        p["ask"] = j!(QUESTIONS
-            .iter()
-            .find(|(_, s)| s == question)
-            .context("invalid question")?
-            .0);
+        p["ask"] = j!(asked(question)?);
     }
     if let Some(expected) = validated {
         ensure!(

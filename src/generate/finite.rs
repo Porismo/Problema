@@ -214,7 +214,7 @@ pub(super) fn search(p: &V, m: &Model, q: &str) -> Result<V> {
     issue(p, q, first, other, count, all)
 }
 
-fn issue(
+pub(crate) fn issue(
     p: &V,
     q: &str,
     first: Option<V>,

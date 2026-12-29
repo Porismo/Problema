@@ -17,7 +17,7 @@ const PAGES: usize = limits::STATES / WORD;
 
 fn plan(p: &V) -> Result<(Vec<V>, Join)> {
     external(p)?;
-    Model::new(p, false)?;
+    Model::new(p, false)?.plain()?;
     let single = || Ok((vec![declaration(p)?], Join::Single));
     let e = &p["where"];
     if fractions::finite(e) {

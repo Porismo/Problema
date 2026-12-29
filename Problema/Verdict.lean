@@ -1,12 +1,13 @@
-import Problema.Compute
+import Problema.Values
 /-!
-Settle a whole question in one calculation. `check` tests rows, searches the domains if
-they can be listed and compares what it finds with an answer. `check_correct` proves that
-everything it settles is true of `meaning`. Domains without an end cannot be searched, but
-rows in them can still be tested.
+Settle a whole question in one calculation. `check` tests rows, searches the domains and compares
+what it finds with an answer. `check_correct` proves that everything it settles is true of
+`meaning`. A domain can be endless: the rule then has to give limits, together with what the
+question asks. If nothing gives limits, rows can still be tested.
 -/
 
 namespace Problema.General
+open Bounds (Claim Clause Completes Estimate Guess)
 
 /-! ### Answers -/
 
@@ -31,73 +32,104 @@ def between (a b : Option Value) (v : Value) : Bool :=
   | .int i, some l, some h => decide (l ≤ i) && decide ((i : Rat) ≤ h)
   | _, _, _ => false
 
-variable (library : List Solver)
+variable (library : Tools)
+
+/-- `a` and `b`. A part that is false settles it. -/
+def also : Option Bool → Option Bool → Option Bool
+  | some true, b => b
+  | some false, _ => some false
+  | none, some false => some false
+  | none, _ => none
 
 /-- Whether a value is in a domain, which can be infinite. -/
-def admits : Data → Option (Env → Value → Bool)
+noncomputable def admits : Data → Option (Env → Value → Option Bool)
   | .word w =>
-    if w = w!"integer" then some fun _ v => match v with | .int _ => true | _ => false
+    if w = w!"integer" then some fun _ v => some (match v with | .int _ => true | _ => false)
     else if w = w!"rational" then
-      some fun _ v => match v with | .int _ => true | .ratio q => !(Nat.beq q.den 1) | _ => false
+      some fun _ v => some (match v with
+        | .int _ => true
+        | .ratio q => !(Nat.beq q.den 1)
+        | _ => false)
     else none
-  | .list xs => (runs library xs).map fun fs r v => fs.any fun f => decide (f r = some v)
+  | .list xs => (runs library xs).map fun fs r v =>
+    if fs.any fun f => decide (f.value.at r = some (some v)) then some true
+    else if fs.all fun f => (f.value.at r).isSome then some false else none
   | .object (.cons n (.list xs) .nil) =>
     if n = w!"range" then
       (runs library xs).bind fun
-      | [a, b] => some fun r v => between (a r) (b r) v
+      | [a, b] => some fun r v =>
+        (a.value.at r).bind fun a => (b.value.at r).map fun b => between a b v
       | _ => none
     else if n = w!"from" then
       (supply library xs).bind fun (f, ys) =>
-        (results f.run ys).map fun vs r v => decide (v ∈ (vs r).getD [])
+        (supplied f.run ys).map fun vs r v => (vs.at r).map fun vs => decide (v ∈ vs)
     else none
   | _ => none
 
-/-- Whether a row gives every name, in order, a value in its domain. -/
-def fits : Fields → Option (Env → Env → Bool)
-  | .nil => some fun _ x => x.isEmpty
+/-- Every name has a value in its domain. The domains see all names in `r`. -/
+noncomputable def fits : Fields → Option (Env → Env → Option Bool)
+  | .nil => some fun _ x => some x.isEmpty
   | .cons n d ds => (admits library d).bind fun d => (fits ds).map fun row r x =>
     match x with
-    | (m, v) :: y => Nat.beq m n && d r v && row r y
-    | [] => false
+    | (m, v) :: y => if Nat.beq m n then also (d r v) (row r y) else some false
+    | [] => some false
 
 /-! ### Solutions
 
 `hints` are rows that settle something without a search. They count only if each of them
 is what it has to be: a certificate shows them to its reader. -/
 
-/-- A test for solutions, and all of them if they can be listed. The names in a listed row
-can have another order. -/
+/-- A test for solutions, all of them if they can be listed, and a search that finds out whether a
+further condition excludes all of them. The names in a listed row can have another order. -/
 structure Space where
-  test : Env → Bool
+  test : Env → Option Bool
   found : Option (List Env)
+  excluded : Clause → Option Bool
 
-def space (ds : Fields) (rule : Data) : Option Space :=
-  (fits library ds).bind fun row => (run library rule).map fun f => {
-    test := fun x => row x x && yes (f x)
-    found := (choices library ds).bind fun cs =>
-      (search cs ((split library rule).getD [⟨mentions rule, f⟩])).map fun find => find [] }
+/-- The condition is false in every row of the list. -/
+noncomputable def refute (c : Clause) : List Env → Option Bool
+  | [] => some true
+  | y :: ys =>
+    match c.holds y with
+    | some true => some false
+    | some false => refute c ys
+    | none => if refute c ys = some false then some false else none
+
+noncomputable def space (ds : Fields) (rule : Data) : Option Space :=
+  (fits library ds).bind fun row => (run library rule).bind fun f =>
+    (unknowns library ds).map fun us =>
+      let ps := (split library rule).getD [⟨mentions rule, f⟩]
+      let test x := also (row x x) ((f.value.at x).map yes)
+      match direct us ps with
+      | some find => ⟨test, some (find []), fun c => refute c (find [])⟩
+      | none => ⟨test, Bounds.allRows (seek us ps [] []), fun c =>
+          (Bounds.anyRow (seek us ps [c] [])).map fun b => !b⟩
 
 namespace Space
 variable (s : Space)
 
 /-- The solutions at which `c` has a value. -/
-def only {α : Type} (c : Env → Option α) : Space where
-  test x := s.test x && (c x).isSome
-  found := s.found.map fun ys => ys.filter fun y => (c y).isSome
+def only {α : Type} (c : Finding (Option α)) : Space where
+  test x := also (s.test x) ((c.at x).map Option.isSome)
+  found := s.found.bind fun ys =>
+    if ys.all fun y => (c.at y).isSome then
+      some (ys.filter fun y => ((c.at y).getD none).isSome) else none
+  excluded _ := none
 
 /-- The witness is a solution. Without a witness: there is no solution. -/
 def covers : Option Env → Option Bool
-  | some w => some (s.test w)
+  | some w => s.test w
   | none => s.found.map List.isEmpty
 
 /-- There is a solution, such as the one in `hints`. -/
 def any : List Env → Option Bool
   | [] => s.found.map fun ys => !ys.isEmpty
-  | [x] => if s.test x then some true else none
+  | [x] => if s.test x = some true then some true else none
   | _ => none
 
 /-- Two different solutions. -/
-def two (x y : Env) : Bool := s.test x && s.test y && decide (x ≠ y)
+def two (x y : Env) : Bool :=
+  decide (s.test x = some true) && decide (s.test y = some true) && decide (x ≠ y)
 
 /-- There is exactly one solution. Two different ones in `hints` refute it. -/
 def single : List Env → Option Bool
@@ -111,11 +143,11 @@ def single : List Env → Option Bool
 `hints` that is only a solution or only in the list refutes it. -/
 def lists (ns : List Nat) (xs : List Env) : List Env → Option Bool
   | [] => s.found.bind fun ys => if ys.map (arrange ns) = xs then some true else none
-  | [x] => if s.test x != decide (x ∈ xs) then some false else none
+  | [x] => (s.test x).bind fun b => if b != decide (x ∈ xs) then some false else none
   | _ => none
 
 /-- There are exactly this many solutions. Rows in `hints` are of no use here. -/
-def count (n : Option Nat) : List Env → Option Bool
+noncomputable def count (n : Option Nat) : List Env → Option Bool
   | [] => s.found.bind fun ys => if n = some (size 0 ys) then some true else none
   | _ => none
 
@@ -134,34 +166,54 @@ def shape (t : Ask.Shape) (hints : List Env) : Option Bool :=
       | _, _ => none
   else none
 
+/-- No solution satisfies the condition. A solution in `hints` that does refutes it. -/
+noncomputable def without (c : Clause) : List Env → Option Bool
+  | [] => s.excluded c
+  | [y] => if s.test y = some true ∧ c.holds y = some true then some false else none
+  | _ => none
+
 /-- `x` is a solution, and no other solution has a better cost. A row in `hints` with a
 better cost refutes it. -/
-def best (le : List Rat → List Rat → Bool) (c : Env → Option (List Rat)) (hints : List Env)
-    (x : Env) : Option Bool :=
-  match c x with
+noncomputable def best (c : Finding (Option (List Rat))) (better : List Rat → Clause)
+    (hints : List Env) (x : Env) : Option Bool :=
+  (c.at x).bind fun
   | none => some false
-  | some v =>
-    let fine (y : Env) := match c y with | some w => le v w | none => true
-    if !s.test x then some false else
-    match hints with
-    | [] => s.found.map fun ys => ys.all fine
-    | [y] => if s.test y && !fine y then some false else none
-    | _ => none
-
-/-- The claim is true at every solution. A solution in `hints` at which it is not refutes it. -/
-def always (f : Fun) : List Env → Option Bool
-  | [] => s.found.map fun ys => ys.all fun y => yes (f y)
-  | [x] => if s.test x && !yes (f x) then some false else none
-  | _ => none
+  | some v => (s.test x).bind fun b => if b then s.without (better v) hints else some false
 
 end Space
 
+/-- A cost: the numbers that are compared, and what is known about the first of them. -/
+structure Price where
+  cost : Finding (Option (List Rat))
+  first : Guess
+  names : List Nat
+  single : Bool
+
 /-- The numbers in `["tuple", a, b]`, or the only one. -/
-def price (d : Data) : Option (Env → Option (List Rat)) :=
+noncomputable def price (d : Data) : Option Price :=
   let numbers (fs : List Fun) (r : Env) := (values fs r).bind fun vs => vs.mapM Value.rational
+  let all (fs : List Look) (names : List Nat) : Option Price :=
+    (Finding.lift (fun fs => some (numbers fs)) (fs.map Look.value)).map fun c =>
+      ⟨c, ((fs.map Look.guess).head?).getD fun _ _ => .nothing, names, fs.length = 1⟩
   match d with
-  | e!["tuple" | xs] => (runs library xs).map numbers
-  | d => (run library d).map fun f => numbers [f]
+  | e!["tuple" | xs] => (runs library xs).bind fun fs => all fs (mentioned xs)
+  | d => (run library d).bind fun f => all [f] (mentions d)
+
+/-- The condition that a cost is better than `v`. If there are several numbers, the first one is
+not worse. -/
+noncomputable def Price.better (p : Price) (least : Bool) (v : List Rat) : Clause where
+  names := p.names
+  holds r := (p.cost.at r).map fun
+    | some w => if least then !decide (v ≤ w) else !decide (w ≤ v)
+    | none => false
+  claim g r :=
+    match v with
+    | [] => .any
+    | q :: _ =>
+      let first := p.first g r
+      let bound := Estimate.known (some (.number q))
+      if least then (Estimate.order (.less p.single) (.less p.single) first bound).yes
+      else (Estimate.order (.less p.single) (.less p.single) bound first).yes
 
 /-- What a calculation has settled. `none` means that it has not. -/
 structure Verdict where
@@ -174,23 +226,23 @@ structure Verdict where
   deriving DecidableEq
 
 /-- An optimum exists if the given one is right, or if some solution has a cost. -/
-def optimum (s : Space) (le : List Rat → List Rat → Bool) (c : Env → Option (List Rat))
-    (w : Option Env) (hints : List Env) (a : Option Env) : Verdict :=
-  match a.bind (s.best le c hints) with
-  | some true => ⟨(s.only c).covers w, some true, some true⟩
-  | v => ⟨(s.only c).covers w, (s.only c).any [], v⟩
+noncomputable def optimum (s : Space) (least : Bool) (p : Price) (w : Option Env)
+    (hints : List Env) (a : Option Env) : Verdict :=
+  match a.bind (s.best p.cost (p.better least) hints) with
+  | some true => ⟨(s.only p.cost).covers w, some true, some true⟩
+  | v => ⟨(s.only p.cost).covers w, (s.only p.cost).any [], v⟩
 
-def judge (ns : List Nat) (s : Space) (w : Option Env) (hints : List Env) :
+noncomputable def judge (ns : List Nat) (s : Space) (w : Option Env) (hints : List Env) :
     (a : Request) → Option (Answer a) → Option Verdict
-  | .one, a => some ⟨s.covers w, s.any hints, a.map s.test⟩
-  | .unique, a => some ⟨s.covers w, s.single hints, a.map s.test⟩
+  | .one, a => some ⟨s.covers w, s.any hints, a.bind s.test⟩
+  | .unique, a => some ⟨s.covers w, s.single hints, a.bind s.test⟩
   | .all, a => some ⟨s.covers w, some true, a.bind fun xs => s.lists ns xs hints⟩
   | .count, a => some ⟨s.covers w, some true, a.bind fun n => s.count n hints⟩
   | .classify, a => some ⟨s.covers w, some true, a.bind fun t => s.shape t hints⟩
-  | .min c, a => (price library c).map fun c => optimum s (fun v w => decide (v ≤ w)) c w hints a
-  | .max c, a => (price library c).map fun c => optimum s (fun v w => decide (w ≤ v)) c w hints a
+  | .min c, a => (price library c).map fun c => optimum s true c w hints a
+  | .max c, a => (price library c).map fun c => optimum s false c w hints a
   | .prove c, a => (run library c).map fun f =>
-    match s.always f hints with
+    match s.without (f.other (mentions c)) hints with
     | some b => ⟨s.covers w, some b, a.map fun _ => b⟩
     | none => ⟨s.covers w, none, none⟩
 
@@ -204,8 +256,8 @@ def readable (samples : List Env) : Data → Bool
 /-- Settle a question: test the witness, find out whether there is an answer and check the
 given one. For each family with names in its arguments, `samples` has a row that makes them
 readable. -/
-def check (samples : List Env) (q : Statement) (w : Option Env) (a : Option (Answer q.request))
-    (hints : List Env) : Option Verdict :=
+noncomputable def check (samples : List Env) (q : Statement) (w : Option Env)
+    (a : Option (Answer q.request)) (hints : List Env) : Option Verdict :=
   match q.scope with
   | .named ds =>
     if declared ds q.rule q.request && (used ds q.rule q.request).all
@@ -227,6 +279,23 @@ theorem Tells.some {p : Prop} {c : Bool} (h : p ↔ c = true) : Tells (some c) p
 theorem Tells.congr {p q : Prop} {b : Option Bool} (h : Tells b p) (e : q ↔ p) : Tells b q :=
   fun c hc => e.trans (h c hc)
 
+theorem Tells.map {α : Type} {a : Option α} {f : α → Bool} {p : Prop}
+    (h : ∀ v, a = Option.some v → (p ↔ f v = true)) : Tells (a.map f) p := by
+  rintro _ e
+  obtain ⟨v, k, rfl⟩ := Option.map_eq_some_iff.mp e
+  exact h v k
+
+theorem Tells.also {a b : Option Bool} {p q : Prop} (h : Tells a p) (k : Tells b q) :
+    Tells (also a b) (p ∧ q) := by
+  rcases a with _ | _ | _ <;> rcases b with _ | _ | _
+  · exact .none
+  · exact .some ⟨fun e => (k _ rfl).mp e.2, nofun⟩
+  · exact .none
+  iterate 3 exact .some ⟨fun e => (h _ rfl).mp e.1, nofun⟩
+  · exact .none
+  · exact .some ⟨fun e => (k _ rfl).mp e.2, nofun⟩
+  · exact .some ⟨fun _ => rfl, fun _ => ⟨(h _ rfl).mpr rfl, (k _ rfl).mpr rfl⟩⟩
+
 theorem between_iff {a b : Option Value} {v : Value} : between a b v = true ↔ Between a b v := by
   unfold between Between
   split
@@ -240,10 +309,27 @@ theorem between_iff {a b : Option Value} {v : Value} : between a b v = true ↔ 
     rintro ⟨i, l, h, rfl, ha, hb, -⟩
     exact no i l h rfl ha hb
 
-variable {library : List Solver}
+variable {library : Tools}
 
-theorem admits_correct : (d : Data) → {t : Env → Value → Bool} → admits library d = some t →
-    ∃ D, domain (families library) d = some D ∧ ∀ r v, D r v ↔ t r v = true
+theorem number_or (v : Value) : (∃ q, v = .number q) ↔ (match v with
+    | .int _ => true | .ratio q => !(Nat.beq q.den 1) | _ => false) = true := by
+  cases v with
+  | int i => simp only [iff_true]; exact ⟨i, (number_int i).symm⟩
+  | ratio q =>
+    rw [Bool.not_eq_true', ← Bool.not_eq_true, Nat.beq_eq]
+    constructor
+    · rintro ⟨p, hp⟩
+      unfold Value.number at hp
+      split at hp
+      · cases hp
+      · next ne => cases hp; exact ne
+    · intro ne; exact ⟨q, by unfold Value.number; rw [ite_eq_right ne]⟩
+  | bit b | word w =>
+    simp only [Bool.false_eq_true, iff_false]
+    rintro ⟨p, hp⟩; unfold Value.number at hp; split at hp <;> cases hp
+
+theorem admits_correct : (d : Data) → {t : Env → Value → Option Bool} → admits library d = some t →
+    ∃ D, domain (families library) d = some D ∧ ∀ r v, Tells (t r v) (D r v)
   | .word w, _, h => by
     rw [admits] at h
     rw [domain]
@@ -251,49 +337,54 @@ theorem admits_correct : (d : Data) → {t : Env → Value → Bool} → admits 
     · next hw =>
       cases h
       rw [ite_eq_left hw]
-      refine ⟨_, rfl, fun _ v => ?_⟩
+      refine ⟨_, rfl, fun _ v => .some ?_⟩
       cases v <;> simp
     · next hw =>
       rw [ite_eq_right hw]
       split at h
-      · next hw =>
-        cases h
-        rw [ite_eq_left hw]
-        refine ⟨_, rfl, fun _ v => ?_⟩
-        cases v with
-        | int i => simp only [iff_true]; exact ⟨i, (number_int i).symm⟩
-        | ratio q =>
-          rw [Bool.not_eq_true', ← Bool.not_eq_true, Nat.beq_eq]
-          constructor
-          · rintro ⟨p, hp⟩
-            unfold Value.number at hp
-            split at hp
-            · cases hp
-            · next ne => cases hp; exact ne
-          · intro ne; exact ⟨q, by unfold Value.number; rw [ite_eq_right ne]⟩
-        | bit b =>
-          simp only [Bool.false_eq_true, iff_false]
-          rintro ⟨p, hp⟩; unfold Value.number at hp; split at hp <;> cases hp
-        | word w =>
-          simp only [Bool.false_eq_true, iff_false]
-          rintro ⟨p, hp⟩; unfold Value.number at hp; split at hp <;> cases hp
+      · next hw => cases h; rw [ite_eq_left hw]; exact ⟨_, rfl, fun _ v => .some (number_or v)⟩
       · contradiction
   | .list xs, _, h => by
     rw [admits] at h
-    obtain ⟨fs, hf, rfl⟩ := Option.map_eq_some_iff.mp h
-    refine ⟨_, by rw [domain, runs_correct xs hf]; rfl, fun r v => ?_⟩
-    simp [List.any_eq_true]
+    obtain ⟨ls, hl, rfl⟩ := Option.map_eq_some_iff.mp h
+    obtain ⟨L, rfl, ht, hL⟩ := runs_right xs hl
+    refine ⟨_, by rw [domain, ht]; rfl, fun r v => ?_⟩
+    dsimp only
+    split
+    · next h =>
+      obtain ⟨l, m, h⟩ := List.any_eq_true.mp h
+      obtain ⟨p, hp, rfl⟩ := List.mem_map.mp m
+      exact .some ⟨fun _ => rfl, fun _ => ⟨p.2, List.mem_map_of_mem hp,
+        (hL p hp).value.at (of_decide_eq_true h)⟩⟩
+    · next no =>
+      split
+      · next all =>
+        refine .some ⟨?_, nofun⟩
+        rintro ⟨f, m, e⟩
+        obtain ⟨p, hp, rfl⟩ := List.mem_map.mp m
+        have m' := List.mem_map_of_mem (f := Prod.fst) hp
+        obtain ⟨u, hu⟩ := Option.isSome_iff_exists.mp (List.all_eq_true.mp all _ m')
+        rw [(hL p hp).value.at hu] at e
+        exact absurd (List.any_eq_true.mpr ⟨_, m', decide_eq_true (e ▸ hu)⟩) no
+      · exact .none
   | .object (.cons n (.list xs) .nil), _, h => by
     rw [admits] at h
     rw [domain]
     split at h
     · next hn =>
       rw [ite_eq_left hn]
-      obtain ⟨fs, hf, h⟩ := Option.bind_eq_some_iff.mp h
-      rw [runs_correct xs hf]
-      split at h
-      · cases h; exact ⟨_, rfl, fun r v => between_iff.symm⟩
-      · contradiction
+      obtain ⟨ls, hl, h⟩ := Option.bind_eq_some_iff.mp h
+      obtain ⟨L, rfl, ht, hL⟩ := runs_right xs hl
+      rw [ht]
+      match L, h with
+      | [(a, f), (b, g)], h =>
+        cases h
+        refine ⟨_, rfl, fun r v c hc => ?_⟩
+        obtain ⟨x, hx, hc⟩ := Option.bind_eq_some_iff.mp hc
+        obtain ⟨y, hy, rfl⟩ := Option.map_eq_some_iff.mp hc
+        have h1 : f r = x := (hL _ (.head _)).value.at hx
+        have h2 : g r = y := (hL _ (.tail _ (.head _))).value.at hy
+        exact h1 ▸ h2 ▸ between_iff.symm
     · next hn =>
       rw [ite_eq_right hn]
       split at h
@@ -301,9 +392,11 @@ theorem admits_correct : (d : Data) → {t : Env → Value → Bool} → admits 
         rw [ite_eq_left hm]
         obtain ⟨⟨F, ys⟩, hs, h⟩ := Option.bind_eq_some_iff.mp h
         obtain ⟨vs, hv, rfl⟩ := Option.map_eq_some_iff.mp h
+        obtain ⟨g, hg, k⟩ := supplied_right hv
         rw [source_supply hs]
-        refine ⟨_, by rw [Option.bind_some]; dsimp only; rw [F.exact, hv]; rfl, fun r v => ?_⟩
-        cases e : vs r <;> simp [e]
+        refine ⟨_, by rw [Option.bind_some]; dsimp only; rw [F.exact, hg]; rfl, fun r v =>
+          .map fun us hu => ?_⟩
+        rcases (k r us hu).1 with e | ⟨e, rfl⟩ <;> simp [e]
       · contradiction
   | .int _, _, h => by simp [admits] at h
   | .bool _, _, h => by simp [admits] at h
@@ -314,12 +407,12 @@ theorem admits_correct : (d : Data) → {t : Env → Value → Bool} → admits 
   | .object (.cons _ (.object _) _), _, h => by simp [admits] at h
   | .object (.cons _ (.list _) (.cons _ _ _)), _, h => by simp [admits] at h
 
-theorem fits_correct : (ds : Fields) → {t : Env → Env → Bool} → fits library ds = some t →
-    ∃ row, frame (families library) ds = some row ∧ ∀ r x, row r x ↔ t r x = true
+theorem fits_correct : (ds : Fields) → {t : Env → Env → Option Bool} → fits library ds = some t →
+    ∃ row, frame (families library) ds = some row ∧ ∀ r x, Tells (t r x) (row r x)
   | .nil, _, h => by
     rw [fits] at h
     cases h
-    exact ⟨_, by rw [frame], fun _ x => by simp⟩
+    exact ⟨_, by rw [frame], fun _ x => .some (by simp)⟩
   | .cons n d ds, _, h => by
     rw [fits] at h
     obtain ⟨t, ht, h⟩ := Option.bind_eq_some_iff.mp h
@@ -328,13 +421,20 @@ theorem fits_correct : (ds : Fields) → {t : Env → Env → Bool} → fits lib
     obtain ⟨row, hrow, rest⟩ := fits_correct ds hu
     refine ⟨_, by rw [frame, hD, hrow]; rfl, fun r x => ?_⟩
     cases x with
-    | nil => simp
+    | nil => exact .some (by simp)
     | cons p y =>
       obtain ⟨m, v⟩ := p
-      simp only [Bool.and_eq_true, Nat.beq_eq, ← same, ← rest]
-      constructor
-      · rintro ⟨_, _, ⟨⟩, a, b⟩; exact ⟨⟨rfl, a⟩, b⟩
-      · rintro ⟨⟨rfl, a⟩, b⟩; exact ⟨_, _, rfl, a, b⟩
+      dsimp only
+      split
+      · next e =>
+        cases Nat.eq_of_beq_eq_true e
+        refine ((same r v).also (rest r y)).congr ⟨?_, fun h => ⟨_, _, rfl, h⟩⟩
+        rintro ⟨_, _, ⟨⟩, h⟩
+        exact h
+      · next e =>
+        refine .some ⟨?_, nofun⟩
+        rintro ⟨_, _, ⟨⟩, -⟩
+        exact absurd (Nat.beq_refl _) e
 
 theorem distinct_nodup : {ns : List Nat} → Reading.distinct ns = true → ns.Nodup
   | [], _ => .nil
@@ -366,30 +466,41 @@ end
 
 namespace Space
 
-/-- The test and the search are right about the solutions `p`. -/
+/-- The tests and the search are right about the solutions `p`. -/
 structure Exact (s : Space) (ns : List Nat) (p : Env → Prop) : Prop where
-  test : ∀ x, s.test x = true ↔ p x
+  test : ∀ x, Tells (s.test x) (p x)
   found : ∀ ys, s.found = some ys → Listed ns p [] ys
+  excluded : ∀ (c : Clause) P, c.Right P → Tells (s.excluded c) (∀ x, p x → ¬ P x)
 
 variable {s : Space} {ns : List Nat} {p : Env → Prop}
 
-theorem Exact.only {α : Type} {c : Env → Option α} (e : s.Exact ns p)
-    (hc : ∀ a b : Env, (∀ n, a.lookup n = b.lookup n) → c a = c b) :
-    (s.only c).Exact ns fun x => p x ∧ (c x).isSome := by
-  refine ⟨fun x => by simp only [Space.only, Bool.and_eq_true, e.test], fun zs h => ?_⟩
-  obtain ⟨ys, hy, rfl⟩ := Option.map_eq_some_iff.mp h
-  have l := e.found ys hy
-  refine ⟨l.once.sublist (List.filter_sublist.map _), fun x => ?_, fun y m => l.same y
-    (List.mem_filter.mp m).1⟩
-  rw [← l.mem]
-  simp only [List.mem_map, List.mem_filter]
-  constructor
-  · rintro ⟨y, ⟨m, k⟩, rfl⟩; exact ⟨⟨y, m, rfl⟩, by rwa [l.entry hc m]⟩
-  · rintro ⟨⟨y, m, rfl⟩, k⟩; exact ⟨y, ⟨m, by rwa [l.entry hc m] at k⟩, rfl⟩
+theorem Exact.only {α : Type} {f : Finding (Option α)} {c : Env → Option α} (e : s.Exact ns p)
+    (right : f.Right c) (hc : ∀ a b : Env, (∀ n, a.lookup n = b.lookup n) → c a = c b) :
+    (s.only f).Exact ns fun x => p x ∧ (c x).isSome := by
+  refine ⟨fun x => (e.test x).also (.map fun v hv => ?_), fun zs h => ?_, fun _ _ _ => .none⟩
+  · rw [right.at hv]
+  · obtain ⟨ys, hy, h⟩ := Option.bind_eq_some_iff.mp h
+    split at h
+    · next all =>
+      cases h
+      have l := e.found ys hy
+      have value : ∀ y ∈ ys, (f.at y).getD none = c y := fun y m => by
+        obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp (List.all_eq_true.mp all y m)
+        rw [hv, right.at hv]; rfl
+      refine ⟨l.once.sublist (List.filter_sublist.map _), fun x => ?_, fun y m => l.same y
+        (List.mem_filter.mp m).1⟩
+      rw [← l.mem]
+      simp only [List.mem_map, List.mem_filter]
+      constructor
+      · rintro ⟨y, ⟨m, k⟩, rfl⟩
+        exact ⟨⟨y, m, rfl⟩, by rwa [l.entry hc m, ← value y m]⟩
+      · rintro ⟨⟨y, m, rfl⟩, k⟩
+        exact ⟨y, ⟨m, by rwa [l.entry hc m, ← value y m] at k⟩, rfl⟩
+    · nomatch h
 
 theorem Exact.covers (e : s.Exact ns p) (w : Option Env) : Tells (s.covers w) (Coverage p w) := by
   cases w with
-  | some w => exact .some (e.test w).symm
+  | some w => exact e.test w
   | none =>
     intro c h
     obtain ⟨ys, hy, rfl⟩ := Option.map_eq_some_iff.mp h
@@ -404,7 +515,7 @@ theorem Exact.any (e : s.Exact ns p) (hints : List Env) : Tells (s.any hints) (�
     rw [(e.found ys hy).nonempty, Bool.not_eq_true']
   · next x =>
     split
-    · next h => exact .some ⟨fun _ => rfl, fun _ => ⟨x, (e.test x).mp h⟩⟩
+    · next h => exact .some ⟨fun _ => rfl, fun _ => ⟨x, (e.test x _ h).mpr rfl⟩⟩
     · exact .none
   · exact .none
 
@@ -425,9 +536,10 @@ theorem Exact.single (e : s.Exact ns p) (hints : List Env) :
   · next x y =>
     split
     · next h =>
-      simp only [two, Bool.and_eq_true, decide_eq_true_iff, e.test] at h
-      refine .some ⟨fun ⟨z, _, only⟩ => absurd ((only x h.1.1).trans (only y h.1.2).symm) h.2,
-        nofun⟩
+      simp only [two, Bool.and_eq_true, decide_eq_true_iff] at h
+      have hx := (e.test x _ h.1.1).mpr rfl
+      have hy := (e.test y _ h.1.2).mpr rfl
+      exact .some ⟨fun ⟨z, _, only⟩ => absurd ((only x hx).trans (only y hy).symm) h.2, nofun⟩
     · exact .none
   · exact .none
 
@@ -443,13 +555,16 @@ theorem Exact.lists (e : s.Exact ns p) (xs hints : List Env) :
       exact ⟨fun _ => rfl, fun _ x => eq ▸ (e.found ys hy).mem x⟩
     · contradiction
   · next x =>
-    split
+    intro c h
+    obtain ⟨b, hb, h⟩ := Option.bind_eq_some_iff.mp h
+    split at h
     · next hx =>
-      refine .some ⟨fun all => ?_, nofun⟩
-      have : s.test x = decide (x ∈ xs) := by
-        rw [Bool.eq_iff_iff, decide_eq_true_iff, e.test]; exact (all x).symm
+      cases h
+      refine ⟨fun all => ?_, nofun⟩
+      have : b = decide (x ∈ xs) := by
+        rw [Bool.eq_iff_iff, decide_eq_true_iff, ← e.test x b hb]; exact (all x).symm
       simp [this] at hx
-    · exact .none
+    · contradiction
   · exact .none
 
 theorem Exact.count (e : s.Exact ns p) (n : Option Nat) (hints : List Env) :
@@ -483,122 +598,260 @@ theorem Exact.shape (e : s.Exact ns p) (t : Ask.Shape) (hints : List Env) :
   · cases h; exact ⟨fun _ => rfl, fun _ => ⟨_, n, rfl⟩⟩
   · contradiction
 
-/-- The relation between two costs that `le` decides, at solutions that have a cost. -/
-theorem Exact.best (e : s.Exact ns p) {le : List Rat → List Rat → Bool}
-    {c : Env → Option (List Rat)}
-    (hc : ∀ a b : Env, (∀ n, a.lookup n = b.lookup n) → c a = c b) (hints : List Env) (x : Env) :
-    Tells (s.best le c hints x) ((p x ∧ (c x).isSome) ∧ ∀ y, p y ∧ (c y).isSome →
-      le ((c x).getD []) ((c y).getD []) = true) := by
-  unfold Space.best
+/-- No solution makes the condition true. -/
+theorem Exact.without (e : s.Exact ns p) {c : Clause} {P : Env → Prop} (hc : c.Right P)
+    (hints : List Env) : Tells (s.without c hints) (∀ x, p x → ¬ P x) := by
+  unfold Space.without
   split
-  · next h => exact .some (by simp [h])
-  · next v h =>
-    have fine : ∀ y, (match c y with | some w => le v w | none => true) = true ↔
-        ((c y).isSome → le v ((c y).getD []) = true) := by
-      intro y; cases c y <;> simp
-    dsimp only
+  · exact e.excluded c P hc
+  · next y =>
     split
-    · next bad =>
-      rw [Bool.not_eq_true', ← Bool.not_eq_true, e.test] at bad
-      exact .some ⟨fun ⟨ok, _⟩ => absurd ok.1 bad, nofun⟩
-    · next good =>
-      rw [Bool.not_eq_true', Bool.not_eq_false, e.test] at good
-      split
-      · intro b hb
-        obtain ⟨ys, hy, rfl⟩ := Option.map_eq_some_iff.mp hb
-        have l := e.found ys hy
-        rw [List.all_eq_true]
-        simp only [fine, h, Option.isSome_some, and_true, good, true_and, Option.getD_some]
-        constructor
-        · intro all y m k
-          have := l.entry hc m
-          have := all (arrange ns y) ⟨(l.mem _).mp (List.mem_map_of_mem m), by rwa [this]⟩
-          rwa [l.entry hc m] at this
-        · rintro all x ⟨hx, k⟩
-          obtain ⟨y, m, rfl⟩ := List.mem_map.mp ((l.mem x).mpr hx)
-          rw [l.entry hc m] at k ⊢
-          exact all y m k
-      · next y =>
-        split
-        · next hy =>
-          rw [Bool.and_eq_true, Bool.not_eq_true', ← Bool.not_eq_true, fine, e.test] at hy
-          exact .some ⟨fun ⟨_, all⟩ =>
-            absurd (fun k => by have := all y ⟨hy.1, k⟩; rwa [h] at this) hy.2, nofun⟩
-        · exact .none
-      · exact .none
-
-theorem Exact.always (e : s.Exact ns p) (hints : List Env) {f : Fun}
-    (hf : ∀ a b : Env, (∀ n, a.lookup n = b.lookup n) → f a = f b) :
-    Tells (s.always f hints) (∀ x, p x → f x = some (.bit true)) := by
-  unfold Space.always
-  split
-  · intro b hb
-    obtain ⟨ys, hy, rfl⟩ := Option.map_eq_some_iff.mp hb
-    have l := e.found ys hy
-    rw [List.all_eq_true]
-    simp only [yes_iff]
-    constructor
-    · intro all y m
-      have := all _ ((l.mem _).mp (List.mem_map_of_mem m))
-      rwa [l.entry hf m] at this
-    · intro all x hx
-      obtain ⟨y, m, rfl⟩ := List.mem_map.mp ((l.mem x).mpr hx)
-      rw [l.entry hf m]
-      exact all y m
-  · next x =>
-    split
-    · next hx =>
-      rw [Bool.and_eq_true, Bool.not_eq_true', ← Bool.not_eq_true, yes_iff, e.test] at hx
-      exact .some ⟨fun all => absurd (all x hx.1) hx.2, nofun⟩
+    · next h =>
+      exact .some
+        ⟨fun all => absurd ((hc.holds y _ h.2).mpr rfl) (all y ((e.test y _ h.1).mpr rfl)),
+        nofun⟩
     · exact .none
   · exact .none
 
+/-- `le` is the relation between two costs, and `better` is the condition that it does not hold. -/
+theorem Exact.best (e : s.Exact ns p) {f : Finding (Option (List Rat))}
+    {c : Env → Option (List Rat)} (right : f.Right c) {le : List Rat → List Rat → Prop}
+    {better : List Rat → Clause}
+    (hb : ∀ v, (∃ x, c x = some v) → (better v).Right fun y => ∃ w, c y = some w ∧ ¬ le v w)
+    (hints : List Env) (x : Env) :
+    Tells (s.best f better hints x) ((p x ∧ (c x).isSome) ∧ ∀ y, p y ∧ (c y).isSome →
+      le ((c x).getD []) ((c y).getD [])) := by
+  intro b h
+  obtain ⟨v, hv, h⟩ := Option.bind_eq_some_iff.mp h
+  have hv := right.at hv
+  cases v with
+  | none => cases h; rw [hv]; exact ⟨fun h => (nomatch h.1.2), nofun⟩
+  | some v =>
+    obtain ⟨b, ht, h⟩ := Option.bind_eq_some_iff.mp h
+    have ht := e.test x b ht
+    cases b with
+    | false => cases h; exact ⟨fun h => (nomatch ht.mp h.1.1), nofun⟩
+    | true =>
+      refine Iff.trans ?_ (e.without (hb v ⟨x, hv⟩) hints _ h)
+      rw [hv]
+      simp only [Option.isSome_some, and_true, ht.mpr rfl, true_and, Option.getD_some]
+      constructor
+      · rintro all y hy ⟨w, hw, no⟩
+        have := all y ⟨hy, by rw [hw]; rfl⟩
+        rw [hw] at this
+        exact no this
+      · rintro all y ⟨hy, k⟩
+        obtain ⟨w, hw⟩ := Option.isSome_iff_exists.mp k
+        rw [hw]
+        exact Classical.byContradiction fun no => all y hy ⟨w, hw, no⟩
+
 end Space
+
+/-- A condition is false in every solution of a list. -/
+theorem refute_correct {c : Clause} {P : Env → Prop} (hc : c.Right P) : (ys : List Env) →
+    Tells (refute c ys) (∀ y ∈ ys, ¬ P y)
+  | [] => .some ⟨fun _ => rfl, fun _ => List.forall_mem_nil _⟩
+  | y :: ys => by
+    have ih := refute_correct hc ys
+    rw [refute]
+    split
+    · next h => exact .some ⟨fun all => absurd ((hc.holds y _ h).mpr rfl) (all y (.head _)), nofun⟩
+    · next h =>
+      exact ih.congr ⟨fun all z m => all z (.tail _ m), fun all =>
+        List.forall_mem_cons.mpr ⟨fun k => (nomatch (hc.holds y _ h).mp k), all⟩⟩
+    · split
+      · next h =>
+        exact .some ⟨fun all => (ih _ h).mp fun z m => all z (.tail _ m), nofun⟩
+      · exact .none
 
 theorem space_correct {ds : Fields} {rule : Data} {s : Space} (h : space library ds rule = some s)
     (nd : (Fields.names ds).Nodup) : ∃ row f, frame (families library) ds = some row ∧
       term (families library) rule = some f ∧
       s.Exact (Fields.names ds) fun x => row x x ∧ f x = some (.bit true) := by
   obtain ⟨t, ht, h⟩ := Option.bind_eq_some_iff.mp h
-  obtain ⟨f, hf, rfl⟩ := Option.map_eq_some_iff.mp h
+  obtain ⟨l, hl, h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨us, hu, h⟩ := Option.map_eq_some_iff.mp h
   obtain ⟨row, hrow, same⟩ := fits_correct ds ht
-  refine ⟨row, f, hrow, run_correct rule hf, fun x => ?_, fun ys hy => ?_⟩
-  · rw [Bool.and_eq_true, yes_iff, same]
-  · obtain ⟨cs, hc, hy⟩ := Option.bind_eq_some_iff.mp hy
-    obtain ⟨find, hs, rfl⟩ := Option.map_eq_some_iff.mp hy
-    obtain ⟨row', hrow', rows, sound, names⟩ := choices_correct ds hc
-    cases hrow.symm.trans hrow'
-    have parts := split_correct rule hf
-    have := search_listed hs sound parts.1 (names ▸ nd) []
-    rw [names] at this
-    simpa only [List.append_nil, ← rows, ← parts.2] using this
+  obtain ⟨f, hf, right⟩ := run_right rule hl
+  obtain ⟨L, rfl, hrow', hL, names⟩ := unknowns_right ds hu
+  obtain ⟨M, hm, hM, all⟩ := split_right rule hl hf right
+  cases hrow.symm.trans hrow'
+  rw [hm] at h
+  rw [← names] at nd ⊢
+  have test (x : Env) : Tells (also (t x x) ((l.value.at x).map yes))
+      (Row (ranges L) x x ∧ f x = some (.bit true)) :=
+    (same x x).also (.map fun v hv => by rw [right.value.at hv, yes_iff])
+  have plain (x : Env) : solutions (Row (ranges L)) f [] x ↔
+      Row (ranges L) x x ∧ f x = some (.bit true) := by rw [solutions, List.append_nil]
+  refine ⟨_, f, hrow, hf, ?_⟩
+  dsimp only at h
+  split at h
+  · next find hd =>
+    cases h
+    have listed := direct_right hL hM all nd hd []
+    rw [funext fun x => propext (plain x)] at listed
+    refine ⟨test, fun ys hy => ?_, fun c P hc => ?_⟩
+    · cases hy; exact listed
+    · refine (refute_correct hc _).congr ⟨fun no y m k => ?_, fun no x hx k => ?_⟩
+      · refine no _ ((listed.mem _).mp (List.mem_map_of_mem m)) ?_
+        rwa [listed.entry (fun a b e => hc.depends a b fun n _ => e n) m]
+      · obtain ⟨y, m, rfl⟩ := List.mem_map.mp ((listed.mem x).mpr hx)
+        rw [listed.entry (fun a b e => hc.depends a b fun n _ => e n) m] at k
+        exact no y m k
+  · cases h
+    refine ⟨test, fun ys hy => ?_, fun c P hc => ?_⟩
+    · have := (seek_right hL hM all (C := []) (List.forall_mem_nil _) nd []).1 ys hy
+      simpa only [and_nothing, plain] using this
+    · refine .map fun b hb => ?_
+      have := (seek_right hL hM all (C := [(c, P)]) (List.forall_mem_singleton.mpr hc) nd []).2 b hb
+      simp only [List.forall_mem_singleton, plain, List.append_nil] at this
+      rw [Bool.not_eq_true', ← Bool.not_eq_true, this]
+      exact ⟨fun no ⟨x, hx, k⟩ => no x hx k, fun no x hx k => no ⟨x, hx, k⟩⟩
 
-theorem price_correct {d : Data} {c : Env → Option (List Rat)} (h : price library d = some c) :
-    cost (families library) d = some c ∧ ∀ a b : Env, (∀ n, a.lookup n = b.lookup n) → c a = c b := by
+/-! ### Costs -/
+
+/-- What is known about a cost is right. -/
+structure Price.Right (p : Price) (c : Env → Option (List Rat)) : Prop where
+  cost : p.cost.Right c
+  depends : ∀ a b, Agree p.names a b → c a = c b
+  first : ∀ g r y, Completes g r y → ∀ w, c y = some w → p.first g r = .nothing ∨
+    ∃ v q qs, w = q :: qs ∧ v.rational = some q ∧ (p.first g r).Sound (some v) y
+  single : p.single = true → ∀ y w, c y = some w → ∃ q, w = [q]
+
+/-- The values of some expressions as numbers. -/
+def numbers (fs : List Fun) (r : Env) : Option (List Rat) :=
+  (values fs r).bind fun vs => vs.mapM Value.rational
+
+theorem numbers_cons {f : Fun} {fs : List Fun} {r : Env} {w : List Rat}
+    (h : numbers (f :: fs) r = some w) : ∃ v q qs, f r = some v ∧ v.rational = some q ∧
+      numbers fs r = some qs ∧ w = q :: qs := by
+  obtain ⟨vs, hv, h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨v, hf, hv⟩ := Option.bind_eq_some_iff.mp hv
+  obtain ⟨vs, hs, rfl⟩ := Option.map_eq_some_iff.mp hv
+  rw [List.mapM_cons] at h
+  obtain ⟨q, hq, h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨qs, hqs, h⟩ := Option.bind_eq_some_iff.mp h
+  cases h
+  exact ⟨v, q, qs, hf, hq, by rw [numbers, hs]; exact hqs, rfl⟩
+
+theorem numbers_steady : Steady fun fs => some (numbers fs) := by
+  intro L g h
+  cases h
+  exact ⟨_, rfl, fun r => ⟨fun e => ((values_steady L).1 e).bind,
+    fun e => congrArg (fun vs : Option (List Value) => vs.bind _) ((values_steady L).2 e)⟩⟩
+
+theorem price_right {L : List (Look × Fun)} (hL : ∀ p ∈ L, p.1.Right p.2) {names : List Nat}
+    (dep : ∀ a b, Agree names a b → ∀ f ∈ L.map Prod.snd, f a = f b) {p : Price}
+    (h : (Finding.lift (fun fs => some (numbers fs))
+      ((L.map Prod.fst).map Look.value)).map (fun c =>
+      (⟨c, (((L.map Prod.fst).map Look.guess).head?).getD fun _ _ => .nothing, names,
+        (L.map Prod.fst).length = 1⟩ : Price)) = some p) : p.Right (numbers (L.map Prod.snd)) := by
+  obtain ⟨c, hc, rfl⟩ := Option.map_eq_some_iff.mp h
+  obtain ⟨f, hf, right⟩ := Finding.lift_right numbers_steady (L.map fun p => (p.1.value, p.2))
+    (List.forall_mem_map.mpr fun p m => (hL p m).value) (v := c)
+    (by rw [List.map_map] at hc ⊢; exact hc)
+  rw [List.map_map] at hf
+  cases hf
+  refine ⟨right, fun a b e => congrArg (fun vs : Option (List Value) => vs.bind _)
+    (values_agree _ (dep a b e)), ?_, ?_⟩
+  · intro g r y k w hw
+    match L with
+    | [] => exact .inl rfl
+    | p :: L =>
+      obtain ⟨v, q, qs, hv, hq, -, rfl⟩ := numbers_cons hw
+      exact .inr ⟨v, q, qs, rfl, hq, hv ▸ (hL p (.head _)).guess g r y k⟩
+  · intro one y w hw
+    match L, of_decide_eq_true one with
+    | [p], _ =>
+      obtain ⟨v, q, qs, -, -, k, rfl⟩ := numbers_cons hw
+      cases k
+      exact ⟨q, rfl⟩
+
+theorem price_correct {d : Data} {p : Price} (h : price library d = some p) :
+    ∃ c, cost (families library) d = some c ∧ p.Right c := by
   unfold price at h
   unfold cost
-  have same {fs : List Fun} (hf : ∀ f ∈ fs, ∀ a b : Env, (∀ n, a.lookup n = b.lookup n) → f a = f b)
-      (a b : Env) (e : ∀ n, a.lookup n = b.lookup n) :
-      ((values fs a).bind fun vs => vs.mapM Value.rational) =
-        (values fs b).bind fun vs => vs.mapM Value.rational := by
-    rw [values_agree fs fun f m => hf f m a b e]
   split at h
   · next xs =>
-    obtain ⟨fs, hf, rfl⟩ := Option.map_eq_some_iff.mp h
-    have hf := runs_correct xs hf
-    refine ⟨?_, same fun f m a b e => terms_agree xs hf (fun n _ => e n) f m⟩
+    obtain ⟨ls, hl, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨L, rfl, ht, hL⟩ := runs_right xs hl
+    refine ⟨_, ?_, price_right hL (fun a b e => terms_agree xs ht e) h⟩
     split
-    · next he => cases he; rw [hf]; rfl
+    · next he => cases he; rw [ht]; rfl
     · next no => exact absurd rfl (no _)
   · next no =>
-    obtain ⟨f, hf, rfl⟩ := Option.map_eq_some_iff.mp h
-    have hf := run_correct _ hf
-    refine ⟨?_, same fun g m a b e => ?_⟩
-    · split
-      · exact absurd rfl (no _)
-      · rw [hf]; rfl
-    · cases List.mem_singleton.mp m
-      exact term_agree _ hf fun n _ => e n
+    obtain ⟨l, hl, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨f, hf, right⟩ := run_right _ hl
+    refine ⟨_, ?_, price_right (L := [(l, f)]) (List.forall_mem_singleton.mpr right)
+      (fun a b e => List.forall_mem_singleton.mpr (term_agree _ hf e)) h⟩
+    split
+    · exact absurd rfl (no _)
+    · rw [hf]; rfl
+
+theorem Estimate.order_yes {yes no : Bounds.Number → Bounds.Number → Claim}
+    {a b : Estimate} {v w : Value} {y : Env} (h : a.Sound (some v) y) (k : b.Sound (some w) y)
+    {p q : Rat} (hv : v.rational = some p) (hw : w.rational = some q)
+    (step : ∀ {A B}, A.Holds y p → B.Holds y q → (yes A B).Holds y) :
+    ((Estimate.order yes no a b).yes).Holds y := by
+  refine Estimate.yes_holds (Estimate.withNumber_sound h nofun nofun fun A u p' e hA =>
+    Estimate.withNumber_sound k nofun nofun fun B z q' e' hB =>
+      ⟨fun _ => step ?_ ?_, nofun, fun h => absurd rfl (h true)⟩)
+  · cases e
+    rw [rational_number] at hv
+    cases hv
+    exact hA
+  · cases e'
+    rw [rational_number] at hw
+    cases hw
+    exact hB
+
+/-- The condition that a cost is better says what it has to. -/
+theorem Price.Right.better {p : Price} {c : Env → Option (List Rat)} (h : p.Right c) (least : Bool)
+    {v : List Rat} (hv : ∃ x, c x = some v) : (p.better least v).Right fun y =>
+      ∃ w, c y = some w ∧ ¬ if least then v ≤ w else w ≤ v where
+  depends a b e := by rw [h.depends a b e]
+  holds r b e := by
+    obtain ⟨w, hw, rfl⟩ := Option.map_eq_some_iff.mp e
+    rw [h.cost.at hw]
+    cases w <;> cases least <;> simp
+  claim g r y k := by
+    rintro ⟨w, hw, no⟩
+    cases v with
+    | nil => exact Claim.any_holds
+    | cons q vs =>
+      have known : Estimate.Sound (.known (some (.number q))) (some (.number q)) y := rfl
+      rcases h.first g r y k w hw with e | ⟨u, t, ts, rfl, hu, sound⟩
+      · cases least
+        · show ((Estimate.order _ _ _ (p.first g r)).yes).Holds y
+          rw [e]
+          exact Estimate.yes_holds (Estimate.withNumber_sound known nofun nofun fun _ _ _ _ _ =>
+            trivial)
+        · show ((Estimate.order _ _ (p.first g r) _).yes).Holds y
+          rw [e]; exact Claim.any_holds
+      · have strict : p.single = true → ts = [] ∧ vs = [] := fun one => by
+          obtain ⟨x, hx⟩ := hv
+          obtain ⟨_, e⟩ := h.single one x _ hx
+          obtain ⟨_, e'⟩ := h.single one y _ hw
+          cases e
+          cases e'
+          exact ⟨rfl, rfl⟩
+        cases least with
+        | true =>
+          have lt : t :: ts < q :: vs := List.not_le.mp no
+          rw [List.cons_lt_cons_iff] at lt
+          exact Estimate.order_yes sound known hu (rational_number q) fun hA hB =>
+            Claim.less_holds hA hB (lt.elim Rat.le_of_lt fun e => e.1 ▸ Rat.le_refl)
+              fun one => lt.elim id fun e => by
+                obtain ⟨rfl, rfl⟩ := strict one
+                exact absurd e.2 (List.not_lt_nil _)
+        | false =>
+          have lt : q :: vs < t :: ts := List.not_le.mp no
+          rw [List.cons_lt_cons_iff] at lt
+          exact Estimate.order_yes known sound (rational_number q) hu fun hA hB =>
+            Claim.less_holds hA hB (lt.elim Rat.le_of_lt fun e => e.1 ▸ Rat.le_refl)
+              fun one => lt.elim id fun e => by
+                obtain ⟨rfl, rfl⟩ := strict one
+                exact absurd e.2 (List.not_lt_nil _)
 
 /-- Finitely many solutions have a least cost. -/
 theorem least_exists {X C : Type} [LE C] [DecidableLE C] [Std.IsLinearPreorder C] (d : Domain X)
@@ -620,25 +873,26 @@ theorem greatest_exists {X C : Type} [i : LE C] [DecidableLE C] [Std.IsLinearPre
 
 /-- An optimum among the solutions that have a cost. `P` is the question about them. -/
 theorem optimum_correct {s : Space} {ns : List Nat} {p : Env → Prop} (e : s.Exact ns p)
-    {le : List Rat → List Rat → Bool} {c : Env → Option (List Rat)}
-    (hc : ∀ a b : Env, (∀ n, a.lookup n = b.lookup n) → c a = c b) {w : Option Env}
+    {d : Price} {c : Env → Option (List Rat)} (right : d.Right c) (least : Bool) {w : Option Env}
     {hints : List Env} {a : Option Env} (P : (Env → Prop) → Problem Env)
     (hP : ∀ q, (P q).coherent ↔ ∃ x, (P q).valid x)
-    (valid : ∀ q x, (P q).valid x ↔ q x ∧ ∀ y, q y → le ((c x).getD []) ((c y).getD []) = true)
+    (valid : ∀ q x, (P q).valid x ↔ q x ∧ ∀ y, q y →
+      if least then (c x).getD [] ≤ (c y).getD [] else (c y).getD [] ≤ (c x).getD [])
     (exist : ∀ d : Domain Env, (∃ x, d.holds x) → (P d.holds).coherent) :
     let q := fun x => p x ∧ (c x).isSome
-    Tells (optimum s le c w hints a).covered (Coverage q w) ∧
-      Tells (optimum s le c w hints a).coherent (P q).coherent ∧
-      ∀ x, a = some x → Tells (optimum s le c w hints a).valid ((P q).valid x) := by
+    Tells (optimum s least d w hints a).covered (Coverage q w) ∧
+      Tells (optimum s least d w hints a).coherent (P q).coherent ∧
+      ∀ x, a = some x → Tells (optimum s least d w hints a).valid ((P q).valid x) := by
   intro q
-  have only := e.only hc
-  have right (x : Env) : Tells (s.best le c hints x) ((P q).valid x) :=
-    (e.best hc hints x).congr (valid q x)
+  have only := e.only right.cost fun a b k => right.depends a b fun n _ => k n
+  have best (x : Env) : Tells (s.best d.cost (d.better least) hints x) ((P q).valid x) :=
+    (e.best right.cost (le := fun v w => if least then v ≤ w else w ≤ v)
+      (fun _ hv => right.better least hv) hints x).congr (valid q x)
   unfold optimum
   split
   · next h =>
     obtain ⟨x, rfl, hx⟩ := Option.bind_eq_some_iff.mp h
-    have ok := (right x _ hx).mpr rfl
+    have ok := (best x _ hx).mpr rfl
     refine ⟨only.covers w, .some ⟨fun _ => rfl, fun _ => (hP q).mpr ⟨x, ok⟩⟩, ?_⟩
     rintro _ ⟨⟩
     exact .some ⟨fun _ => rfl, fun _ => ok⟩
@@ -647,7 +901,7 @@ theorem optimum_correct {s : Space} {ns : List Nat} {p : Env → Prop} (e : s.Ex
       refine ⟨fun h => ((hP q).mp h).elim fun x hx => ⟨x, ((valid q x).mp hx).1⟩, fun h => ?_⟩
       obtain ⟨ys, hy, -⟩ := Option.map_eq_some_iff.mp hb
       exact exist (only.found ys hy).domain h
-    · subst hx; exact right x
+    · subst hx; exact best x
 
 theorem judge_correct {s : Space} {ns : List Nat} {row : Env → Prop} {rule : Fun}
     (e : s.Exact ns fun x => row x ∧ rule x = some (.bit true)) {w : Option Env}
@@ -661,12 +915,12 @@ theorem judge_correct {s : Space} {ns : List Nat} {row : Env → Prop} {rule : F
     cases h
     refine ⟨_, rfl, e.covers w, e.any hints, ?_⟩
     rintro b rfl
-    exact .some (e.test b).symm
+    exact e.test b
   | .unique, a, _, h => by
     cases h
     refine ⟨_, rfl, e.covers w, e.single hints, ?_⟩
     rintro b rfl
-    exact .some (e.test b).symm
+    exact e.test b
   | .all, a, _, h => by
     cases h
     refine ⟨_, rfl, e.covers w, .some ⟨fun _ => rfl, fun _ => trivial⟩, ?_⟩
@@ -684,30 +938,29 @@ theorem judge_correct {s : Space} {ns : List Nat} {row : Env → Prop} {rule : F
     exact e.shape b hints
   | .min d, a, _, h => by
     obtain ⟨c, hc, rfl⟩ := Option.map_eq_some_iff.mp h
-    obtain ⟨hc, same⟩ := price_correct hc
+    obtain ⟨f, hc, right⟩ := price_correct hc
     refine ⟨_, by rw [request, hc]; rfl, ?_⟩
-    have := optimum_correct e (le := fun v w => decide (v ≤ w)) same (w := w) (hints := hints)
-      (a := a)
-      (fun q => Ask.optimize q fun x => (c x).getD []) (fun _ => Iff.rfl)
-      (fun q x => and_congr_right fun _ => forall_congr' fun y => imp_congr_right fun _ =>
-        decide_eq_true_iff.symm) (fun d => least_exists d _)
+    have := optimum_correct e right true (w := w) (hints := hints) (a := a)
+      (fun q => Ask.optimize q fun x => (f x).getD []) (fun _ => Iff.rfl) (fun q x => Iff.rfl)
+      (fun d => least_exists d _)
     simp only [and_assoc] at this
     exact this
   | .max d, a, _, h => by
     obtain ⟨c, hc, rfl⟩ := Option.map_eq_some_iff.mp h
-    obtain ⟨hc, same⟩ := price_correct hc
+    obtain ⟨f, hc, right⟩ := price_correct hc
     refine ⟨_, by rw [request, hc]; rfl, ?_⟩
-    have := optimum_correct e (le := fun v w => decide (w ≤ v)) same (w := w) (hints := hints)
-      (a := a)
-      (fun q => Ask.greatest q fun x => (c x).getD []) (fun _ => Iff.rfl)
-      (fun q x => (Ask.greatest_iff _ _ _).trans <| and_congr_right fun _ => forall_congr' fun y =>
-        imp_congr_right fun _ => decide_eq_true_iff.symm) (fun d => greatest_exists d _)
+    have := optimum_correct e right false (w := w) (hints := hints) (a := a)
+      (fun q => Ask.greatest q fun x => (f x).getD []) (fun _ => Iff.rfl)
+      (fun q x => Ask.greatest_iff _ _ _) (fun d => greatest_exists d _)
     simp only [and_assoc] at this
     exact this
   | .prove d, a, _, h => by
-    obtain ⟨f, hf, rfl⟩ := Option.map_eq_some_iff.mp h
-    have hf := run_correct d hf
-    have ok := e.always hints fun a b k => term_agree d hf fun n _ => k n
+    obtain ⟨l, hl, rfl⟩ := Option.map_eq_some_iff.mp h
+    obtain ⟨f, hf, right⟩ := run_right d hl
+    have ok : Tells (s.without (l.other (mentions d)) hints)
+        (∀ x, (row x ∧ rule x = some (.bit true)) → f x = some (.bit true)) :=
+      (e.without (Piece.Right.other (p := ⟨mentions d, l⟩) ⟨right, fun _ _ => term_agree d hf⟩)
+        hints).congr (forall_congr' fun x => imp_congr_right fun _ => Classical.not_not.symm)
     refine ⟨_, by rw [request, hf]; rfl, ?_⟩
     split
     · next b hb =>

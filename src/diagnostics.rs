@@ -13,13 +13,17 @@ fn branches(
         return Ok(());
     }
     let (op, args) = op(expr)?;
+    if fractions::known(op) || args.first().is_some_and(V::is_object) {
+        // A family or a question about other names.
+        return Ok(());
+    }
     match op {
         "table" => {
             for (i, col) in array(&args[0])?.iter().enumerate() {
                 branches(col, &format!("{path}/1/{i}"), guards, out)?;
             }
         }
-        "if" | "implies" => {
+        "if" | "implies" | "when" => {
             let test = &args[0];
             branches(test, &format!("{path}/1"), guards, out)?;
             for (i, yes) in [(1, true), (2, false)] {
@@ -99,6 +103,7 @@ fn candidates(a: &V, b: &V, left: &Model, right: &Model) -> Result<Vec<V>> {
     );
     let mut rows = vec![];
     match left.kind {
+        Kind::General => unreachable!(),
         Kind::Logic => return logic::distinguish(a, b),
         Kind::Ratio => return ratios::candidates(a, b),
         Kind::Rational => {
@@ -237,6 +242,9 @@ pub fn compare(left: &V, right: &V, emit: Option<&Path>) -> Result<V> {
     external(left)?;
     external(right)?;
     let (l, r) = (Model::new(left, false)?, Model::new(right, false)?);
+    if l.kind == Kind::General || r.kind == Kind::General {
+        return general::compare(left, right, emit);
+    }
     for row in candidates(left, right, &l, &r)? {
         let (x, y) = (observe(left, &l, &row)?, observe(right, &r, &row)?);
         for key in ["scope", "rule", "cost", "claim"] {
