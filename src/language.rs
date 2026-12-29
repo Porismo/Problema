@@ -21,12 +21,6 @@ const INFIX: [(&str, &str); 14] = [
 const RATIOS: &str =
     "Let $x be any rational number. An equation with an undefined quotient is false.";
 const PROPORTIONS: &str = "Choose $x as the observed value at any rational assignment of the other variables. An equation with an undefined quotient is false.";
-const REGRESSION: &str = "Fit an affine line by weighted least squares. Choose $x from distinct defined results shared by every minimizing line. Weights must be defined and nonnegative with positive total. Both measurements must be defined at every positive weight.";
-const DESIGN: &str = "Fit an affine function of the listed predictors by weighted least squares. Choose $x from distinct defined results shared by every minimizing fit. Coefficient j multiplies the j-th listed predictor. Weights must be defined and nonnegative with positive total. Every measurement must be defined at every positive weight.";
-const MOMENTS: &str = "Choose $x from distinct defined population moments. Weights must be defined and nonnegative with positive total. Values must be defined at every positive weight.";
-const PROBABILITY: &str = "Choose $x from distinct defined probabilities and independence indicators (1 if true, 0 if false). Weights must be defined and nonnegative. Conditioning requires positive mass.";
-const RATIONAL: &str =
-    "Choose $x from the distinct defined rational values. Division by zero gives no value.";
 const QUESTIONS: [(&str, &str); 5] = [
     ("one", "Find one solution."),
     ("unique", "Find the unique solution."),
@@ -138,27 +132,8 @@ pub(crate) fn wording(p: &V) -> Result<String> {
     } else if p["where"][0] == "ratios" {
         lines.push(RATIOS.into());
         p["where"][1].clone()
-    } else if let Some(f) = fragments::find(&p["where"]) {
+    } else if let Some(f) = fragments::form(&p["where"]) {
         lines.push(f.wording.into());
-        p["where"].clone()
-    } else if p["where"][0] == "regression" {
-        lines.push(
-            if regression::several(&p["where"]) {
-                DESIGN
-            } else {
-                REGRESSION
-            }
-            .into(),
-        );
-        p["where"].clone()
-    } else if p["where"][0] == "moments" {
-        lines.push(MOMENTS.into());
-        p["where"].clone()
-    } else if p["where"][0] == "probabilities" {
-        lines.push(PROBABILITY.into());
-        p["where"].clone()
-    } else if p["where"][0] == "values" {
-        lines.push(RATIONAL.into());
         p["where"].clone()
     } else {
         lines.push("Let $x be any integer.".into());
@@ -269,25 +244,6 @@ fn parse_expr(text: &str) -> Result<V> {
                 matches!(
                     first,
                     "allowed"
-                        | "values"
-                        | "probabilities"
-                        | "moments"
-                        | "regression"
-                        | "predictors"
-                        | "coefficient"
-                        | "slope"
-                        | "intercept"
-                        | "predict"
-                        | "residual"
-                        | "mse"
-                        | "rss"
-                        | "rsquared"
-                        | "expectation"
-                        | "variance"
-                        | "covariance"
-                        | "chance"
-                        | "independent"
-                        | "event"
                         | "when"
                         | "neg"
                         | "pow"
@@ -414,6 +370,7 @@ pub(crate) fn decode_checked(text: &str, template: bool, validated: Option<&V>) 
     let [start, domains @ .., rule, question] = lines.as_slice() else {
         bail!("missing question")
     };
+    let registered = fragments::opens(start);
     let mut p = j!({});
     match *start {
         "Choose sets and relations." => {
@@ -473,16 +430,9 @@ pub(crate) fn decode_checked(text: &str, template: bool, validated: Option<&V>) 
                 };
             }
         }
-        "Let $x be any integer."
-        | RATIONAL
-        | RATIOS
-        | PROBABILITY
-        | MOMENTS
-        | REGRESSION
-        | DESIGN
-            if domains.is_empty() => {}
+        "Let $x be any integer." | RATIOS if domains.is_empty() => {}
         PROPORTIONS if domains.len() == 1 => {}
-        _ if domains.is_empty() && fragments::FAMILIES.iter().any(|f| f.wording == *start) => {}
+        _ if domains.is_empty() && registered => {}
         _ => bail!("unknown problem language"),
     }
     let named = has(&p, "sets") || has(&p, "booleans") || has(&p, "domains") || has(&p, "integers");
@@ -492,14 +442,7 @@ pub(crate) fn decode_checked(text: &str, template: bool, validated: Option<&V>) 
     } else if *start == PROPORTIONS {
         let q = parse_expr(between(domains[0], "Observe $x = ", ".")?)?;
         j!(["ratios", e, ["observe", q]])
-    } else if named
-        || *start == RATIONAL
-        || *start == PROBABILITY
-        || *start == MOMENTS
-        || *start == REGRESSION
-        || *start == DESIGN
-        || fragments::FAMILIES.iter().any(|f| f.wording == *start)
-    {
+    } else if named || registered {
         e
     } else {
         integer(&e)?

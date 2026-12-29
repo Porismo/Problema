@@ -353,7 +353,7 @@ fn declarations(
     if m.kind == Kind::System {
         code += systems::OPTIONS;
     }
-    if let Some(f) = fragments::find(&p["where"]) {
+    if let Some(f) = fragments::form(&p["where"]) {
         code += f.options;
     }
     code += &reference::meaning(&reference)?.replacen(

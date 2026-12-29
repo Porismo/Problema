@@ -98,25 +98,14 @@ pub(crate) fn eval(e: &V) -> Result<Option<Fraction>> {
 
 pub(crate) fn finite(e: &V) -> bool {
     fragments::find(e).is_some()
-        || matches!(
-            e[0].as_str(),
-            Some("values" | "probabilities" | "moments" | "regression")
-        )
+}
+
+fn family(e: &V) -> Result<&'static fragments::Family> {
+    fragments::find(e).context("expected rational values")
 }
 
 pub(crate) fn values(e: &V) -> Result<Vec<Fraction>> {
-    let raw = if let Some(f) = fragments::find(e) {
-        (f.values)(e)?
-    } else if e[0] == "probabilities" {
-        probability::values(e)?
-    } else if e[0] == "moments" {
-        moments::values(e)?
-    } else if e[0] == "regression" {
-        regression::values(e)?
-    } else {
-        collect(op(e)?.1.iter().map(eval))?
-    };
-    Ok(distinct(raw))
+    Ok(distinct((family(e)?.values)(e)?))
 }
 
 fn distinct(raw: Vec<Option<Fraction>>) -> Vec<Fraction> {
@@ -159,36 +148,12 @@ pub(crate) fn term(e: &V, depth: usize, n: &mut usize) -> Result<String> {
     })
 }
 
-fn raw(e: &V) -> Result<String> {
-    if let Some(f) = fragments::find(e) {
-        return (f.raw)(e);
-    }
-    if e[0] == "probabilities" {
-        return probability::raw(e);
-    }
-    if e[0] == "moments" {
-        return moments::raw(e);
-    }
-    if e[0] == "regression" {
-        return regression::raw(e);
-    }
-    let ("values", xs) = op(e)? else {
-        bail!("expected rational values")
-    };
-    ensure!(xs.len() <= 64, "at most 64 candidate values");
-    let mut n = 0;
-    let ts = collect(xs.iter().map(|x| term(x, 1, &mut n)))?.join(", ");
-    Ok(format!(
-        "(([{ts}] : List Fraction.Term).map Fraction.Term.eval)"
-    ))
-}
-
 pub(crate) fn bound(p: &V) -> Result<String> {
     Ok(format!("{}.eval", term(&p["bound"], 1, &mut 0)?))
 }
 
 pub(crate) fn criterion(e: &V, b: &str) -> Result<(String, String)> {
-    let xs = raw(e)?;
+    let xs = (family(e)?.raw)(e)?;
     let ys = format!("(Fraction.domain {xs}).values");
     Ok((
         format!("{ys} ≠ [] ∧ {ys}.all (Fraction.upper {b}) = true"),
@@ -231,13 +196,16 @@ pub(crate) fn model(p: &V, symbolic: bool, cached: &mut Option<Arc<Prepared>>) -
         .as_ref()
         .is_none_or(|prev| prev.symbolic != symbolic || prev.expression != *e)
     {
-        let raw = raw(e)?;
+        let f = family(e)?;
+        let raw = (f.raw)(e)?;
         let distribution = if symbolic {
             None
         } else if e[0] == "estimation" {
+            // Only its table shows the size, and a large one takes seconds.
+            // Keep it for the values.
             Some(estimation::table(&e[1], &mut 0)?)
         } else {
-            if let Some(check) = fragments::find(e).and_then(|f| f.check_size) {
+            if let Some(check) = f.check_size {
                 check(e)?;
             }
             None

@@ -675,7 +675,7 @@ value in the unit interval, including independence indicators.
 `Probability.independent_iff` justifies the division-free test
 $m(A\cap B\cap G)m(G)=m(A\cap G)m(B\cap G)$ for positive conditioning
 mass. `Probability.exact` also checks the weight validation and agreement
-for every list of queries. The [candidate solver](../src/probability.rs)
+for every list of queries. The [candidate solver](../src/probabilities.rs)
 uses bit masks and integer cross products. The [second reading](../src/reference.rs)
 translates the displayed events into predicates over indices, independently
 of these masks. The fidelity proof rewrites the reading using the agreement

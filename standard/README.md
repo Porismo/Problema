@@ -261,11 +261,10 @@ and [runnable examples](../examples/Compositions.lean).
 5. Let Lean read the wording. Add the family's opening line to
    [Openings.lean](../Problema/Openings.lean), write its decoder in a
    `Problema/Reading*.lean` file, give it a `Topic` in
-   [Meaning.lean](../Problema/Meaning.lean), list it in `dictionary` and
-   `Topic.words`, and add its word to `TOPICS` in
-   [reference.rs](../src/reference.rs). Until then its certificates have no
-   `stated` and say `UNPROVED wording`, and the register counts them as
-   unverified.
+   [Meaning.lean](../Problema/Meaning.lean), and list it in `dictionary` and
+   `Topic.words`, in the order of the family registry. Until then its entry in
+   the registry needs `stated: false`. Its certificates have no `stated` and
+   say `UNPROVED wording`, and the register counts them as unverified.
 6. Register the actual theorem signatures, test the executable behavior,
    record the [reach](#reach) and regenerate the table. Preserve the earlier benchmarks and review changes
    to the denominator separately.

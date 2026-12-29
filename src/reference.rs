@@ -169,7 +169,7 @@ pub(crate) fn fraction(v: &V) -> Result<String> {
 
 // Interpret the displayed events pointwise, independently of both the
 // candidate masks and the compiler. Independence uses normalized probabilities.
-fn probabilities(v: &V) -> Result<String> {
+pub(crate) fn probabilities(v: &V) -> Result<String> {
     fn at(e: &V) -> Result<String> {
         Ok(match op(e)? {
             ("event", ids) => {
@@ -303,7 +303,7 @@ pub(crate) fn column(v: &V, name: &str) -> Result<String> {
 }
 // Preserve the displayed order and partiality of every outcome. The
 // specification computes expectations of centered products directly.
-fn moments(e: &V) -> Result<String> {
+pub(crate) fn moments(e: &V) -> Result<String> {
     let [space, queries @ ..] = op(e)?.1 else {
         bail!("missing space")
     };
@@ -325,7 +325,7 @@ fn moments(e: &V) -> Result<String> {
 }
 
 // The direct reading inspects the actual residuals of the fitted lines.
-fn regression(e: &V) -> Result<String> {
+pub(crate) fn regression(e: &V) -> Result<String> {
     let [space, x, y, queries @ ..] = op(e)?.1 else {
         bail!("missing regression data")
     };
@@ -462,19 +462,9 @@ pub(crate) fn estimation(e: &V) -> Result<String> {
     ))
 }
 
-fn rationals(p: &V) -> Result<String> {
-    let values = if let Some(f) = fragments::find(&p["where"]) {
-        (f.reading)(&p["where"])?
-    } else if p["where"][0] == "probabilities" {
-        probabilities(&p["where"])?
-    } else if p["where"][0] == "moments" {
-        moments(&p["where"])?
-    } else if p["where"][0] == "regression" {
-        regression(&p["where"])?
-    } else {
-        let xs = collect(op(&p["where"])?.1.iter().map(fraction))?.join(", ");
-        format!("([{xs}] : List (Option Rat))")
-    };
+fn rationals(p: &V, f: &fragments::Family) -> Result<String> {
+    let e = &p["where"];
+    let values = (f.reading)(e)?;
     let question = match string(&p["ask"])? {
         q @ ("min" | "max") => format!("(.{q} (fun x => x))"),
         "prove-le" => format!(
@@ -486,7 +476,7 @@ fn rationals(p: &V) -> Result<String> {
     };
     // Reference specifications may use existence and choice. Only the compiled
     // evaluator must be executable.
-    let prefix = if fragments::find(&p["where"]).is_some() || regression::several(&p["where"]) {
+    let prefix = if fragments::form(e).and_then(|f| f.exact).is_some() {
         "noncomputable "
     } else {
         ""
@@ -700,8 +690,8 @@ pub(crate) fn meaning(p: &V) -> Result<String> {
     if p["where"][0] == "ratios" {
         return proportion(p);
     }
-    if fractions::finite(&p["where"]) {
-        return rationals(p);
+    if let Some(f) = fragments::find(&p["where"]) {
+        return rationals(p, f);
     }
     if has(p, "sets") {
         return logic::sets::meaning(p);
@@ -873,93 +863,20 @@ fn propositional(p: &V) -> Result<String> {
     ))
 }
 
-/// The topics of the Lean dictionary, `Problema.dictionary` in
-/// `Problema/Meaning.lean`, in the same order. Lean reads both texts of a
-/// question with a listed topic itself, and its certificate carries `stated`.
-/// A family that is missing here is certified as before, and its status says
-/// that only Rust read its texts.
-/// To add one, write its decoder in a `Problema/Reading*.lean` file, give it a
-/// `Topic` in `Problema/Meaning.lean`, list it in `dictionary` and
-/// `Topic.words`, and list its rule word here.
-pub(crate) const TOPICS: &[&str] = &[
-    "integer",
-    "ratio",
-    "domains",
-    "integers",
-    "booleans",
-    "sets",
-    "values",
-    "linsolve",
-    "fieldsolve",
-    "subspaces",
-    "spectrum",
-    "factors",
-    "polyroots",
-    "matrices",
-    "polynomial",
-    "ringpoly",
-    "equations",
-    "polysys",
-    "radicals",
-    "finitegroups",
-    "rings",
-    "extensions",
-    "symmetry",
-    "trigpoly",
-    "divisors",
-    "nonlinear",
-    "summation",
-    "recurrence",
-    "generating",
-    "counting",
-    "approach",
-    "continuity",
-    "derivatives",
-    "integrals",
-    "convergence",
-    "ode",
-    "pde",
-    "evolution",
-    "signs",
-    "piecewise",
-    "regions",
-    "projections",
-    "compactness",
-    "topology",
-    "components",
-    "homeomorphism",
-    "measure",
-    "coordinate",
-    "plane",
-    "triangles",
-    "rotations",
-    "solids",
-    "probabilities",
-    "moments",
-    "regression",
-    "estimation",
-    "inference",
-    "distribution",
-    "quantified",
-    "induction",
-    "conjectures",
-];
-
 /// The topic of the Lean dictionary that reads a question, found as
 /// `Statement.topic` finds it, or `None` if Lean has no reading for it.
 pub(crate) fn topic(p: &V) -> Option<&'static str> {
     let named = ["domains", "integers", "booleans", "sets"]
         .into_iter()
         .find(|k| has(p, k));
-    let word = match named {
-        Some(k) => k,
-        None => match p["where"][0].as_str() {
-            Some("ratios") => "ratio",
-            Some(w) if fractions::finite(&p["where"]) => w,
-            _ => "integer",
-        },
-    };
-    TOPICS.iter().copied().find(|t| *t == word)
+    if named.is_some() {
+        return named;
+    }
+    match fragments::find(&p["where"]) {
+        Some(f) => f.stated.then_some(f.tag),
+        None if p["where"][0] == "ratios" => Some("ratio"),
+        None => Some("integer"),
+    }
 }
 
 /// A Lean string literal with exactly the characters of `s`.
