@@ -190,13 +190,16 @@ Two more things are values, so they can stand in expressions too.
   only distinct defined result. With no result or several it has no value. The
   arguments of a family are the numbers of its own language and names that stand
   for numbers. If one of them does not suit the family, it has no results at all.
+  The [guide](guide.md) says what suits each family. For example, a field takes a
+  root only of a polynomial with integer coefficients.
 
 A domain is a set of values: `{"range": [a, b]}` with the integers from `a` to
 `b`, a list of expressions, `{"from": [family, …]}` with the defined results of a
 family, `"integer"` or `"rational"`. Its parts are expressions, which can use the
 other names in any order. A part of a list that has no value adds nothing, and a
 range without one of its ends is empty. A question can also have no names, as in
-`"domains": {}`. It has one empty row.
+`"domains": {}`. It has one empty row. A question inside another has at least one
+name.
 
 A question asks for `one`, `unique`, `all`, `count`, `classify`, `min`, `max` or
 `prove`, as before. A cost is a number or `["tuple", a, b, …]` with two or more
@@ -247,7 +250,8 @@ for each name." and the rules about missing values that hold for every question.
 A line follows for each operator that needs one, such as "A division by 0 has no
 value.", and for each family. No text of the dictionary starts like this
 (`separate`), so a text still has at most one meaning. In `Posed`, a text has only
-printable ASCII characters and line breaks, so no two names look the same.
+printable ASCII characters and line breaks, so no letter of another alphabet can
+pass for one of them.
 
 The dictionary has its own, simpler reading of named unknowns with finite
 domains. A question that needs nothing else is certified with it, which makes the
@@ -1171,9 +1175,11 @@ is irreducible. Over a finite field `Extension.finite_iff` decides
 irreducibility by testing every candidate factor. Over the rationals
 `certify_sound` accepts evidence by Kronecker's method, and
 `Divides.integral`, Gauss's lemma, restricts the candidate factors to integer
-polynomials. `FieldSystem.exact` transfers the agreement to every bundled
-field. The [Rust solver](../src/fieldsolve.rs) eliminates in exact field
-arithmetic and supplies the evidence. Lean checks both.
+polynomials. `rationalRoot_iff` proves that there is evidence for every
+irreducible monic polynomial with integer coefficients. `FieldSystem.exact`
+transfers the agreement to every bundled field. The
+[Rust solver](../src/fieldsolve.rs) eliminates in exact field arithmetic and
+supplies the evidence. Lean checks both.
 
 **Rational subspaces.** The [typed reference](../Problema/Subspace.lean)
 defines the span in $\mathbb Q^d$ by closure under $au+v$ from zero

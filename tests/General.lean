@@ -123,6 +123,10 @@ refused "[\"linsolve\",1]"
 refused "[\"divisors\",[\"lgcd\",12,18]]"
 refused "[\"count\",{\"k\":[1]},true,1]"
 refused "[\"sum\",{\"k\":[1]},true]"
+-- Without a name, a question inside another would only repeat its rule.
+refused "[\"exists\",{},true]"
+refused "[\"eq\",[\"count\",{},true],1]"
+refused "[\"eq\",[\"unique\",{},true,1],1]"
 refused "[\"count\",{\"k\":\"real\"},true]"
 refused "[\"count\",{\"k\":{\"range\":[1,2,3]}},true]"
 refused "[\"count\",{\"k\":{\"range\":[1,2],\"from\":[\"divisors\"]}},true]"
@@ -294,13 +298,13 @@ noncomputable def squares : Statement :=
 theorem squares_known : known [] [] squares = true := by decide +kernel
 example : Posed
     "{\"domains\":{\"q\":\"rational\"},\"where\":[\"eq\",[\"mul\",[\"var\",\"q\"],[\"var\",\"q\"]],[\"div\",4,9]],\"ask\":\"one\"}"
-    "Choose a value for each name. A name takes each value once and leaves out what has no value. An expression has no value if a part that it needs has none. Once a part decides and, or or implies, these need no others. A condition without a value does not hold.\nA division by 0 has no value.\nLet $q range over the rational numbers.\nRequire (($q * $q) = (4 / 9)).\nFind one solution."
+    "Choose a value for each name. A name takes each value once and leaves out what has no value. An expression has no value if a part that it needs has none. One part can decide \"and\", \"or\" or \"implies\". Then the other parts need no value. A condition without a value does not hold.\nA division by 0 has no value.\nLet $q range over the rational numbers.\nRequire (($q * $q) = (4 / 9)).\nFind one solution."
     (sense squares_known) := by posed squares_known
 /-- error: (kernel) application type mismatch -/
 #guard_msgs (substring := true) in
 example : Posed
     "{\"domains\":{\"q\":\"rational\"},\"where\":[\"eq\",[\"mul\",[\"var\",\"q\"],[\"var\",\"q\"]],[\"div\",4,9]],\"ask\":\"one\"}"
-    "Choose a value for each name. A name takes each value once and leaves out what has no value. An expression has no value if a part that it needs has none. Once a part decides and, or or implies, these need no others. A condition without a value does not hold.\nA division by 0 has no value.\nLet $q range over the integers.\nRequire (($q * $q) = (4 / 9)).\nFind one solution."
+    "Choose a value for each name. A name takes each value once and leaves out what has no value. An expression has no value if a part that it needs has none. One part can decide \"and\", \"or\" or \"implies\". Then the other parts need no value. A condition without a value does not hold.\nA division by 0 has no value.\nLet $q range over the integers.\nRequire (($q * $q) = (4 / 9)).\nFind one solution."
     (sense squares_known) := by posed squares_known
 
 -- A certificate cannot bring its own families, not even under a name of the library.
@@ -312,12 +316,12 @@ theorem fake_known : known [Fake.divisors] [] one = true := by decide +kernel
 /-- error: forged is no family of the library -/
 #guard_msgs (substring := true) in
 example : Posed "{\"domains\":{\"q\":[1]},\"where\":true,\"ask\":\"one\"}"
-    "Choose a value for each name. A name takes each value once and leaves out what has no value. An expression has no value if a part that it needs has none. Once a part decides and, or or implies, these need no others. A condition without a value does not hold.\nLet $q range over [1].\nRequire true.\nFind one solution."
+    "Choose a value for each name. A name takes each value once and leaves out what has no value. An expression has no value if a part that it needs has none. One part can decide \"and\", \"or\" or \"implies\". Then the other parts need no value. A condition without a value does not hold.\nLet $q range over [1].\nRequire true.\nFind one solution."
     (sense forged_known) := by posed forged_known
 /-- error: (kernel) application type mismatch -/
 #guard_msgs (substring := true) in
 example : Posed "{\"domains\":{\"q\":[1]},\"where\":true,\"ask\":\"one\"}"
-    "Choose a value for each name. A name takes each value once and leaves out what has no value. An expression has no value if a part that it needs has none. Once a part decides and, or or implies, these need no others. A condition without a value does not hold.\nLet $q range over [1].\nRequire true.\nFind one solution."
+    "Choose a value for each name. A name takes each value once and leaves out what has no value. An expression has no value if a part that it needs has none. One part can decide \"and\", \"or\" or \"implies\". Then the other parts need no value. A condition without a value does not hold.\nLet $q range over [1].\nRequire true.\nFind one solution."
     (sense fake_known) := by posed fake_known
 
 open Lean Meta Elab Tactic in
@@ -350,11 +354,20 @@ example {ds : Fields} {rule c : Data} {R : Reference} {n : Meaning Env Env}
   have ⟨ks, m, same, _, _, solutions, _, valid⟩ := Agree.agreement old new
   ⟨ks, m, same, fun x y h => ⟨solutions.iff h, valid x y h⟩⟩
 
--- A family refuses what it cannot decide. No results would mean that there are none: the sine and
--- the cosine of x turns meet at 1/8 and 5/8. A field with a root is only refused if there is none.
+-- A reader refuses what its family cannot decide, instead of finding no results: the sine and the
+-- cosine of x turns meet at 1/8 and 5/8. A root is refused only if the polynomial is reducible.
 example : Reading.rotations i![e!["closed", .int 0, .int 1],
     e!["eq", e!["sin", .int 1, .int 0], e!["cos", .int 1, .int 0]]] = none := by calculate
 example : (Reading.rationalRoot [10001, 0, 0, 0]).isSome = true := by calculate
 example : (Reading.rationalRoot [4, 0, 0, 0]).isSome = false := by calculate
 example (m : List Int) : (Reading.rationalRoot m).isSome ↔
     Extension.Irreducible (m.map (Extension.Hom.integers Rat).map) := Reading.rationalRoot_iff m
+-- It also refuses what the text of its family excludes, and a constant where a term has to vanish.
+example : (Reading.numberRing e!["residues", .int 1]).isSome = false := by calculate
+example : (Reading.numberRing e!["residues", .int 2]).isSome = true := by calculate
+example : Reading.convergence i![e!["limit", e!["reciprocal", .int 3, .int 1, .int 0]]] = none := by
+  calculate
+example : Reading.projections i![e!["eq", e!["axis"], e!["bound", .int 0]], e!["size"]] = none := by
+  calculate
+example : (Reading.projections i![e!["exists", e!["eq", e!["axis"], e!["bound", .int 0]]],
+    e!["least"]]).isSome = true := by calculate

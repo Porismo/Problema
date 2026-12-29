@@ -177,8 +177,9 @@ def request : Request → List Nat
 /-- What holds for every question. -/
 def first : List Nat :=
   t!"Choose a value for each name. A name takes each value once and leaves out what has no \
-    value. An expression has no value if a part that it needs has none. Once a part decides \
-    and, or or implies, these need no others. A condition without a value does not hold.\n"
+    value. An expression has no value if a part that it needs has none. One part can decide \
+    \"and\", \"or\" or \"implies\". Then the other parts need no value. A condition without a \
+    value does not hold.\n"
 
 /-- The text of a question. -/
 def write (q : Statement) : List Nat :=

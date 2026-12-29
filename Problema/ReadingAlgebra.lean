@@ -806,7 +806,7 @@ def galoisRing (p : Nat) (cs : List Int) : Option Number.Ring :=
 def numberRing : Data → Option Number.Ring
   | e!["integers"] => some Number.integers
   | e!["residues", n] => (nat n).bind fun n =>
-    if h : n ≠ 0 then some (@Number.residues n ⟨h⟩) else none
+    if h : 2 ≤ n then some (@Number.residues n ⟨by omega⟩) else none
   | e!["rationals"] => some (Number.Field.infinite Number.rationals)
   | e!["modulo", p] => (nat p).bind fun p =>
     if h : Prime.test p = true then some (Number.prime p (Prime.of_test h)) else none

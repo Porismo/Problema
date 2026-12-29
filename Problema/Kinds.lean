@@ -388,6 +388,13 @@ theorem open_holds {ds : Fields} {s t : Scope} {x y : Env} (ho : s.open (entries
       exact known n (.inr (List.mem_map.mp hn))
   · contradiction
 
+theorem inner_open {s t : Scope} {es : List Entry} (h : s.inner es = some t) :
+    s.open es = some t := by
+  unfold Scope.inner at h
+  split at h
+  · contradiction
+  · exact h
+
 theorem open_nodup {ds : Fields} {s t : Scope} (h : s.open (entries ds) = some t) :
     (Fields.names ds).Nodup := by
   unfold Scope.open at h
@@ -495,6 +502,7 @@ theorem operation_holds (w : Nat) : (xs : Items) → {s : Scope} → {k : Kind} 
     rw [kindOf] at hk
     rw [operation] at hf
     obtain ⟨t, ht, hk⟩ := Option.bind_eq_some_iff.mp hk
+    replace ht := inner_open ht
     obtain ⟨ks, hks, hk⟩ := Option.bind_eq_some_iff.mp hk
     obtain ⟨row, hr, hf⟩ := Option.bind_eq_some_iff.mp hf
     obtain ⟨fs, hfs, hf⟩ := Option.bind_eq_some_iff.mp hf

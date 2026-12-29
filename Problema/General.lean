@@ -483,6 +483,10 @@ def Scope.open (s : Scope) (es : List Entry) : Option Scope :=
   let ns := es.map Entry.name
   if s.new ns then enter { s with names := ns ++ s.names } es.length es else none
 
+/-- An inner question needs a name. Without one it would only repeat its rule. -/
+def Scope.inner (s : Scope) (es : List Entry) : Option Scope :=
+  if es.isEmpty then none else s.open es
+
 mutual
 /-- The kind of an expression, if it is well-formed. -/
 def kind : Data → Scope → Option Kind
@@ -504,7 +508,7 @@ termination_by structural d => d
 in them are numbers. -/
 def kindOf (w : Nat) : Items → Scope → Option Kind
   | .nil, _ => none
-  | .cons (.object ds) xs, s => (s.open (entries ds)).bind fun s => (kinds xs s).bind (answered w)
+  | .cons (.object ds) xs, s => (s.inner (entries ds)).bind fun s => (kinds xs s).bind (answered w)
   | .cons x xs, s =>
     if w = w!"table" then
       match x, xs with

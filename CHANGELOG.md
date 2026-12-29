@@ -17,7 +17,7 @@ What changed, newest first. Dates are those of the merge.
   - A question has a meaning only if it is well-formed: its parts have the right
     kind, its names do not depend on each other in a circle, and every family can
     read its arguments. The English text states the rules about missing values.
-    A question can also have no names.
+    A question can also have no names, but a question inside another needs one.
   - The theorems in `Kinds.lean` prove that the check of the kinds is right: no
     expression has a value of another kind, and equal numbers are one value.
   - `General.check` settles such a question in one calculation in the kernel, and
@@ -31,9 +31,12 @@ What changed, newest first. Dates are those of the merge.
   - The earlier reading refuses `["mod", a, b]` unless `b` is a positive number, and
     `rotations` with equal or opposite rates in its first equation, as the commands
     always did.
-  - Lean adjoins a root of every irreducible polynomial (`rationalRoot_iff`). Until
-    now its search for a proof was limited, so it refused some of them, such as
-    $x^4+10001$.
+  - Lean adjoins a root of every irreducible monic polynomial with integer
+    coefficients (`rationalRoot_iff`). Until now its search for a proof was limited,
+    so it refused some of them, such as $x^4+10001$.
+  - Lean refuses some arguments that the commands refuse too: residues modulo 1, the
+    power 0 in `reciprocal` and `telescope`, and a `bound` in `projections` that no
+    quantifier binds.
 - A cost can have any type with a total order, such as the rational numbers. Until
   now it had to be an integer. Questions about exact results are now minimized
   and maximized by the numbers themselves. A maximum needs no negation, and
