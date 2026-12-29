@@ -1,5 +1,6 @@
 import Problema.Irreducible
 import Problema.Elimination
+import Problema.PolynomialRoot
 
 namespace Problema.Extension
 
@@ -57,16 +58,13 @@ theorem value_mul {f g h : List Int}
 
 /-- Signed divisors of a nonzero integer. -/
 def divisors (n : Int) : List Int :=
-  ((List.range (n.natAbs + 1)).filter fun d => n.natAbs % d == 0).flatMap
+  (PolynomialRoot.divisors n.natAbs).flatMap
     fun (d : Nat) => ([(d : Int), -(d : Int)] : List Int)
 
 theorem mem_divisors {d n : Int} (h : d ∣ n) (ne : n ≠ 0) : d ∈ divisors n := by
   have dv : d.natAbs ∣ n.natAbs := Int.natAbs_dvd_natAbs.mpr h
-  have le := Nat.le_of_dvd (by omega) dv
-  simp only [divisors, List.mem_flatMap, List.mem_filter, List.mem_range, beq_iff_eq,
-    List.mem_cons, List.not_mem_nil, or_false]
-  refine ⟨d.natAbs, ⟨by omega, Nat.mod_eq_zero_of_dvd dv⟩, ?_⟩
-  omega
+  simp only [divisors, List.mem_flatMap, List.mem_cons, List.not_mem_nil, or_false]
+  exact ⟨d.natAbs, PolynomialRoot.divisor_mem (by omega) dv, by omega⟩
 
 /-- All lists that choose one entry from each list. -/
 def tuples : List (List Int) → List (List Int)
@@ -227,6 +225,112 @@ theorem certify_sound (m : List Int) (ev : List Evidence) (h : certify m ev = tr
       contradiction
     have := ((Elimination.parametrization _ _ 1 [] g).mp ⟨fits, assigned⟩).2
     exact nd (this ▸ hd)
+
+private theorem dot_powers (x : Rat) (f : List Rat) :
+    Elimination.dot (powers x f.length) f = PolynomialRoot.eval x f := by
+  induction f with
+  | nil => rfl
+  | cons a f ih =>
+    rw [List.length_cons, powers_succ, Elimination.dot, dot_scale, ih]
+    exact congrArg (· + _) (Rat.one_mul a)
+
+/-- The quotient of a + x * f by x - t: the values at t of f and of its tails. -/
+def cut (t : Rat) : List Rat → List Rat
+  | [] => []
+  | a :: f => PolynomialRoot.eval t (a :: f) :: cut t f
+
+private theorem cut_length (t : Rat) (f : List Rat) : (cut t f).length = f.length := by
+  induction f with
+  | nil => rfl
+  | cons a f ih => simp [cut, ih]
+
+private theorem eval_cut (x t a : Rat) (f : List Rat) :
+    PolynomialRoot.eval x (a :: f) - PolynomialRoot.eval t (a :: f) =
+      (x - t) * PolynomialRoot.eval x (cut t f) := by
+  induction f generalizing a with
+  | nil => simp only [PolynomialRoot.eval, cut]; grind
+  | cons b f ih =>
+    have := ih b
+    simp only [PolynomialRoot.eval, cut] at this ⊢
+    grind
+
+private theorem cut_zero (t : Rat) (f : List Rat) (h : ∀ a ∈ cut t f, a = 0) :
+    ∀ a ∈ f, a = 0 := by
+  induction f with
+  | nil => simp
+  | cons a f ih =>
+    have rest := ih fun b hb => h b (List.mem_cons_of_mem _ hb)
+    have first : a + t * PolynomialRoot.eval t f = 0 := h _ (List.mem_cons_self ..)
+    have next : PolynomialRoot.eval t f = 0 := by
+      cases f with
+      | nil => rfl
+      | cons b f => exact h _ (by simp [cut])
+    rw [next, Rat.mul_zero, Rat.add_zero] at first
+    exact List.forall_mem_cons.mpr ⟨first, rest⟩
+
+/-- A polynomial with at least as many zeros as coefficients is zero. -/
+theorem vanishing {ts : List Int} (distinct : ts.Nodup) {f : List Rat}
+    (len : f.length ≤ ts.length) (h : ∀ t ∈ ts, PolynomialRoot.eval t f = 0) :
+    ∀ a ∈ f, a = 0 := by
+  induction ts generalizing f with
+  | nil => cases f <;> simp_all
+  | cons t ts ih =>
+    cases f with
+    | nil => simp
+    | cons a f =>
+      have ht := h t (List.mem_cons_self ..)
+      obtain ⟨new, distinct⟩ := List.nodup_cons.mp distinct
+      refine cut_zero t _ (List.forall_mem_cons.mpr ⟨ht, ih distinct ?_ fun s hs => ?_⟩)
+      · simpa [cut_length] using len
+      · have := eval_cut s t a f
+        rw [h s (List.mem_cons_of_mem _ hs), ht] at this
+        refine (zero_product (a := (s : Rat) - t) (by grind)).resolve_left fun e => new ?_
+        exact Rat.intCast_inj.mp (show (s : Rat) = t by grind) ▸ hs
+
+/-- An irreducible polynomial of degree two or more has no integer root. -/
+theorem no_root {m : List Int} (h : Irreducible (m.map (Hom.integers Rat).map))
+    (two : 2 ≤ m.length) (t : Int) : value (m ++ [1]) t ≠ 0 := fun zero => by
+  have d : Divides [-t] (m ++ [1]) := (act_value ..).trans (by rw [zero]; rfl)
+  have := (Hom.integers Rat).divides d
+  rw [List.map_append, List.map_singleton (a := (1 : Int)), (Hom.integers Rat).one] at this
+  exact ((irreducible_iff _).mp h).2 _ (by simp) (by simpa using two) this
+
+private theorem tuples_length {ls : List (List Int)} {v : List Int} (h : v ∈ tuples ls) :
+    v.length = ls.length := by
+  induction ls generalizing v with
+  | nil => simp_all [tuples]
+  | cons xs rest ih =>
+    simp only [tuples, List.mem_flatMap, List.mem_map] at h
+    obtain ⟨x, _, w, hw, rfl⟩ := h
+    simp [ih hw]
+
+/-- Kronecker's test at e distinct points accepts every irreducible polynomial. -/
+theorem kronecker_complete {m : List Int} (h : Irreducible (m.map (Hom.integers Rat).map))
+    {e : Nat} (pos : 0 < e) (half : e ≤ m.length / 2) {ts : List Int} (distinct : ts.Nodup)
+    (len : ts.length = e) : kronecker m e ts = true := by
+  simp only [kronecker, Bool.and_eq_true, beq_iff_eq, List.all_eq_true, bne_iff_ne, ne_eq]
+  refine ⟨⟨len, fun t _ => no_root h (by omega) t⟩, fun vs hv => ?_⟩
+  have vl : ts.length ≤ vs.length := by simp [tuples_length hv]
+  cases ok : (Elimination.compile e (interpolation e ts vs)).ok with
+  | false => rfl
+  | true =>
+    simp only [Bool.not_true, Bool.false_or, Bool.and_eq_true, List.all_eq_true, beq_iff_eq,
+      Bool.not_eq_true', decide_eq_false_iff_not]
+    refine ⟨fun b hb => ?_, fun d => ?_⟩
+    · cases b with
+      | false => rfl
+      | true =>
+        obtain ⟨i, hi⟩ := List.getElem?_of_mem hb
+        obtain ⟨x, ⟨xl, fits⟩, one, _⟩ := (Elimination.free_iff _ _ _).mpr hi
+        refine absurd (vanishing distinct (f := x) (by omega) (fun t ht => ?_) 1
+          (List.mem_of_getElem? one)) (by decide)
+        rw [← List.map_fst_zip vl] at ht
+        obtain ⟨p, hp, rfl⟩ := List.mem_map.mp ht
+        rw [← dot_powers, xl]
+        exact (fits _ (List.mem_map_of_mem hp)).trans (Rat.mul_zero _)
+    · have gl := ((Elimination.parametrization e (interpolation e ts vs) 1 [] _).mpr
+        ⟨.inl ok, rfl⟩).1.1
+      exact ((irreducible_iff _).mp h).2 _ (by omega) (by rw [gl, List.length_map]; omega) d
 end
 end Problema.Extension
 
