@@ -105,7 +105,7 @@ def integrals (qs : Items) : Option Values := do
 
 /-! ### Limits of sequences and infinite sums -/
 
-/-- A power of a term that decreases to zero. The power 0 would leave a constant. -/
+/-- A positive number, such as the power of a term that decreases to zero. -/
 def positive (p : Data) : Option Nat := (nat p).filter (0 < ·)
 
 /-- The geometric parts of a sequence and its other parts, which have the word `tail`. -/
@@ -190,8 +190,8 @@ def derivative (space : List Nat) : Items → Option (Nat × List Nat)
 /-- An unknown, or a derivative of it as in `d("u", "t", "x")`. -/
 def jet (space unknowns : List Nat) : Data → Option Evolution.Jet
   | .word u => do some ⟨← index u unknowns, 0, []⟩
-  | e!["d", .word u | vs] => do
-    let (k, js) ← derivative space vs
+  | e!["d", .word u, v | vs] => do
+    let (k, js) ← derivative space (.cons v vs)
     some ⟨← index u unknowns, k, js⟩
   | _ => none
 
@@ -227,41 +227,68 @@ def evolutionExpr {α : Type} (atom : Data → Option α) : Data → Option (Evo
   | x => (atom x).map .atom <|> (fraction x).map .const
 termination_by structural x => x
 
+/-- A name has 1 to 16 letters and digits, and starts with a letter. -/
+def name : Data → Option Nat
+  | .word w =>
+    let letter (c : Nat) := (Nat.ble 97 c && Nat.ble c 122) || (Nat.ble 65 c && Nat.ble c 90)
+    let digit (c : Nat) := Nat.ble 48 c && Nat.ble c 57
+    match Word.bytes w with
+    | [] => none
+    | c :: cs =>
+      if letter c && cs.all (fun c => letter c || digit c) && Nat.ble cs.length 15
+      then some w else none
+  | _ => none
+
 /-- The unknown on the left side of an equation. -/
 def unknown : Data → Option Nat
-  | e!["equation", e!["d", .word u | _], _, _] => some u
+  | e!["equation", e!["d", u | _], _, _] => name u
   | _ => none
 
 /-- The left side is a time derivative with as many initial expressions as its order. -/
 def evolutionEquation (space unknowns : List Nat) : Data → Option Evolution.Equation
-  | e!["equation", e!["d", _ | vs], rate, e!["initial" | us]] => do
+  | e!["equation", e!["d", _, v | vs], rate, e!["initial" | us]] => do
     let initial ← each (evolutionExpr (coordinateOf space)) us
-    if (← derivative [] vs).1 = initial.length then
+    let (order, _) ← derivative [] (.cons v vs)
+    if 0 < order ∧ initial.length = order then
       some ⟨initial, ← evolutionExpr (symbol space unknowns) rate⟩ else none
   | _ => none
+
+/-- A property of every symbol of an expression. A number without a value does not matter
+here, unlike in `Evolution.Expr.all`. It makes the results undefined. -/
+def everySymbol {α : Type} (p : α → Bool) : Evolution.Expr α → Bool
+  | .const _ => true
+  | .atom a => p a
+  | .add a b | .sub a b | .mul a b => everySymbol p a && everySymbol p b
+  | .pow a _ => everySymbol p a
+
+/-- A point has one coordinate for each space variable. -/
+def pointOf (space : List Nat) (xs : Items) : Option Values :=
+  (each fraction xs).bind (exactly space.length)
 
 /-- A group of observations at the start or another time, and at a point of space. -/
 def station (space unknowns : List Nat) (start : Option Rat) : Data → Option Evolution.Station
   | e!["at", e!["t", t], e!["point" | xs] | us] => do
-    some ⟨← fraction t, ← each fraction xs, ← each (evolutionExpr (jet space unknowns)) us⟩
+    some ⟨← fraction t, ← pointOf space xs, ← each (evolutionExpr (jet space unknowns)) us⟩
   | e!["at", e!["t", t] | us] => do
-    some ⟨← fraction t, [], ← each (evolutionExpr (jet space unknowns)) us⟩
+    some ⟨← fraction t, ← pointOf space .nil, ← each (evolutionExpr (jet space unknowns)) us⟩
   | e!["at", e!["point" | xs] | us] => do
-    some ⟨start, ← each fraction xs, ← each (evolutionExpr (jet space unknowns)) us⟩
-  | e!["at" | us] => do some ⟨start, [], ← each (evolutionExpr (jet space unknowns)) us⟩
+    some ⟨start, ← pointOf space xs, ← each (evolutionExpr (jet space unknowns)) us⟩
+  | e!["at" | us] => do
+    some ⟨start, ← pointOf space .nil, ← each (evolutionExpr (jet space unknowns)) us⟩
   | _ => none
 
-def name : Data → Option Nat
-  | .word w => some w
-  | _ => none
-
+/-- The time, the space variables and the unknowns have different names. The right sides use only
+time derivatives of lower order than the left sides. -/
 def evolutionSystem (space start equations stations : Items) : Option Values := do
   let space ← each name space
   let i![start] := start | none
   let start ← fraction start
   let unknowns ← each unknown equations
-  some (Evolution.reading space.length start (← each (evolutionEquation space unknowns) equations)
-    16 (← each (station space unknowns start) stations))
+  let equations ← each (evolutionEquation space unknowns) equations
+  if (w!"t" :: space ++ unknowns).Nodup ∧
+      equations.all fun e => everySymbol (·.known space.length equations) e.rate then
+    some (Evolution.reading space.length start equations
+      16 (← each (station space unknowns start) stations)) else none
 
 def evolution : Items → Option Values
   | i![e!["system", e!["start" | s], e!["space" | xs] | es] | gs] => evolutionSystem xs s es gs
@@ -270,10 +297,10 @@ def evolution : Items → Option Values
 
 /-! ### Signs of rational functions -/
 
-/-- Roots with their multiplicities, as in `roots(root(1, 2))`. -/
+/-- Roots with their positive multiplicities, as in `roots(root(1, 2))`. -/
 def roots : Data → Option SignChart.Roots
   | e!["roots" | rs] =>
-    each (fun | e!["root", r, n] => do some (← fraction r, ← nat n) | _ => none) rs
+    each (fun | e!["root", r, n] => do some (← fraction r, ← positive n) | _ => none) rs
   | _ => none
 
 def sign (t : Fraction.Test) (c u w : Data) : Option (Option SignChart.Formula) := do
@@ -345,16 +372,17 @@ def flag : Data → Option Bool
 
 def regionsQuery (d : Nat) : Data → Option IntegerRegion.Query
   | e!["population"] => some .population
-  | e!["position" | xs] => do some (.position (← each fraction xs))
+  | e!["position" | xs] => do some (.position (← exactly d (← each fraction xs)))
   | e!["unrank", k, j] => do some (.unrank (← fraction k) (← below d j))
-  | e!["least" | xs] => do some (.extremum false (← each flag xs))
-  | e!["greatest" | xs] => do some (.extremum true (← each flag xs))
+  | e!["least" | xs] => do some (.extremum false (← exactly d (← each flag xs)))
+  | e!["greatest" | xs] => do some (.extremum true (← exactly d (← each flag xs)))
   | _ => none
 
 def regions : Items → Option Values
   | i![a, b, u, v | qs] => do
     let a ← column w!"lowers" a
-    some (IntegerRegion.reading a (← column w!"uppers" b) (← fraction u) (← fraction v)
+    let b ← numbers a.length w!"uppers" b
+    some (IntegerRegion.reading a b (← fraction u) (← fraction v)
       (← each (regionsQuery a.length) qs))
   | _ => none
 
@@ -453,7 +481,7 @@ def space : Data → Option ((n : Nat) × Topology.Family n)
 
 /-- A set of points, all points, or the points where a value is below a level. -/
 def subset (n : Nat) : Data → Option (Option (Topology.Region n))
-  | e!["sublevel", t, v] => do some (Topology.below (← fraction t) (← column w!"values" v))
+  | e!["sublevel", t, v] => do some (Topology.below (← fraction t) (← numbers n w!"values" v))
   | e!["whole"] => some (some fun _ => true)
   | s => do some (some (← region n s))
 
@@ -533,14 +561,14 @@ def measureQuery (n : Nat) : Data → Option (Measure.Query n)
   | e!["inner", s] => do some (.inner (← region n s))
   | e!["outer", s] => do some (.outer (← region n s))
   | e!["atom", x] => do some (.atom (← place n x))
-  | e!["measurable", v] => do some (.measurable (← column w!"values" v))
-  | e!["integrate", v] => do some (.integrate (← column w!"values" v))
+  | e!["measurable", v] => do some (.measurable (← numbers n w!"values" v))
+  | e!["integrate", v] => do some (.integrate (← numbers n w!"values" v))
   | _ => none
 
 def measure : Items → Option Values
   | i![s, w | qs] => do
     let ⟨n, gs⟩ ← space s
-    some (Measure.reading n gs (← column w!"weights" w) (← each (measureQuery n) qs))
+    some (Measure.reading n gs (← numbers n w!"weights" w) (← each (measureQuery n) qs))
   | _ => none
 
 end Problema.Reading

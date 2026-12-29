@@ -41,37 +41,35 @@ def linsolveQuery (n : Nat) : Data → Option LinearSystem.Query
   | e!["isfree", i] => do some (.isFree (← below n i))
   | e!["solution", i] => do some (.solution (← below n i))
   | e!["particular", i] => do some (.particular (← below n i))
-  | e!["specified", i, v] => do some (.specified (← below n i) (← column w!"values" v))
+  | e!["specified", i, v] => do some (.specified (← below n i) (← numbers n w!"values" v))
   | e!["kernel", j, i] => do some (.kernel (← below n j) (← below n i))
   | _ => none
 
+/-- Each equation lists its right-hand side and one coefficient for each unknown. -/
 def linsolve : Items → Option Values
   | i![n, e!["equations" | rows] | qs] => do
     let n ← nat n
-    some (LinearSystem.reading n (← each (column w!"equation") rows)
+    some (LinearSystem.reading n (← each (numbers (n + 1) w!"equation") rows)
       (← each (linsolveQuery n) qs))
   | _ => none
 
 /-! ### Subspaces -/
 
-def vector (n : Nat) (v : Data) : Option Values :=
-  (column w!"vector" v).bind fun xs => if xs.length = n then some xs else none
-
 def subspacesQuery (n m : Nat) : Data → Option (Subspace.Query n)
   | e!["dimension"] => some .dimension
   | e!["independent"] => some .independent
   | e!["basis", k, i] => do some (.basis (← below m k) (← place n i))
-  | e!["contains", v] => do some (.contains (← vector n v))
-  | e!["perpendicular", v] => do some (.perpendicular (← vector n v))
-  | e!["distancesq", v] => do some (.distancesq (← vector n v))
-  | e!["project", v, i] => do some (.project (← vector n v) (← place n i))
-  | e!["residual", v, i] => do some (.residual (← vector n v) (← place n i))
+  | e!["contains", v] => do some (.contains (← numbers n w!"vector" v))
+  | e!["perpendicular", v] => do some (.perpendicular (← numbers n w!"vector" v))
+  | e!["distancesq", v] => do some (.distancesq (← numbers n w!"vector" v))
+  | e!["project", v, i] => do some (.project (← numbers n w!"vector" v) (← place n i))
+  | e!["residual", v, i] => do some (.residual (← numbers n w!"vector" v) (← place n i))
   | _ => none
 
 def subspaces : Items → Option Values
   | i![e!["span", n | vs] | qs] => do
     let n ← nat n
-    let vs ← each (vector n) vs
+    let vs ← each (numbers n w!"vector") vs
     some (Subspace.reading n vs (← each (subspacesQuery n vs.length) qs))
   | _ => none
 
@@ -91,7 +89,8 @@ def spectrumQuery : Data → Option Spectrum.Query
 
 def spectrum : Items → Option Values
   | i![e!["matrix", a, b] | qs] => do
-    some (Spectrum.reading [← column w!"row" a, ← column w!"row" b] (← each spectrumQuery qs))
+    some (Spectrum.reading [← numbers 2 w!"row" a, ← numbers 2 w!"row" b]
+      (← each spectrumQuery qs))
   | _ => none
 
 /-! ### Factors and roots of a polynomial -/
@@ -199,7 +198,7 @@ def polynomialExpr (d : Nat) : Data → Option (Option (Polynomial.Expr d))
 termination_by structural x => x
 
 def polynomialQuery (d : Nat) : Data → Option (Polynomial.Query d)
-  | e!["evaluate" | xs] => do some (.evaluate (← each fraction xs))
+  | e!["evaluate" | xs] => do some (.evaluate (← exactly d (← each fraction xs)))
   | e!["identity", q] => do some (.identity (← polynomialExpr d q))
   | e!["coefficient" | ks] => do some (.coefficient (← exponents d ks))
   | e!["coefficients"] => some .coefficients
@@ -232,22 +231,29 @@ def equations (qs : Items) : Option Values := do
 /-! ### Triangular polynomial systems -/
 
 /-- One term: a coefficient and the exponents of the earlier variables. -/
-def sparseTerm : Data → Option (Option Rat × List Nat)
-  | e!["term", c | ks] => do some (← fraction c, ← each nat ks)
+def sparseTerm (n : Nat) : Data → Option (Option Rat × List Nat)
+  | e!["term", c | ks] => do some (← fraction c, ← exactly n (← each nat ks))
   | _ => none
 
-def sparse : Data → Option PolySystem.Sparse
-  | e!["sparse" | ts] => each sparseTerm ts
+/-- A polynomial in n coordinates. -/
+def sparse (n : Nat) : Data → Option PolySystem.Sparse
+  | e!["sparse" | ts] => each (sparseTerm n) ts
   | c => do some [(← fraction c, [])]
 
-def monic : Data → Option (List PolySystem.Sparse)
-  | e!["monic" | cs] => each sparse cs
+/-- One polynomial for each new coordinate. Its coefficients use the n coordinates before it. -/
+def monic (n : Nat) : Items → Option (List (List PolySystem.Sparse))
+  | .nil => some []
+  | .cons e!["monic" | cs] rows => do
+    let row ← each (sparse n) cs
+    some (row :: (← monic (n + 1) rows))
   | _ => none
 
 def polysys : Items → Option Values
   | i![e!["triangular" | rows], e!["zeros" | zs], target] => do
+    let rows ← monic 0 rows
+    let n := rows.length
     some (PolySystem.reading
-      (PolySystem.input (← each monic rows) (← each sparse zs) (← sparse target)))
+      (PolySystem.input rows (← each (sparse n) zs) (← sparse n target)))
   | _ => none
 
 /-! ### Numbers with one square root -/
@@ -285,7 +291,7 @@ def cayley : Data → Option ((n : Nat) × Group.Op n)
 
 def morphism (n : Nat) (r : Group.Request) (t f : Data) : Option (Group.Query n) := do
   let ⟨m, t⟩ ← cayley t
-  some (.morphism r m t (Group.mapping (← column w!"map" f)))
+  some (.morphism r m t (Group.mapping (← numbers n w!"map" f)))
 
 def finitegroupsQuery (n : Nat) : Data → Option (Group.Query n)
   | e!["isgroup"] => some .isgroup
@@ -416,7 +422,8 @@ def trigpolyExpr (n : Nat) : Data → Option (Option (TrigIdentity.Expr n))
 termination_by structural x => x
 
 def trigpolyQuery (n : Nat) : Data → Option (TrigIdentity.Query n)
-  | e!["evaluate" | cs] => do some (.evaluate (← each (column w!"circle") cs))
+  | e!["evaluate" | cs] => do
+    some (.evaluate (← exactly n (← each (numbers 2 w!"circle") cs)))
   | e!["identity", q] => do some (.identity (← trigpolyExpr n q))
   | e!["offset", q] => do some (.offset (← trigpolyExpr n q))
   | _ => none
@@ -465,7 +472,7 @@ def nonlinearQuery : Data → Option Nonlinear.Query
 
 def nonlinear : Items → Option Values
   | i![l, e!["equations" | rows] | qs] => do
-    some (Nonlinear.reading (← level l) (← each (column w!"conic") rows)
+    some (Nonlinear.reading (← level l) (← each (numbers 6 w!"conic") rows)
       (← each nonlinearQuery qs))
   | _ => none
 
@@ -491,14 +498,19 @@ def summation (qs : Items) : Option Values := do
 
 /-! ### Linear recurrences -/
 
-def recurrenceQuery : Data → Option Recurrence.Query
-  | e!["at", t, r] => do some (← nat t, ← column w!"affine" r)
+/-- A constant and one coefficient for each of d coordinates. -/
+def affineRow (d : Nat) : Data → Option Values := numbers (d + 1) w!"affine"
+
+def recurrenceQuery (d : Nat) : Data → Option Recurrence.Query
+  | e!["at", t, r] => do some (← nat t, ← affineRow d r)
   | _ => none
 
 def recurrence : Items → Option Values
   | i![start, e!["step" | rows] | qs] => do
-    some (Recurrence.reading (← column w!"initial" start) (← each (column w!"affine") rows)
-      (← each recurrenceQuery qs))
+    let start ← column w!"initial" start
+    let d := start.length
+    some (Recurrence.reading start (← exactly d (← each (affineRow d) rows))
+      (← each (recurrenceQuery d) qs))
   | _ => none
 
 /-! ### Power series -/
@@ -766,9 +778,7 @@ termination_by structural d => d
 /-- `len` scalars after the word `tag`. -/
 def fieldColumn (K : Number.Field) (tag len : Nat) : Data → Option (List (Option K.carrier))
   | .list (.cons (.word w) xs) =>
-    if w = tag then (each (fieldScalar K) xs).bind fun es =>
-      if es.length = len then some es else none
-    else none
+    if w = tag then (each (fieldScalar K) xs).bind (exactly len) else none
   | _ => none
 
 def fieldsolveQuery (K : Number.Field) (n : Nat) : Data → Option (Elimination.Query K.carrier)
@@ -787,7 +797,8 @@ def fieldsolveQuery (K : Number.Field) (n : Nat) : Data → Option (Elimination.
 def fieldsolve : Items → Option Values
   | i![k, e!["part", j], n, e!["equations" | rows] | qs] => (numberField k).bind fun K => do
     let n ← nat n
-    some (FieldSystem.reading K (← nat j) n (← each (fieldColumn K w!"equation" (n + 1)) rows)
+    let j ← below (Exact.parts (0 : K.carrier)).length j
+    some (FieldSystem.reading K j n (← each (fieldColumn K w!"equation" (n + 1)) rows)
       (← each (fieldsolveQuery K n) qs))
   | _ => none
 
@@ -817,6 +828,24 @@ def numberRing : Data → Option Number.Ring
     Number.extend R (cs.map fun c => Lean.Grind.Ring.intCast.intCast c)
   | _ => none
 termination_by structural d => d
+
+/-- Whether a ring is a field. -/
+def isField : Data → Bool
+  | e!["rationals"] | e!["modulo", _] | e!["adjoin" | _] => true
+  | _ => false
+
+mutual
+/-- Whether a calculation divides. -/
+def divides : Data → Bool
+  | .word w => Nat.beq w w!"div"
+  | .list xs => divideAny xs
+  | _ => false
+termination_by structural x => x
+def divideAny : Items → Bool
+  | .nil => false
+  | .cons x xs => divides x || divideAny xs
+termination_by structural x => x
+end
 
 /-- A scalar of a ring. `root k` is the root adjoined k steps before the last. -/
 def ringScalar (R : Number.Ring) : Data → Option (Option R.carrier)
@@ -866,19 +895,24 @@ def ringPolynomial (R : Number.Ring) (n : Nat) : Data → Option (Option (RingPo
   | d => do some (Option.map (RingPolynomial.Expr.const (n := n)) (← ringScalar R d))
 termination_by structural d => d
 
+/-- Only the points of a finite ring can be tried, as `functional` does. -/
 def ringpolyQuery (R : Number.Ring) (n : Nat) : Data → Option (RingPolynomial.Query n R.carrier)
-  | e!["evaluate" | xs] => do some (.evaluate (← each (ringScalar R) xs))
+  | e!["evaluate" | xs] => do some (.evaluate (← exactly n (← each (ringScalar R) xs)))
   | e!["identity", q] => do some (.identity (← ringPolynomial R n q))
-  | e!["functional", q] => do some (.functional (← ringPolynomial R n q))
+  | e!["functional", q] => do
+    let q ← ringPolynomial R n q
+    if R.elements.isSome then some (.functional q) else none
   | e!["coefficient" | es] => do some (.coefficient (← ringKey n es))
   | e!["coefficients"] => some .coefficients
   | _ => none
 
-/-- A polynomial over a ring and what is asked about it. -/
+/-- A polynomial over a ring and what is asked about it. Only a field has a division. -/
 def ringpoly : Items → Option Values
   | i![r, e!["part", j], n, p | qs] => (numberRing r).bind fun R => do
+    if !isField r && (divides p || divideAny qs) then none else
     let n ← nat n
-    some (RingPolynomial.reading R (← nat j) n (← ringPolynomial R n p) (← each (ringpolyQuery R n) qs))
+    let j ← below (Exact.parts (0 : R.carrier)).length j
+    some (RingPolynomial.reading R j n (← ringPolynomial R n p) (← each (ringpolyQuery R n) qs))
   | _ => none
 
 end Problema.Reading

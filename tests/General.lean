@@ -162,6 +162,118 @@ refused "[\"eq\",\"r\u00e9d\",\"red\"]"
 refused "[\"eq\",\"\",\"red\"]"
 refused "[\"eq\",\"a\nb\",\"red\"]"
 
+/-! ### Calls of the wrong shape -/
+
+/-- Families whose arguments have to fit together. -/
+noncomputable def shaped : List Solver := [Solver.linsolve, Solver.spectrum, Solver.nonlinear,
+  Solver.polysys, Solver.polynomial, Solver.ringpoly, Solver.trigpoly, Solver.fieldsolve,
+  Solver.recurrence, Solver.finitegroups, Solver.topology, Solver.measure, Solver.induction,
+  Solver.probabilities, Solver.moments, Solver.regression, Solver.estimation, Solver.regions,
+  Solver.signs, Solver.rotations, Solver.evolution]
+
+/-- `shape "call" "call"`: a family reads the first call and refuses the second. -/
+macro "shape " right:str wrong:str : command => do
+  let q (s : Lean.TSyntax `str) := Lean.Syntax.mkStrLit
+    s!"\{\"domains\":\{\"x\":[2]},\"where\":true,\"ask\":\"prove\",\"claim\":[\"eq\",{s.getString},1]}"
+  `(example : known shaped [] (question% $(q right)) = true := by decide +kernel
+    example : known shaped [] (question% $(q wrong)) = false := by decide +kernel)
+
+-- An equation lists its right-hand side and one coefficient for each unknown.
+shape "[\"linsolve\",2,[\"equations\",[\"equation\",2,1,1]],[\"rank\"]]"
+  "[\"linsolve\",2,[\"equations\",[\"equation\",2,1]],[\"rank\"]]"
+shape "[\"linsolve\",2,[\"equations\",[\"equation\",2,1,1]],[\"specified\",0,[\"values\",1,1]]]"
+  "[\"linsolve\",2,[\"equations\",[\"equation\",2,1,1]],[\"specified\",0,[\"values\",1]]]"
+-- A matrix has two rows of two entries, and a conic has six coefficients.
+shape "[\"spectrum\",[\"matrix\",[\"row\",0,1],[\"row\",1,0]],[\"eigenvalues\"]]"
+  "[\"spectrum\",[\"matrix\",[\"row\",0,1],[\"row\",1]],[\"eigenvalues\"]]"
+shape "[\"nonlinear\",[\"line\",1,4],[\"equations\",[\"conic\",0,1,0,0,0,1]],[\"project\",1,0,0]]"
+  "[\"nonlinear\",[\"line\",1,4],[\"equations\",[\"conic\",0,1,0,0,0]],[\"project\",1,0,0]]"
+-- The k-th row has one exponent for each coordinate before it.
+shape "[\"polysys\",[\"triangular\",[\"monic\",-2,0],[\"monic\",[\"sparse\",[\"term\",-1,1]],0]],[\"zeros\"],[\"sparse\",[\"term\",1,0,1]]]"
+  "[\"polysys\",[\"triangular\",[\"monic\",-2,0],[\"monic\",[\"sparse\",[\"term\",-1,0,1]],0]],[\"zeros\"],[\"sparse\",[\"term\",1,0,1]]]"
+shape "[\"polysys\",[\"triangular\",[\"monic\",-2,0]],[\"zeros\"],[\"sparse\",[\"term\",1,1]]]"
+  "[\"polysys\",[\"triangular\",[\"monic\",-2,0]],[\"zeros\"],[\"sparse\",[\"term\",1,1,1]]]"
+-- A polynomial has one value for each variable, and a circle has two coordinates.
+shape "[\"polynomial\",2,[\"monomial\",1,0],[\"evaluate\",1,2]]"
+  "[\"polynomial\",2,[\"monomial\",1,0],[\"evaluate\",1]]"
+shape "[\"ringpoly\",[\"residues\",6],[\"part\",0],1,[\"monomial\",1],[\"evaluate\",5]]"
+  "[\"ringpoly\",[\"residues\",6],[\"part\",0],1,[\"monomial\",1],[\"evaluate\"]]"
+shape "[\"trigpoly\",1,[\"sin\",1],[\"evaluate\",[\"circle\",0,1]]]"
+  "[\"trigpoly\",1,[\"sin\",1],[\"evaluate\"]]"
+shape "[\"trigpoly\",1,[\"sin\",1],[\"evaluate\",[\"circle\",0,1]]]"
+  "[\"trigpoly\",1,[\"sin\",1],[\"evaluate\",[\"circle\",0]]]"
+-- The reported coordinate exists.
+shape "[\"ringpoly\",[\"residues\",6],[\"part\",0],1,[\"monomial\",1],[\"evaluate\",5]]"
+  "[\"ringpoly\",[\"residues\",6],[\"part\",1],1,[\"monomial\",1],[\"evaluate\",5]]"
+shape "[\"fieldsolve\",[\"adjoin\",[\"rationals\"],-2,0],[\"part\",1],1,[\"equations\",[\"equation\",1,[\"root\"]]],[\"solution\",0]]"
+  "[\"fieldsolve\",[\"adjoin\",[\"rationals\"],-2,0],[\"part\",2],1,[\"equations\",[\"equation\",1,[\"root\"]]],[\"solution\",0]]"
+-- A recurrence has one row for each initial value.
+shape "[\"recurrence\",[\"initial\",0,1],[\"step\",[\"affine\",0,0,1],[\"affine\",0,1,1]],[\"at\",8,[\"affine\",0,1,0]]]"
+  "[\"recurrence\",[\"initial\",0,1],[\"step\",[\"affine\",0,0,1]],[\"at\",8,[\"affine\",0,1,0]]]"
+shape "[\"recurrence\",[\"initial\",0,1],[\"step\",[\"affine\",0,0,1],[\"affine\",0,1,1]],[\"at\",8,[\"affine\",0,1,0]]]"
+  "[\"recurrence\",[\"initial\",0,1],[\"step\",[\"affine\",0,0,1],[\"affine\",0,1,1]],[\"at\",8,[\"affine\",0,1]]]"
+-- A map gives an image to every element, and a function gives a value to every point.
+shape "[\"finitegroups\",[\"cayley\",[\"row\",0,1],[\"row\",1,0]],[\"kernel\",[\"cayley\",[\"row\",0]],[\"map\",0,0]]]"
+  "[\"finitegroups\",[\"cayley\",[\"row\",0,1],[\"row\",1,0]],[\"kernel\",[\"cayley\",[\"row\",0]],[\"map\",0]]]"
+shape "[\"topology\",[\"space\",2,[\"points\",0]],[\"members\",[\"sublevel\",1,[\"values\",0,2]]]]"
+  "[\"topology\",[\"space\",2,[\"points\",0]],[\"members\",[\"sublevel\",1,[\"values\",0]]]]"
+shape "[\"measure\",[\"space\",2,[\"points\",0]],[\"weights\",1,1],[\"integrate\",[\"values\",1,1]]]"
+  "[\"measure\",[\"space\",2,[\"points\",0]],[\"weights\",1,1,1],[\"integrate\",[\"values\",1,1]]]"
+shape "[\"measure\",[\"space\",2,[\"points\",0]],[\"weights\",1,1],[\"measurable\",[\"values\",1,1]]]"
+  "[\"measure\",[\"space\",2,[\"points\",0]],[\"weights\",1,1],[\"measurable\",[\"values\",1]]]"
+shape "[\"induction\",[\"rules\",2,[\"rule\",1,[\"premises\",0]]],[\"project\",[\"values\",1,0]]]"
+  "[\"induction\",[\"rules\",2,[\"rule\",1,[\"premises\",0]]],[\"project\",[\"values\",1]]]"
+-- An event names outcomes that exist, and a variable has a value for each outcome.
+-- Coefficients are counted from 1.
+shape "[\"probabilities\",[\"weights\",1,2],[\"chance\",[\"event\",1]]]"
+  "[\"probabilities\",[\"weights\",1,2],[\"chance\",[\"event\",2]]]"
+shape "[\"moments\",[\"weights\",1,1],[\"variance\",[\"values\",0,2]]]"
+  "[\"moments\",[\"weights\",1,1],[\"variance\",[\"values\",0]]]"
+shape "[\"regression\",[\"weights\",1,1],[\"values\",1,2],[\"values\",2,4],[\"slope\"]]"
+  "[\"regression\",[\"weights\",1,1],[\"values\",1,2],[\"values\",2],[\"slope\"]]"
+shape "[\"regression\",[\"weights\",1,1],[\"predictors\",[\"values\",1,2]],[\"values\",2,4],[\"predict\",3]]"
+  "[\"regression\",[\"weights\",1,1],[\"predictors\",[\"values\",1,2]],[\"values\",2,4],[\"predict\",3,4]]"
+shape "[\"estimation\",[\"average\",2,[\"sample\",[\"weights\",1,1],[\"values\",0,1]]],[\"support\"]]"
+  "[\"estimation\",[\"average\",2,[\"sample\",[\"weights\",1,1],[\"values\",0]]],[\"support\"]]"
+shape "[\"regression\",[\"weights\",1,1],[\"predictors\",[\"values\",1,2]],[\"values\",2,4],[\"coefficient\",1]]"
+  "[\"regression\",[\"weights\",1,1],[\"predictors\",[\"values\",1,2]],[\"values\",2,4],[\"coefficient\",0]]"
+-- A box has as many upper as lower ends, and a position has one entry for each axis.
+shape "[\"regions\",[\"lowers\",0,0],[\"uppers\",4,4],0,5,[\"position\",0,0]]"
+  "[\"regions\",[\"lowers\",0,0],[\"uppers\",4],0,5,[\"position\",0,0]]"
+shape "[\"regions\",[\"lowers\",0,0],[\"uppers\",4,4],0,5,[\"position\",0,0]]"
+  "[\"regions\",[\"lowers\",0,0],[\"uppers\",4,4],0,5,[\"position\",0]]"
+-- A root occurs at least once.
+shape "[\"signs\",[\"nonpositive\",1,[\"roots\",[\"root\",0,1]],[\"roots\"]],[\"least\",[\"atleast\",1]]]"
+  "[\"signs\",[\"nonpositive\",1,[\"roots\",[\"root\",0,0]],[\"roots\"]],[\"least\",[\"atleast\",1]]]"
+-- The first equation between waves has solutions that are single points.
+shape "[\"rotations\",[\"closed\",0,1],[\"eq\",[\"sin\",2,0],[\"sin\",1,0]]]"
+  "[\"rotations\",[\"closed\",0,1],[\"eq\",[\"sin\",[\"div\",1,2],0],[\"sin\",1,0]]]"
+shape "[\"rotations\",[\"closed\",0,1],[\"eq\",[\"sin\",2,0],[\"sin\",1,0]]]"
+  "[\"rotations\",[\"closed\",0,1],[\"eq\",[\"sin\",1,0],[\"sin\",-1,0]]]"
+-- Each unknown has one equation. Its right side uses lower time derivatives.
+shape "[\"evolution\",[\"system\",[\"start\",0],[\"space\",\"z\"],[\"equation\",[\"d\",\"u\",\"t\"],[\"d\",\"u\",\"z\"],[\"initial\",\"z\"]]],[\"at\",[\"point\",3],\"u\"]]"
+  "[\"evolution\",[\"system\",[\"start\",0],[\"space\",\"z\"],[\"equation\",[\"d\",\"u\",\"t\"],[\"d\",\"u\",\"z\"],[\"initial\",\"z\"]],[\"equation\",[\"d\",\"u\",\"t\"],[\"d\",\"u\",\"z\"],[\"initial\",\"z\"]]],[\"at\",[\"point\",3],\"u\"]]"
+shape "[\"evolution\",[\"system\",[\"start\",0],[\"space\",\"z\"],[\"equation\",[\"d\",\"u\",\"t\"],[\"d\",\"u\",\"z\"],[\"initial\",\"z\"]]],[\"at\",[\"point\",3],\"u\"]]"
+  "[\"evolution\",[\"system\",[\"start\",0],[\"space\",\"z\"],[\"equation\",[\"d\",\"u\",\"t\"],[\"d\",\"u\",\"t\"],[\"initial\",\"z\"]]],[\"at\",[\"point\",3],\"u\"]]"
+shape "[\"evolution\",[\"system\",[\"start\",0],[\"space\",\"z\"],[\"equation\",[\"d\",\"u\",\"t\"],[\"d\",\"u\",\"z\"],[\"initial\",\"z\"]]],[\"at\",[\"point\",3],\"u\"]]"
+  "[\"evolution\",[\"system\",[\"start\",0],[\"space\",\"z\"],[\"equation\",[\"d\",\"u\",\"t\"],[\"d\",\"u\",\"z\"],[\"initial\",\"z\"]]],[\"at\",[\"point\",3,4],\"u\"]]"
+shape "[\"evolution\",[\"system\",[\"start\",0],[\"space\",\"z\"],[\"equation\",[\"d\",\"u\",\"t\"],[\"d\",\"u\",\"z\"],[\"initial\",\"z\"]]],[\"at\",[\"point\",3],[\"d\",\"u\",\"z\"]]]"
+  "[\"evolution\",[\"system\",[\"start\",0],[\"space\",\"z\"],[\"equation\",[\"d\",\"u\",\"t\"],[\"d\",\"u\",\"z\"],[\"initial\",\"z\"]]],[\"at\",[\"point\",3],[\"d\",\"u\"]]]"
+
+-- A name has letters and digits only.
+shape "[\"evolution\",[\"system\",[\"start\",0],[\"space\",\"z\"],[\"equation\",[\"d\",\"u\",\"t\"],[\"d\",\"u\",\"z\"],[\"initial\",\"z\"]]],[\"at\",[\"point\",3],\"u\"]]"
+  "[\"evolution\",[\"system\",[\"start\",0],[\"space\",\"x_1\"],[\"equation\",[\"d\",\"u\",\"t\"],[\"d\",\"u\",\"x_1\"],[\"initial\",\"x_1\"]]],[\"at\",[\"point\",3],\"u\"]]"
+-- A right side without a value makes the results undefined. That is no wrong shape.
+shape "[\"evolution\",[\"system\",[\"start\",0],[\"equation\",[\"d\",\"u\",\"t\"],[\"div\",1,0],[\"initial\",1]]],[\"at\",\"u\"]]"
+  "[\"evolution\",[\"system\",[\"start\",0],[\"equation\",[\"d\",\"u\",\"t\"],[\"d\",\"u\",\"t\"],[\"initial\",1]]],[\"at\",\"u\"]]"
+-- Only a field has a division, and only the points of a finite ring can be tried.
+shape "[\"ringpoly\",[\"modulo\",5],[\"part\",0],1,[\"monomial\",1],[\"evaluate\",[\"div\",4,2]]]"
+  "[\"ringpoly\",[\"residues\",6],[\"part\",0],1,[\"monomial\",1],[\"evaluate\",[\"div\",4,2]]]"
+shape "[\"ringpoly\",[\"rationals\"],[\"part\",0],1,[\"mul\",[\"div\",1,2],[\"monomial\",1]],[\"coefficient\",1]]"
+  "[\"ringpoly\",[\"integers\"],[\"part\",0],1,[\"mul\",[\"div\",1,2],[\"monomial\",1]],[\"coefficient\",1]]"
+shape "[\"ringpoly\",[\"residues\",6],[\"part\",0],1,[\"monomial\",1],[\"functional\",[\"monomial\",1]]]"
+  "[\"ringpoly\",[\"integers\"],[\"part\",0],1,[\"monomial\",1],[\"functional\",[\"monomial\",1]]]"
+
 /-- Rows with which a family can show that it understands its arguments. -/
 def rows : List Env := (List.range 11).map fun n =>
   [(w!"n", .int (Int.ofNat n)), (w!"k", .int (Int.ofNat n))]
