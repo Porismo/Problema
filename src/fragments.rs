@@ -4,8 +4,10 @@
 use super::*;
 
 pub(crate) struct Family {
-    tag: &'static str,
-    pub wording: &'static str,
+    pub tag: &'static str,
+    /// A family can put its questions in several forms. `form` picks one.
+    forms: &'static [Form],
+    form: fn(&V) -> usize,
     pub operators: &'static [&'static str],
     #[cfg(feature = "manifest")]
     pub manifest: fn(&V, &mut V) -> Result<manifest::registered::Factors>,
@@ -13,33 +15,35 @@ pub(crate) struct Family {
     pub reading: fn(&V) -> Result<String>,
     pub values: fn(&V) -> Result<Vec<Option<fractions::Fraction>>>,
     pub check_size: Option<fn(&V) -> Result<()>>,
-    pub options: &'static str,
-    pub exact: &'static str,
-    pub fidelity: &'static str,
+    /// Whether `Problema.dictionary` in `Problema/Meaning.lean` has a topic
+    /// named like the tag. Lean then reads both texts of a question itself, and
+    /// its certificate carries `stated`. Other families are certified as well,
+    /// and their status says that only Rust read the texts.
+    pub stated: bool,
     /// Lean and Nanoda work of one check, counted in checks of an ordinary
     /// family. `measure` caps the total of one Lean run.
     #[cfg(feature = "measure")]
     pub cost: fn(&V) -> usize,
 }
 
+/// An opening line, and how Lean gets from the reading to the solver.
+pub(crate) struct Form {
+    pub wording: &'static str,
+    pub options: &'static str,
+    /// Set if the kernel cannot evaluate the reading. The `reference` is then
+    /// `noncomputable`, and `compare` replaces the reading by the solver with
+    /// this theorem.
+    pub exact: Option<&'static str>,
+    pub fidelity: &'static str,
+}
+
 // Keep elaboration from expanding the original problem before rewriting it
 // with the equivalence theorem. Kernel decisions evaluate the compiled form.
 // All proof names come from this closed list, never from input text.
-macro_rules! family {
-    ($module:ident, $namespace:ident, $check:expr) => {
-        family!($module, $namespace, $check, |_| 1)
-    };
-    ($module:ident, $namespace:ident, $check:expr, $cost:expr) => {
-        Family {
-            tag: stringify!($module),
-            wording: $module::WORDING,
-            operators: $module::OPERATORS,
-            #[cfg(feature = "manifest")]
-            manifest: |e, vars| manifest::registered::$module(e, vars).map(Into::into),
-            raw: $module::raw,
-            reading: $module::reading,
-            values: $module::values,
-            check_size: $check,
+macro_rules! form {
+    ($wording:expr, $namespace:ident) => {
+        Form {
+            wording: $wording,
             options: concat!(
                 "attribute [local irreducible] ",
                 stringify!($namespace),
@@ -47,58 +51,53 @@ macro_rules! family {
                 stringify!($namespace),
                 ".reading\n"
             ),
-            exact: concat!(stringify!($namespace), ".exact"),
+            exact: Some(concat!(stringify!($namespace), ".exact")),
             fidelity: concat!(
                 "by simp only [reference, ",
                 stringify!($namespace),
                 ".exact]; exact ⟨rfl, rfl, rfl, rfl⟩"
             ),
+        }
+    };
+}
+macro_rules! family {
+    ($module:ident, $namespace:ident, $check:expr $(, $cost:expr)?) => {
+        family!($module, [form!($module::WORDING, $namespace)], $check $(, $cost)?)
+    };
+    ($module:ident, $forms:expr, $check:expr) => {
+        family!($module, $forms, $check, |_| 1)
+    };
+    ($module:ident, $forms:expr, $check:expr, $cost:expr) => {
+        Family {
+            tag: stringify!($module),
+            forms: &$forms,
+            form: |_| 0,
+            operators: $module::OPERATORS,
+            #[cfg(feature = "manifest")]
+            manifest: |e, vars| manifest::registered::$module(e, vars).map(Into::into),
+            raw: $module::raw,
+            reading: $module::reading,
+            values: $module::values,
+            check_size: $check,
+            stated: true,
             #[cfg(feature = "measure")]
             cost: $cost,
         }
     };
 }
 
+// In the order of the Lean dictionary.
 pub(crate) const FAMILIES: &[Family] = &[
-    family!(estimation, Estimation, None),
-    family!(inference, Inference, None),
-    family!(summation, Summation, None),
-    family!(coordinate, Coordinate, None),
-    family!(matrices, Matrix, Some(matrices::check_size)),
-    family!(polynomial, Polynomial, None),
-    family!(recurrence, Recurrence, Some(recurrence::check_size)),
-    family!(counting, Counting, None),
-    family!(generating, Generating, Some(generating::check_size)),
-    family!(distribution, Distribution, None),
-    family!(topology, Topology, None),
-    family!(ode, ODE, Some(ode::check_size)),
-    family!(pde, PDE, Some(pde::check_size)),
-    family!(evolution, Evolution, Some(evolution::check_size)),
-    family!(continuity, Continuous, None),
-    family!(compactness, Compact, None),
-    family!(measure, Measure, None),
-    family!(induction, Induction, None),
-    family!(conjectures, Conjecture, None),
-    family!(triangles, Triangle, None),
-    family!(trigpoly, TrigIdentity, None),
-    family!(rotations, Rotation, Some(rotations::check_size)),
-    family!(approach, FunctionLimit, None),
-    family!(derivatives, Derivative, Some(derivatives::check_size)),
-    family!(integrals, Integral, None),
-    family!(convergence, Convergence, None),
-    family!(finitegroups, Group, None),
-    family!(rings, Ring, None),
-    family!(extensions, Field, None),
-    family!(regions, IntegerRegion, None),
-    family!(projections, IntProjection, None),
-    family!(divisors, Divisors, None),
-    family!(nonlinear, Nonlinear, None),
-    family!(equations, Equation, Some(equations::check_size)),
-    family!(polysys, PolySystem, Some(polysys::check_size)),
-    family!(plane, Plane, None),
-    family!(radicals, Radical, None),
-    family!(signs, SignChart, None),
-    family!(piecewise, Piecewise, None),
+    family!(
+        values,
+        [Form {
+            wording: values::WORDING,
+            options: "",
+            exact: None,
+            fidelity: "⟨rfl, rfl, rfl, rfl⟩",
+        }],
+        None
+    ),
     family!(linsolve, LinearSystem, Some(linsolve::check_size)),
     family!(
         fieldsolve,
@@ -106,21 +105,96 @@ pub(crate) const FAMILIES: &[Family] = &[
         Some(fieldsolve::check_size),
         adjoined
     ),
+    family!(subspaces, Subspace, Some(subspaces::check_size)),
+    family!(spectrum, Spectrum, None),
+    family!(factors, Factors, Some(factors::check_size)),
+    family!(polyroots, PolynomialRoot, Some(polyroots::check_size)),
+    family!(matrices, Matrix, Some(matrices::check_size)),
+    family!(polynomial, Polynomial, None),
     family!(
         ringpoly,
         RingPolynomial,
         Some(ringpoly::check_size),
         adjoined
     ),
-    family!(subspaces, Subspace, Some(subspaces::check_size)),
-    family!(spectrum, Spectrum, None),
-    family!(factors, Factors, Some(factors::check_size)),
-    family!(polyroots, PolynomialRoot, Some(polyroots::check_size)),
+    family!(equations, Equation, Some(equations::check_size)),
+    family!(polysys, PolySystem, Some(polysys::check_size)),
+    family!(radicals, Radical, None),
+    family!(finitegroups, Group, None),
+    family!(rings, Ring, None),
+    family!(extensions, Field, None),
     family!(symmetry, Symmetry, Some(symmetry::check_size)),
+    family!(trigpoly, TrigIdentity, None),
+    family!(divisors, Divisors, None),
+    family!(nonlinear, Nonlinear, None),
+    family!(summation, Summation, None),
+    family!(recurrence, Recurrence, Some(recurrence::check_size)),
+    family!(generating, Generating, Some(generating::check_size)),
+    family!(counting, Counting, None),
+    family!(approach, FunctionLimit, None),
+    family!(continuity, Continuous, None),
+    family!(derivatives, Derivative, Some(derivatives::check_size)),
+    family!(integrals, Integral, None),
+    family!(convergence, Convergence, None),
+    family!(ode, ODE, Some(ode::check_size)),
+    family!(pde, PDE, Some(pde::check_size)),
+    family!(evolution, Evolution, Some(evolution::check_size)),
+    family!(signs, SignChart, None),
+    family!(piecewise, Piecewise, None),
+    family!(regions, IntegerRegion, None),
+    family!(projections, IntProjection, None),
+    family!(compactness, Compact, None),
+    family!(topology, Topology, None),
     family!(components, Connected, None),
     family!(homeomorphism, Homeomorphism, None),
-    family!(quantified, Quantified, None),
+    family!(measure, Measure, None),
+    family!(coordinate, Coordinate, None),
+    family!(plane, Plane, None),
+    family!(triangles, Triangle, None),
+    family!(rotations, Rotation, Some(rotations::check_size)),
     family!(solids, Solid, None),
+    family!(
+        probabilities,
+        [Form {
+            options: "",
+            exact: None,
+            ..form!(probabilities::WORDING, Probability)
+        }],
+        None
+    ),
+    family!(
+        moments,
+        [Form {
+            options: "",
+            exact: None,
+            ..form!(moments::WORDING, Moment)
+        }],
+        None
+    ),
+    Family {
+        form: |e| usize::from(regression::several(e)),
+        ..family!(
+            regression,
+            [
+                Form {
+                    options: "",
+                    exact: None,
+                    ..form!(regression::WORDING, Regression)
+                },
+                Form {
+                    options: "",
+                    ..form!(regression::DESIGN, LeastSquares)
+                },
+            ],
+            None
+        )
+    },
+    family!(estimation, Estimation, None),
+    family!(inference, Inference, None),
+    family!(distribution, Distribution, None),
+    family!(quantified, Quantified, None),
+    family!(induction, Induction, None),
+    family!(conjectures, Conjecture, None),
 ];
 
 /// Measured: a check over a ring with a root of a degree-d polynomial adjoined
@@ -147,6 +221,19 @@ pub(crate) fn find(e: &V) -> Option<&'static Family> {
     FAMILIES.iter().find(|f| f.tag == name)
 }
 
+/// The form of a question, if its family is registered.
+pub(crate) fn form(e: &V) -> Option<&'static Form> {
+    find(e).map(|f| &f.forms[(f.form)(e)])
+}
+
+/// Whether a line opens the wording of a registered family.
+pub(crate) fn opens(line: &str) -> bool {
+    FAMILIES
+        .iter()
+        .flat_map(|f| f.forms)
+        .any(|f| f.wording == line)
+}
+
 #[cfg(all(test, feature = "measure"))]
 #[test]
 fn adjoined_roots_set_the_cost_of_a_check() {
@@ -168,25 +255,51 @@ fn registered_examples_roundtrip() -> Result<()> {
     let mut names = Set::new();
     let mut introductions = Set::new();
     for f in FAMILIES {
-        assert!(names.insert(f.tag) && introductions.insert(f.wording));
-        // Lean reads letters beyond ASCII only on its slow path, so openings stay ASCII.
-        assert!(
-            f.wording.is_ascii(),
-            "{} opening has letters beyond ASCII",
-            f.tag
-        );
+        assert!(names.insert(f.tag));
         assert!(f.operators.contains(&f.tag));
-        let example = tests::example(f.tag);
-        assert_eq!(example["where"][0], f.tag);
-        for p in family::expand(&example)? {
-            #[cfg(feature = "manifest")]
-            assert_eq!(manifest(&p)?["goal"], j!({"image": "x"}), "{}", f.tag);
-            let text = language::render(&p)?;
-            assert_eq!(language::parse(&text)?, p);
-            for other in FAMILIES.iter().filter(|g| g.tag != f.tag) {
-                assert!(language::parse(&text.replacen(f.wording, other.wording, 1)).is_err());
+        for form in f.forms {
+            assert!(introductions.insert(form.wording));
+            // Lean reads letters beyond ASCII only on its slow path, so openings stay ASCII.
+            assert!(
+                form.wording.is_ascii(),
+                "{} opening has letters beyond ASCII",
+                f.tag
+            );
+        }
+    }
+    for f in FAMILIES {
+        let mut examples = vec![tests::example(match f.tag {
+            "values" => "fractions",
+            "probabilities" => "events",
+            tag => tag,
+        })];
+        if f.tag == "regression" {
+            // The example has one predictor. A list of predictors is the other form.
+            let mut design = examples[0].clone();
+            design["where"] = tests::as_design(&design["where"]);
+            examples.push(design);
+        }
+        let mut used = Set::new();
+        for example in examples {
+            assert_eq!(example["where"][0], f.tag);
+            for p in family::expand(&example)? {
+                #[cfg(feature = "manifest")]
+                assert_eq!(manifest(&p)?["goal"], j!({"image": "x"}), "{}", f.tag);
+                let text = language::render(&p)?;
+                assert_eq!(language::parse(&text)?, p);
+                let wording = form(&p["where"]).unwrap().wording;
+                used.insert(wording);
+                for other in introductions.iter().filter(|w| **w != wording) {
+                    assert!(language::parse(&text.replacen(wording, other, 1)).is_err());
+                }
             }
         }
+        assert_eq!(
+            used.len(),
+            f.forms.len(),
+            "{} has a form without an example",
+            f.tag
+        );
     }
     Ok(())
 }

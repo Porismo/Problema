@@ -3,28 +3,27 @@
 use super::*;
 use moments::Weights;
 
-pub(super) fn observations(e: &V) -> Result<Vec<Q>> {
-    let (kind, [data, qs @ ..]) = op(e)? else {
+// Read the weights in front. None if they allow no result.
+fn split(args: &[V]) -> Result<Option<(Weights, &[V])>> {
+    let [data, rest @ ..] = args else {
         bail!("missing observations")
     };
-    if kind == "estimation" {
-        return estimates(data, qs);
-    }
-    let Some(w) = moments::weights(data)? else {
+    Ok(moments::weights(data)?.map(|w| (w, rest)))
+}
+
+pub(super) fn probabilities(args: &[V]) -> Result<Vec<Q>> {
+    let Some((w, qs)) = split(args)? else {
         return Ok(vec![]);
     };
-    if kind == "regression" {
-        let (Some(x), Some(y)) = (column(&qs[0], &w)?, column(&qs[1], &w)?) else {
-            return Ok(vec![]);
-        };
-        return fit(&w, &x, &y, &qs[2..]);
-    }
+    collect(qs.iter().map(|q| event(&w, q)))
+}
+
+pub(super) fn moments(args: &[V]) -> Result<Vec<Q>> {
+    let Some((w, qs)) = split(args)? else {
+        return Ok(vec![]);
+    };
     let mut out = vec![];
     for q in qs {
-        if kind == "probabilities" {
-            out.push(event(&w, q)?);
-            continue;
-        }
         let Some(x) = column(&q[1], &w)? else {
             continue;
         };
@@ -43,12 +42,25 @@ pub(super) fn observations(e: &V) -> Result<Vec<Q>> {
     Ok(out)
 }
 
+pub(super) fn line(args: &[V]) -> Result<Vec<Q>> {
+    let Some((w, rest)) = split(args)? else {
+        return Ok(vec![]);
+    };
+    let [x, y, qs @ ..] = rest else {
+        bail!("missing observations")
+    };
+    let (Some(x), Some(y)) = (column(x, &w)?, column(y, &w)?) else {
+        return Ok(vec![]);
+    };
+    fit(&w, &x, &y, qs)
+}
+
 fn event(w: &Weights, q: &V) -> Result<Q> {
     let (kind, args) = op(q)?;
     let independent = kind == "independent";
     let given = args
         .get(if independent { 2 } else { 1 })
-        .map(probability::mask)
+        .map(probabilities::mask)
         .transpose()?
         .unwrap_or(u64::MAX);
     let mass = |bits: u64| {
@@ -61,7 +73,7 @@ fn event(w: &Weights, q: &V) -> Result<Q> {
             .collect();
         format!("({})", sum(terms))
     };
-    let a = probability::mask(&args[0])?;
+    let a = probabilities::mask(&args[0])?;
     let t: Z = w
         .entries
         .iter()
@@ -73,7 +85,7 @@ fn event(w: &Weights, q: &V) -> Result<Q> {
     if !independent {
         return Ok(Q(mass(a), t));
     }
-    let b = probability::mask(&args[1])?;
+    let b = probabilities::mask(&args[1])?;
     let test = zero(&format!("{}*{t}-{}*{}", mass(a & b), mass(a), mass(b)));
     Ok(Q(test, nonzero(&t)))
 }
@@ -210,7 +222,10 @@ fn paths(d: &V) -> Result<Paths> {
         _ => bail!("unsupported sampling design"),
     })
 }
-fn estimates(d: &V, qs: &[V]) -> Result<Vec<Q>> {
+pub(super) fn estimation(args: &[V]) -> Result<Vec<Q>> {
+    let [d, qs @ ..] = args else {
+        bail!("missing observations")
+    };
     let paths = paths(d)?;
     if paths.is_empty() {
         return Ok(vec![]);

@@ -100,8 +100,37 @@ fn fixed(v: &V) -> Result<usize> {
 
 // The registry names these functions directly. A missing translator is a
 // compile error. Each receives only the closed family input, never the ask.
+pub(crate) fn values(e: &V, _: &mut V) -> Result<Vec<String>> {
+    image_factors(collect(op(e)?.1.iter().map(term))?)
+}
+pub(crate) fn probabilities(e: &V, _: &mut V) -> Result<Vec<String>> {
+    image_factors(statistics::probabilities(op(e)?.1)?)
+}
+pub(crate) fn moments(e: &V, _: &mut V) -> Result<Vec<String>> {
+    image_factors(statistics::moments(op(e)?.1)?)
+}
+pub(crate) fn regression(e: &V, vars: &mut V) -> Result<Factors> {
+    if !crate::regression::several(e) {
+        return Ok(image_factors(statistics::line(op(e)?.1)?)?.into());
+    }
+    let d = statistics::design(e, vars)?;
+    // A single system keeps its equations apart. In a union every system is
+    // one factor: its squares add up to zero exactly when all of them hold.
+    let mut out = Factors::default();
+    if let [one] = &d.systems[..] {
+        out.push(one[0].clone());
+        out.equations = one[1..].iter().map(|r| format!("{r}=0")).collect();
+    } else {
+        for system in &d.systems {
+            let terms = system.iter().map(|r| format!("({r})^2")).collect();
+            out.push(format!("({})", sum(terms)));
+        }
+    }
+    out.definitions = d.definitions;
+    Ok(out)
+}
 pub(crate) fn estimation(e: &V, _: &mut V) -> Result<Vec<String>> {
-    image_factors(statistics::observations(e)?)
+    image_factors(statistics::estimation(op(e)?.1)?)
 }
 pub(crate) fn inference(e: &V, _: &mut V) -> Result<Vec<String>> {
     probability::inference(op(e)?.1)
