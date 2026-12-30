@@ -8,6 +8,24 @@ What changed, newest first. Dates are those of the merge.
 
 ### 2026-12-30
 
+- The commands `compress`, `orbits` and `relate` are gone, with the library modules
+  `problema::compression`, `problema::orbits` and `problema::relate`. Ordinary
+  questions now do their work, so their results can stand in other questions too.
+  - [`walks`](docs/guide.md#weighted-walks) replaces `compress`. Costs can now be
+    any rational numbers.
+  - [`runs`](docs/guide.md#processes-with-a-reserve) replaces `orbits`. It gives the
+    least reserve for an endless run, where `orbits` gave one that is enough. It does
+    not show the circuit that repeats, and it refuses some large processes that
+    `orbits` could decide.
+  - If every run ends, a question can
+    [bound the length of all runs](docs/guide.md#bound-the-length-of-a-run).
+    `Runs.length_walks` proves that the bound holds for all processes.
+  - Questions about two values of a parameter [compare results](docs/guide.md#compare-results).
+    `relate` could also compare questions of the form `sets`, which cannot stand in
+    another question. Infinite counts need the family `projections`.
+  - The Lean modules `Compression`, `Orbit`, `Ranking` and `Relation` are gone.
+    [Problema-research](https://github.com/Porismo/Problema-research) still has the
+    three commands. Check old reports there.
 - A new family, [`runs`](docs/guide.md#processes-with-a-reserve), decides whether a
   process with a reserve can run forever, and from which reserve. A process is a
   list of steps between nodes. Each step takes from the reserve and then adds to it.
@@ -245,20 +263,20 @@ What changed, newest first. Dates are those of the merge.
   parameter classes, nested repetition, and infinite families of positive
   starts that join a prescribed Collatz trajectory.
 
-- Added [matched problem designs](docs/guide.md#design-matched-problems)
+- Added [matched problem designs](https://github.com/Porismo/Problema-research/blob/main/docs/guide.md#design-matched-problems)
   with controlled parameter changes, exact outcome comparisons, boundary
   and transfer certificates, and
   [pairs of infinite Collatz families](https://github.com/Porismo/Problema-research/blob/main/docs/guide.md#design-a-common-history-with-two-first-descent-times).
 
 ### 2026-12-21
 
-- Added [inductive orbit certificates](docs/guide.md#inductive-proofs-for-repeated-processes)
+- Added [inductive orbit certificates](https://github.com/Porismo/Problema-research/blob/main/docs/guide.md#inductive-proofs-for-repeated-processes)
   for counter systems,
   [exact repetition limits](https://github.com/Porismo/Problema-research/blob/main/docs/guide.md#which-patterns-can-repeat-forever),
   infinite paths and
   [families of arbitrarily late first descents](https://github.com/Porismo/Problema-research/blob/main/docs/guide.md#construct-a-family-with-a-late-first-descent).
 
-- Added [certified compression](docs/guide.md#compressing-a-search) for
+- Added [certified compression](https://github.com/Porismo/Problema-research/blob/main/docs/guide.md#compressing-a-search) for
   weighted paths and
   [Collatz continuations](https://github.com/Porismo/Problema-research/blob/main/docs/guide.md#counting-collatz-continuations).
   It preserves multiplicities, verifies price extrema and recovers original

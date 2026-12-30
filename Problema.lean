@@ -70,10 +70,7 @@ import Problema.Measure
 import Problema.Induction
 import Problema.Conjecture
 import Problema.Runs
-import Problema.Compression
-import Problema.Ranking
-import Problema.Orbit
-import Problema.Relation
+import Problema.Length
 import Problema.Progress
 import Problema.Text
 import Problema.Openings

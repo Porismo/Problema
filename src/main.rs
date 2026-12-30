@@ -112,30 +112,6 @@ enum Action {
         #[arg(long, conflicts_with = "symbolic")]
         require_coverage: bool,
     },
-    /// Prove shared continuation counts and recover optimal original paths.
-    Compress {
-        request: PathBuf,
-        #[arg(long)]
-        check: Option<PathBuf>,
-        #[arg(long)]
-        emit: Option<PathBuf>,
-    },
-    /// Generate matched problems, exact boundaries and transfer certificates.
-    Relate {
-        request: PathBuf,
-        #[arg(long)]
-        check: Option<PathBuf>,
-        #[arg(long)]
-        emit: Option<PathBuf>,
-    },
-    /// Rank a loop with a resource counter, or construct an infinite run.
-    Orbits {
-        request: PathBuf,
-        #[arg(long)]
-        check: Option<PathBuf>,
-        #[arg(long)]
-        emit: Option<PathBuf>,
-    },
     /// Replay the coverage standard and check or publish the register.
     #[cfg(feature = "measure")]
     Measure {
@@ -327,43 +303,6 @@ fn run(cmd: Action) -> Result<bool> {
                     println!("{r}");
                 }
             }
-        }
-        Action::Compress {
-            request,
-            check,
-            emit,
-        } => {
-            let expected = check.map(read).transpose()?;
-            println!(
-                "{}",
-                problema::compression::certify(
-                    &read(request)?,
-                    expected.as_ref(),
-                    emit.as_deref()
-                )?
-            );
-        }
-        Action::Relate {
-            request,
-            check,
-            emit,
-        } => {
-            let expected = check.map(read).transpose()?;
-            println!(
-                "{}",
-                problema::relate::certify(&read(request)?, expected.as_ref(), emit.as_deref())?
-            );
-        }
-        Action::Orbits {
-            request,
-            check,
-            emit,
-        } => {
-            let expected = check.map(read).transpose()?;
-            println!(
-                "{}",
-                problema::orbits::certify(&read(request)?, expected.as_ref(), emit.as_deref())?
-            );
         }
         #[cfg(feature = "measure")]
         Action::Measure {

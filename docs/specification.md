@@ -2185,6 +2185,15 @@ defined. `search_exact` then finds it with one test per digit. `Runs.exact`
 proves that the calculation agrees with the reference for all lists of steps
 and queries.
 
+If every run from $(s,n)$ ends, `Runs.length_walks` [bounds](../Problema/Length.lean)
+their length by the most expensive walk in a graph. Let $N$ be the number of nodes. A
+step costs $N(g-t)+1$, and each node has a free move to itself. Let $d$ be the greatest
+cost of a walk with $N-1$ moves from $s$. A run of $k$ steps from the reserve $n$ to
+$n'$ costs $N(n'-n)+k$. If $k\ge N$, it contains a circuit of at most $N$ steps. This
+circuit loses reserve, or it could be repeated forever. So it costs at most $-N+N=0$,
+and the walk without it costs no less. Hence $N(n'-n)+k\le d$ and $k\le Nn+d$. The
+[guide](guide.md#bound-the-length-of-a-run) finds $d$ with a question.
+
 The [Rust solver](../src/runs.rs) repeats the calculation and counts the table
 entries that it reads, because both kernels have to read them.
 `Standard.Processes.composable` transports all eight judgments on distinct
@@ -2371,72 +2380,6 @@ arbitrary length and intermediate types.
 The typed theorems do not establish termination within a client budget or
 formalize the external JSON and text decoders. The [operational register](coverage.md)
 continues to measure those paths separately.
-
-### Matched designs
-
-[Relation](../Problema/Relation.lean) gives each observation a predicate on
-optional naturals and proves that its valid answers are exactly one value.
-For counts, two finite enumerations bound each other by inclusion and
-injectivity. An injection from the naturals contradicts any finite bound.
-For coverage and coherence, the predicate states the original proposition
-or its negation according to the answer bit.
-
-The reference question asks for all pairs of grid rows with matching held
-coordinates, increasing positions on the chosen axis, and valid observed
-answers satisfying the requested comparison. An optional condition requires
-successive positions. Lean constructs the Cartesian coordinates from axis
-lengths, checks the observation list length and values, and proves exact
-membership of the emitted pair, change and transfer lists. Transfer is
-bidirectional equivalence of the two observation predicates. Each observation
-uses the corresponding reference case. As with ordinary families, parsing,
-instantiation and association of declarations with input slots depend on
-the Rust front end.
-
-### Inductive orbit certificates
-
-[Ranking](../Problema/Ranking.lean) works over any relation. A forward
-invariant and a strictly decreasing natural-valued rank bound every
-finite prefix and exclude infinite paths. Conversely, an invariant
-with a successor at every member yields a single infinite path.
-[The problem contracts](../Problema/Orbit.lean) compare the reference
-rules to the compiled judgments before releasing an answer.
-
-For a counter system the source semantics test available reserve,
-subtract cost and add replenishment. The compiled relation factors out
-the common unspent reserve. A checked tree proves the smallest closed
-control set containing the start. Let $W$ be its size. An edge $i\to j$
-taking $t$ and giving $g$ forces
-
-$v_i \ge \max(0, Wg+v_j+1-Wt).$
-
-Repeatedly repair violated inequalities from zero. The final repairs
-give a lower-bound derivation for any solution. Checking every original
-edge supplies the other direction. The result is a least nonnegative
-offset vector on the active controls at fixed scale $W$. Every simple
-circuit consuming at least one net unit has total constraint weight
-at most zero since its length is at most $W$. Otherwise a reachable
-non-consuming circuit can be repeated from a sufficient initial reserve.
-The checker replays the concrete path, verifies its gain, and proves
-that extra reserve preserves the path. A path into a disjoint circuit
-or an infeasible first lap fails this check.
-
-### Certified compression
-
-The [machine semantics](../Problema/Compression.lean) unfolds all outgoing
-edge occurrences, in input order, to the requested depth. Each accepting
-leaf contributes its total price once. A word names the original local
-edge indices. A checker compares the projected live edges with a proposed
-shared row up to permutation and a uniform price offset. Block zero must
-be empty. The terminal layer separates acceptance and rejection.
-
-Induction proves a permutation of the entire price list, preserving
-multiplicity. A second induction bounds every entry and counts them
-without expanding the list. The endpoint witnesses attain the bounds.
-A ranked witness counts accepting suffixes through every earlier edge
-at the first differing position. The checker verifies the rank and the
-price at that index in the original list. The partition depends on the
-horizon. This is a sufficient equivalence test with no global minimality
-claim.
 
 ## 5. Why the verifier may return unknown
 
