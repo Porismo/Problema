@@ -49,7 +49,8 @@ const SETS: [&str; 8] = [
 ];
 
 // How a question is written, for the messages about one that is not.
-const OPERATORS: [&str; 32] = [
+const OPERATORS: [&str; 33] = [
+    "var",
     "add",
     "mul",
     "sub",
@@ -860,7 +861,7 @@ impl Reader {
             }
             ("tuple", _) => bail!(TUPLE),
             _ => bail!(
-                "there is no operator {tag} with {} arguments. The operators are {} and the families of the dictionary. {QUESTIONS}",
+                "there is no operator {tag} with {} arguments. The operators are {}, answer and the families of the dictionary. {QUESTIONS}",
                 args.len(),
                 OPERATORS.join(", ")
             ),
