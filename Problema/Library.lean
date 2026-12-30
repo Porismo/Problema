@@ -120,6 +120,8 @@ register distribution := Reading.distribution by Distribution
 register quantified := Reading.quantified by Quantified
 register induction := Reading.induction by Induction
 register conjectures := Reading.conjectures by Conjecture
+register walks := Reading.walks by Walks
+register runs := Reading.runs by Runs
 
 /-- Every family. -/
 noncomputable def all : List Family := [
@@ -129,6 +131,6 @@ noncomputable def all : List Family := [
   derivatives, integrals, convergence, ode, pde, evolution, signs, piecewise, regions,
   projections, compactness, topology, components, homeomorphism, measure, coordinate, plane,
   triangles, rotations, solids, probabilities, moments, regression, estimation, inference,
-  distribution, quantified, induction, conjectures]
+  distribution, quantified, induction, conjectures, walks, runs]
 
 end Problema.General.Library

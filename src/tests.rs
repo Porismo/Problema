@@ -70,7 +70,7 @@ fn replay_public_library_and_foundations() -> Result<()> {
         assert!(scope.is_empty());
     }
     names.sort();
-    assert_eq!(names.len(), 2236);
+    assert_eq!(names.len(), 2322);
     let r = replay::independent("Problema", &names, None)?;
     let deps = obj(&r["axioms"])?;
     let mut foundation = j!({});
@@ -3188,7 +3188,7 @@ fn published_ratio_and_regression_suites_keep_their_results() -> Result<()> {
 /// Problems outside the published suites that the pinned Nietslov reads.
 /// It may leave any of them unknown but must agree where it answers.
 #[cfg(feature = "manifest")]
-fn nietslov_agrees(problems: &[V]) -> Result<usize> {
+pub(crate) fn nietslov_agrees(problems: &[V]) -> Result<usize> {
     use std::io::{BufRead, BufReader, Write};
     use std::process::{Command, Stdio};
     let tool = std::env::var_os("NIETSLOV").context("set NIETSLOV to its executable")?;

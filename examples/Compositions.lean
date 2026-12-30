@@ -423,6 +423,29 @@ example (n : Nat) : Verified (decorate.design (Recurrences.reference (sample n))
 
 end FibonacciObservations
 
+namespace WordsWithoutPairs
+open Problema Problema.Standard
+
+-- The words of n letters 0 and 1 without two ones side by side are walks. Node 1 means that the
+-- last letter was a one. A one costs 1. Count the words, and find the most ones in a word.
+def words (n : Nat) : WeightedWalks.Input :=
+  ⟨[⟨0,0,some 0⟩,⟨0,1,some 1⟩,⟨1,0,some 0⟩], [0,1], 0, n, [.count,.greatest], some 55⟩
+def double : Steps Rat (Rat × Rat) :=
+  .thenDo (.thenDo .start (.define (fun x => 2 * x))) .swap
+def result (n : Nat) := double.solve (WeightedWalks.run (words n))
+
+example (n : Nat) : Verified (double.design (WeightedWalks.reference (words n))) (result n) :=
+  (WeightedWalks.composable.2 (words n) _ double).1
+#guard (result 0).answers.count.value == some (some 2)
+#guard (result 1).answers.max.value == some (4,2)
+#guard (result 8).answers.min.value == some (8,4)
+#guard (result 8).answers.max.value == some (110,55)
+#guard (result 8).answers.prove.value.isSome
+#guard (result 9).answers.prove.value.isNone
+#guard ((result 100).answers.max.value.map Prod.snd) == some 927372692193078999176
+
+end WordsWithoutPairs
+
 namespace GroupCoverage
 open Problema Problema.Standard
 
@@ -1443,3 +1466,29 @@ example (w : Rat) : Verified (decorate.design (Conjectures.reference (input w)))
 #guard (match (result 2).answers.classify.value with | some .boundedMany => true | _ => false)
 
 end ConjectureExample
+
+namespace ProcessExample
+open Problema Problema.Standard
+
+-- A step wins 5 and the way back takes the load. Which reserve lasts forever?
+-- Retain it and attach whether it is more than the first step gives.
+def input (load : Int) : Processes.Input :=
+  ⟨[Runs.step 0 1 4 9,Runs.step 1 0 load 0],[.least 1],some 9⟩
+
+def decorate : Steps Rat (Rat × Bool) := .thenDo .start (.define fun x => decide (9 < x))
+def result (load : Int) := decorate.solve (Processes.run (input load))
+example (load : Int) :
+    Verified (decorate.design (Processes.reference (input load))) (result load) :=
+  (Processes.composable.2 (input load) _ decorate).1
+
+#guard (result 3).answers.unique.value == some (7,false)
+#guard (result 5).answers.one.value == some (9,false)
+#guard (result 5).answers.min.value == some (9,false)
+#guard (result 5).answers.max.value == some (9,false)
+#guard (result 5).answers.prove.value.isSome
+#guard (result 6).answers.one.value.isNone
+#guard (result 6).answers.all.value.isSome
+#guard (result 6).answers.count.value == some (some 0)
+#guard (match (result 6).answers.classify.value with | some .empty => true | _ => false)
+
+end ProcessExample

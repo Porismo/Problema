@@ -9,10 +9,12 @@ mod geometry;
 mod horn;
 mod intervals;
 mod probability;
+mod runs;
 mod series;
 mod spaces;
 mod systems;
 mod tables;
+mod walks;
 
 // A factor retains its one-document residual. When a polynomial branch
 // has sign conditions, it can also expose an equivalent union of systems.
@@ -188,6 +190,13 @@ pub(crate) fn induction(e: &V, _: &mut V) -> Result<Vec<String>> {
 }
 pub(crate) fn conjectures(e: &V, _: &mut V) -> Result<Vec<String>> {
     horn::conjectures(op(e)?.1)
+}
+pub(crate) fn walks(e: &V, _: &mut V) -> Result<Factors> {
+    walks::walks(e)
+}
+
+pub(crate) fn runs(e: &V, _: &mut V) -> Result<Factors> {
+    runs::runs(e)
 }
 pub(crate) fn triangles(e: &V, _: &mut V) -> Result<Factors> {
     geometry::triangles(op(e)?.1)

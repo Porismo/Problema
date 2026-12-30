@@ -1,5 +1,5 @@
 {
-  "edition": 23,
+  "edition": 24,
   "levels": {
     "integer-bands": 5,
     "integer-unions": 5,
@@ -52,6 +52,7 @@
     "graph-colorings": 5,
     "graph-paths": 5,
     "graph-flows": 5,
+    "graph-walks": 5,
     "ode": 5,
     "pde": 5,
     "groups": 5,
@@ -66,15 +67,16 @@
     "logic-entailment": 5,
     "logic-quantifiers": 5,
     "logic-induction": 5,
-    "logic-conjectures": 5
+    "logic-conjectures": 5,
+    "counter-runs": 5
   },
   "operational": {
-    "attempts": 4596,
-    "generated": 4596,
-    "proposed": 4596,
-    "certified": 4596,
-    "matched": 4596,
-    "refutations": 939
+    "attempts": 4760,
+    "generated": 4760,
+    "proposed": 4760,
+    "certified": 4760,
+    "matched": 4760,
+    "refutations": 971
   },
   "reformulation": {
     "verified": 17,
@@ -353,6 +355,14 @@
       "integer-lines": [
         "Register.Lines.complete",
         "Register.Lines.composable"
+      ],
+      "graph-walks": [
+        "Register.WeightedWalks.complete",
+        "Register.WeightedWalks.composable"
+      ],
+      "counter-runs": [
+        "Register.Processes.complete",
+        "Register.Processes.composable"
       ]
     },
     "axioms": {
@@ -816,6 +826,16 @@
         "Quot.sound",
         "propext"
       ],
+      "Register.Processes.complete": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "Register.Processes.composable": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
       "Register.Products.complete": [
         "Classical.choice",
         "Quot.sound",
@@ -1042,6 +1062,16 @@
         "propext"
       ],
       "Register.Unions.composable": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "Register.WeightedWalks.complete": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "Register.WeightedWalks.composable": [
         "Classical.choice",
         "Quot.sound",
         "propext"
@@ -1500,6 +1530,18 @@
     "determined-pair": {"form": "determined-pair", "family": "rational-ratios", "tier": "composition", "roles": ["one", "unique", "all", "count", "min", "max", "classify", "prove"], "n": [4, 0, 1], "expect": [{"count": 1, "refute": ["prove"]}, {"count": 0, "refute": ["one", "unique", "min", "max"]}, {"count": 1, "refute": []}], "proof": null, "rows": [["answer", "answer", "answer", "answer", "answer", "answer", "answer", "refuted"], ["refuted", "refuted", "answer", "answer", "refuted", "refuted", "answer", "answer"], ["answer", "answer", "answer", "answer", "answer", "answer", "answer", "answer"]]},
     "alternative-unknowns": {"form": "alternative-unknowns", "family": "rational-ratios", "tier": "composition", "roles": ["one", "all", "count", "classify"], "n": [0, 5], "expect": [{"count": "infinite", "refute": []}, {"count": "infinite", "refute": []}], "proof": null, "rows": [["answer", "answer", "answer", "answer"], ["answer", "answer", "answer", "answer"]]},
     "large-pair": {"form": "large-pair", "family": "rational-ratios", "tier": "scale", "roles": ["unique", "all", "count", "min", "max", "prove"], "n": [-1000000000000000000000000000000, 1000000000000000000000000000000], "expect": [{"count": 1, "refute": []}, {"count": 1, "refute": ["prove"]}], "proof": null, "rows": [["answer", "answer", "answer", "answer", "answer", "answer"], ["answer", "answer", "answer", "answer", "answer", "refuted"]]},
-    "one-unknown-problem": {"form": "one-unknown-problem", "family": "rational-ratios", "tier": "composition", "roles": ["one", "unique", "all", "count", "min", "max", "classify", "prove"], "n": [0, 2, 3], "expect": [{"count": 0, "refute": ["one", "unique", "min", "max"]}, {"count": 1, "refute": []}, {"count": 2, "refute": ["unique", "prove"]}], "proof": null, "rows": [["refuted", "refuted", "answer", "answer", "refuted", "refuted", "answer", "answer"], ["answer", "answer", "answer", "answer", "answer", "answer", "answer", "answer"], ["answer", "refuted", "answer", "answer", "answer", "answer", "answer", "refuted"]]}
+    "one-unknown-problem": {"form": "one-unknown-problem", "family": "rational-ratios", "tier": "composition", "roles": ["one", "unique", "all", "count", "min", "max", "classify", "prove"], "n": [0, 2, 3], "expect": [{"count": 0, "refute": ["one", "unique", "min", "max"]}, {"count": 1, "refute": []}, {"count": 2, "refute": ["unique", "prove"]}], "proof": null, "rows": [["refuted", "refuted", "answer", "answer", "refuted", "refuted", "answer", "answer"], ["answer", "answer", "answer", "answer", "answer", "answer", "answer", "answer"], ["answer", "refuted", "answer", "answer", "answer", "answer", "answer", "refuted"]]},
+    "walks-core": {"form": "walks-core", "family": "graph-walks", "tier": "core", "roles": ["one", "unique", "all", "count", "min", "max", "classify", "prove"], "n": [0, 1, 3], "expect": [{"count": 0, "refute": ["one", "unique", "min", "max"]}, {"count": 1, "refute": []}, {"count": 2, "refute": ["unique", "prove"]}], "proof": "verified", "rows": [["refuted", "refuted", "answer", "answer", "refuted", "refuted", "answer", "answer"], ["answer", "answer", "answer", "answer", "answer", "answer", "answer", "answer"], ["answer", "refuted", "answer", "answer", "answer", "answer", "answer", "refuted"]]},
+    "walks-standing": {"form": "walks-standing", "family": "graph-walks", "tier": "boundary", "roles": ["unique", "all", "count", "prove"], "n": [0, 1], "expect": [{"count": 2, "refute": ["unique", "prove"]}, {"count": 1, "refute": []}], "proof": null, "rows": [["refuted", "answer", "answer", "refuted"], ["answer", "answer", "answer", "answer"]]},
+    "walks-twins": {"form": "walks-twins", "family": "graph-walks", "tier": "boundary", "roles": ["one", "unique", "all", "count", "prove"], "n": [7, 8], "expect": [{"count": 2, "refute": ["unique", "prove"]}, {"count": 1, "refute": []}], "proof": null, "rows": [["answer", "refuted", "answer", "answer", "refuted"], ["answer", "answer", "answer", "answer", "answer"]]},
+    "walks-price-of-zero": {"form": "walks-price-of-zero", "family": "graph-walks", "tier": "boundary", "roles": ["one", "all", "count", "max"], "n": [0, 2], "expect": [{"count": 0, "refute": ["one", "max"]}, {"count": 2, "refute": []}], "proof": null, "rows": [["refuted", "answer", "answer", "refuted"], ["answer", "answer", "answer", "answer"]]},
+    "walks-detour": {"form": "walks-detour", "family": "graph-walks", "tier": "composition", "roles": ["all", "count", "min", "max", "prove"], "n": [-1, 1, 4], "expect": [{"count": 3, "refute": []}, {"count": 4, "refute": []}, {"count": 3, "refute": []}], "proof": null, "rows": [["answer", "answer", "answer", "answer", "answer"], ["answer", "answer", "answer", "answer", "answer"], ["answer", "answer", "answer", "answer", "answer"]]},
+    "walks-routes": {"form": "walks-routes", "family": "graph-walks", "tier": "scale", "roles": ["all", "count", "min", "max"], "n": [10000000000000000000, 18446744073709551615, 18446744073709551616], "expect": [{"count": 5, "refute": []}, {"count": 6, "refute": []}, {"count": 3, "refute": []}], "proof": null, "rows": [["answer", "answer", "answer", "answer"], ["answer", "answer", "answer", "answer"], ["answer", "answer", "answer", "answer"]]},
+    "runs-core": {"form": "runs-core", "family": "counter-runs", "tier": "core", "roles": ["one", "unique", "all", "count", "min", "max", "classify", "prove"], "n": [0, 1, 2], "expect": [{"count": 2, "refute": ["unique", "prove"]}, {"count": 1, "refute": []}, {"count": 0, "refute": ["one", "unique", "min", "max"]}], "proof": "verified", "rows": [["answer", "refuted", "answer", "answer", "answer", "answer", "answer", "refuted"], ["answer", "answer", "answer", "answer", "answer", "answer", "answer", "answer"], ["refuted", "refuted", "answer", "answer", "refuted", "refuted", "answer", "answer"]]},
+    "runs-take-first": {"form": "runs-take-first", "family": "counter-runs", "tier": "boundary", "roles": ["one", "unique", "count", "classify", "prove"], "n": [4, 5], "expect": [{"count": 1, "refute": []}, {"count": 1, "refute": ["prove"]}], "proof": null, "rows": [["answer", "answer", "answer", "answer", "answer"], ["answer", "answer", "answer", "answer", "refuted"]]},
+    "runs-no-way": {"form": "runs-no-way", "family": "counter-runs", "tier": "boundary", "roles": ["one", "all", "count", "classify", "prove"], "n": [0, 1, 2], "expect": [{"count": 0, "refute": ["one"]}, {"count": 0, "refute": ["one"]}, {"count": 0, "refute": ["one"]}], "proof": null, "rows": [["refuted", "answer", "answer", "answer", "answer"], ["refuted", "answer", "answer", "answer", "answer"], ["refuted", "answer", "answer", "answer", "answer"]]},
+    "runs-way-in": {"form": "runs-way-in", "family": "counter-runs", "tier": "composition", "roles": ["unique", "all", "count", "max", "prove"], "n": [2, 6, 9], "expect": [{"count": 2, "refute": ["unique"]}, {"count": 2, "refute": ["unique"]}, {"count": 2, "refute": ["unique", "prove"]}], "proof": null, "rows": [["refuted", "answer", "answer", "answer", "answer"], ["refuted", "answer", "answer", "answer", "answer"], ["refuted", "answer", "answer", "answer", "refuted"]]},
+    "runs-around": {"form": "runs-around", "family": "counter-runs", "tier": "composition", "roles": ["all", "count", "min", "max", "prove"], "n": [5, 6, 7], "expect": [{"count": 0, "refute": ["min", "max"]}, {"count": 3, "refute": ["prove"]}, {"count": 3, "refute": ["prove"]}], "proof": null, "rows": [["answer", "answer", "refuted", "refuted", "answer"], ["answer", "answer", "answer", "answer", "refuted"], ["answer", "answer", "answer", "answer", "refuted"]]},
+    "runs-large": {"form": "runs-large", "family": "counter-runs", "tier": "scale", "roles": ["all", "count", "min", "prove"], "n": [100000000000000900000000000035, 100000000000000900000000000036], "expect": [{"count": 2, "refute": ["prove"]}, {"count": 2, "refute": ["prove"]}], "proof": null, "rows": [["answer", "answer", "answer", "refuted"], ["answer", "answer", "answer", "refuted"]]}
   }
 }

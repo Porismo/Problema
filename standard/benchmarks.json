@@ -5852,5 +5852,149 @@
       "questions": [{"ask": "one"}, {"ask": "unique"}, {"ask": "all"}, {"ask": "count"}, {"ask": "min"}, {"ask": "max"}, {"ask": "classify"}, {"ask": "prove-le", "bound": 5}]
     },
     "expect": [{"count": 0, "refute": ["one", "unique", "min", "max"]}, {"count": 1, "refute": []}, {"count": 2, "refute": ["unique", "prove"]}]
+  },
+  {
+    "id": "walks-core",
+    "family": "graph-walks",
+    "tier": "core",
+    "scope": "Walks of n moves between two nodes and around a loop. None, one or several costs, with a negative and a fractional one",
+    "template": {
+      "parameters": {"n": [0, 1, 3]},
+      "where": ["walks", ["moves", ["move", 0, 1, 4], ["move", 1, 0, ["div", 1, 2]], ["move", 1, 1, -1]], ["ends", 1], 0, "$n", ["least"], ["greatest"]],
+      "questions": [{"ask": "one"}, {"ask": "unique"}, {"ask": "all"}, {"ask": "count"}, {"ask": "min"}, {"ask": "max"}, {"ask": "classify"}, {"ask": "prove-le", "bound": 8}]
+    },
+    "expect": [{"count": 0, "refute": ["one", "unique", "min", "max"]}, {"count": 1, "refute": []}, {"count": 2, "refute": ["unique", "prove"]}]
+  },
+  {
+    "id": "walks-standing",
+    "family": "graph-walks",
+    "tier": "boundary",
+    "scope": "A walk of no moves costs nothing if it may end where it starts, and does not exist otherwise",
+    "template": {
+      "parameters": {"n": [0, 1]},
+      "where": ["walks", ["moves", ["move", 0, 1, 5]], ["ends", "$n"], 0, 0, ["count"], ["least"], ["cheapest"], ["step", 0, 0]],
+      "questions": [{"ask": "unique"}, {"ask": "all"}, {"ask": "count"}, {"ask": "prove-le", "bound": 0}]
+    },
+    "expect": [{"count": 2, "refute": ["unique", "prove"]}, {"count": 1, "refute": []}]
+  },
+  {
+    "id": "walks-twins",
+    "family": "graph-walks",
+    "tier": "boundary",
+    "scope": "Two equal moves are two choices. The first and the last of eight walks have the same cost, and walk number eight does not exist",
+    "template": {
+      "parameters": {"n": [7, 8]},
+      "where": ["walks", ["moves", ["move", 0, 0, 3], ["move", 0, 0, 3]], ["ends", 0], 0, 3, ["cost", "$n"], ["cheapest"], ["dearest"]],
+      "questions": [{"ask": "one"}, {"ask": "unique"}, {"ask": "all"}, {"ask": "count"}, {"ask": "prove-le", "bound": 8}]
+    },
+    "expect": [{"count": 2, "refute": ["unique", "prove"]}, {"count": 1, "refute": []}]
+  },
+  {
+    "id": "walks-price-of-zero",
+    "family": "graph-walks",
+    "tier": "boundary",
+    "scope": "An undefined cost of one move leaves every result undefined, even that of walks that avoid it",
+    "template": {
+      "parameters": {"n": [0, 2]},
+      "where": ["walks", ["moves", ["move", 0, 1, 1], ["move", 0, 0, ["div", 1, "$n"]]], ["ends", 1], 0, 2, ["count"], ["greatest"]],
+      "questions": [{"ask": "one"}, {"ask": "all"}, {"ask": "count"}, {"ask": "max"}]
+    },
+    "expect": [{"count": 0, "refute": ["one", "max"]}, {"count": 2, "refute": []}]
+  },
+  {
+    "id": "walks-detour",
+    "family": "graph-walks",
+    "tier": "composition",
+    "scope": "A cheap loop competes with a direct way. Which walk is the cheapest and which the dearest depends on the price n of the loop",
+    "template": {
+      "parameters": {"n": [-1, 1, 4]},
+      "where": ["walks", ["moves", ["move", 0, 1, 2], ["move", 1, 1, "$n"], ["move", 1, 2, 2], ["move", 0, 2, 6], ["move", 2, 2, 1]], ["ends", 2], 0, 4, ["least"], ["cheapest"], ["dearest"], ["step", 1, 2]],
+      "questions": [{"ask": "all"}, {"ask": "count"}, {"ask": "min"}, {"ask": "max"}, {"ask": "prove-le", "bound": 7}]
+    },
+    "expect": [{"count": 3, "refute": []}, {"count": 4, "refute": []}, {"count": 3, "refute": []}]
+  },
+  {
+    "id": "walks-routes",
+    "family": "graph-walks",
+    "tier": "scale",
+    "scope": "Of 2^64 routes with 64 moves, find the extreme costs and the cost and the last moves of route number n",
+    "template": {
+      "parameters": {"n": [10000000000000000000, 18446744073709551615, 18446744073709551616]},
+      "where": ["walks", ["moves", ["move", 0, 0, 1], ["move", 0, 1, 4], ["move", 0, 2, 0], ["move", 1, 1, 9], ["move", 1, 0, 6], ["move", 2, 2, 0]], ["ends", 0, 1], 0, 64, ["count"], ["least"], ["greatest"], ["cost", "$n"], ["step", "$n", 62], ["step", "$n", 63]],
+      "questions": [{"ask": "all"}, {"ask": "count"}, {"ask": "min"}, {"ask": "max"}]
+    },
+    "expect": [{"count": 5, "refute": []}, {"count": 6, "refute": []}, {"count": 3, "refute": []}]
+  },
+  {
+    "id": "runs-core",
+    "family": "counter-runs",
+    "tier": "core",
+    "scope": "The least reserves from which some run around a loop never ends. The loop gains, keeps or loses one unit",
+    "template": {
+      "parameters": {"n": [0, 1, 2]},
+      "where": ["runs", ["steps", ["step", 0, 1, 1, 1], ["step", 1, 0, "$n", 1]], ["least", 0], ["least", 1]],
+      "questions": [{"ask": "one"}, {"ask": "unique"}, {"ask": "all"}, {"ask": "count"}, {"ask": "min"}, {"ask": "max"}, {"ask": "classify"}, {"ask": "prove-le", "bound": "$n"}]
+    },
+    "expect": [{"count": 2, "refute": ["unique", "prove"]}, {"count": 1, "refute": []}, {"count": 0, "refute": ["one", "unique", "min", "max"]}]
+  },
+  {
+    "id": "runs-take-first",
+    "family": "counter-runs",
+    "tier": "boundary",
+    "scope": "A step that takes five units before it gives nine needs five to start with",
+    "template": {
+      "parameters": {"n": [4, 5]},
+      "where": ["runs", ["steps", ["step", 0, 0, 5, 9]], ["endless", 0, "$n"]],
+      "questions": [{"ask": "one"}, {"ask": "unique"}, {"ask": "count"}, {"ask": "classify"}, {"ask": "prove-le", "bound": 0}]
+    },
+    "expect": [{"count": 1, "refute": []}, {"count": 1, "refute": ["prove"]}]
+  },
+  {
+    "id": "runs-no-way",
+    "family": "counter-runs",
+    "tier": "boundary",
+    "scope": "Without a step, or with a way out only, every run ends and there is no least reserve",
+    "template": {
+      "parameters": {"n": [0, 1, 2]},
+      "where": ["runs", ["steps", ["step", 0, 1, 0, 100]], ["least", "$n"]],
+      "questions": [{"ask": "one"}, {"ask": "all"}, {"ask": "count"}, {"ask": "classify"}, {"ask": "prove-le", "bound": 0}]
+    },
+    "expect": [{"count": 0, "refute": ["one"]}, {"count": 0, "refute": ["one"]}, {"count": 0, "refute": ["one"]}]
+  },
+  {
+    "id": "runs-way-in",
+    "family": "counter-runs",
+    "tier": "composition",
+    "scope": "Two ways lead to a loop that needs three units and keeps them. One takes four, the other needs n once and gives three back",
+    "template": {
+      "parameters": {"n": [2, 6, 9]},
+      "where": ["runs", ["steps", ["step", 0, 1, 4, 0], ["step", 1, 1, 3, 3], ["step", 0, 2, "$n", 3], ["step", 2, 1, 0, 0]], ["least", 0], ["endless", 0, 5]],
+      "questions": [{"ask": "unique"}, {"ask": "all"}, {"ask": "count"}, {"ask": "max"}, {"ask": "prove-le", "bound": 6}]
+    },
+    "expect": [{"count": 2, "refute": ["unique"]}, {"count": 2, "refute": ["unique"]}, {"count": 2, "refute": ["unique", "prove"]}]
+  },
+  {
+    "id": "runs-around",
+    "family": "counter-runs",
+    "tier": "composition",
+    "scope": "One circuit through three nodes needs ten units, none or four, depending on where it starts. With one unit less given back, every run ends",
+    "template": {
+      "parameters": {"n": [5, 6, 7]},
+      "where": ["runs", ["steps", ["step", 0, 1, 10, 0], ["step", 1, 2, 0, 4], ["step", 2, 0, 0, "$n"]], ["least", 0], ["least", 1], ["least", 2]],
+      "questions": [{"ask": "all"}, {"ask": "count"}, {"ask": "min"}, {"ask": "max"}, {"ask": "prove-le", "bound": 9}]
+    },
+    "expect": [{"count": 0, "refute": ["min", "max"]}, {"count": 3, "refute": ["prove"]}, {"count": 3, "refute": ["prove"]}]
+  },
+  {
+    "id": "runs-large",
+    "family": "counter-runs",
+    "tier": "scale",
+    "scope": "Ten nodes and twenty steps with amounts of up to thirty digits. One unit less at the start and every run ends",
+    "template": {
+      "parameters": {"n": [100000000000000900000000000035, 100000000000000900000000000036]},
+      "where": ["runs", ["steps", ["step", 0, 1, 19000000000000000000000000000, 18999999999999900000000000000], ["step", 1, 2, 18000000000000000000000000000, 17999999999999899999999999999], ["step", 2, 3, 17000000000000000000000000000, 16999999999999899999999999998], ["step", 3, 4, 16000000000000000000000000000, 15999999999999899999999999997], ["step", 4, 5, 15000000000000000000000000000, 14999999999999899999999999996], ["step", 5, 6, 14000000000000000000000000000, 13999999999999899999999999995], ["step", 6, 7, 13000000000000000000000000000, 12999999999999899999999999994], ["step", 7, 8, 12000000000000000000000000000, 11999999999999899999999999993], ["step", 8, 9, 11000000000000000000000000000, 10999999999999899999999999992], ["step", 9, 9, 100000000000000000000000000000, 100000000000000000000000000000], ["step", 0, 0, 100000000000000000000000000, 99999999999999999999999999], ["step", 1, 1, 100000000000000000000000001, 100000000000000000000000000], ["step", 2, 2, 100000000000000000000000002, 100000000000000000000000001], ["step", 3, 3, 100000000000000000000000003, 100000000000000000000000002], ["step", 4, 4, 100000000000000000000000004, 100000000000000000000000003], ["step", 5, 5, 100000000000000000000000005, 100000000000000000000000004], ["step", 6, 6, 100000000000000000000000006, 100000000000000000000000005], ["step", 7, 7, 100000000000000000000000007, 100000000000000000000000006], ["step", 8, 8, 100000000000000000000000008, 100000000000000000000000007], ["step", 9, 9, 100000000000000000000000009, 100000000000000000000000008]], ["least", 0], ["endless", 0, "$n"]],
+      "questions": [{"ask": "all"}, {"ask": "count"}, {"ask": "min"}, {"ask": "prove-le", "bound": 1}]
+    },
+    "expect": [{"count": 2, "refute": ["prove"]}, {"count": 2, "refute": ["prove"]}]
   }
 ]

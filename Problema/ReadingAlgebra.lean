@@ -22,6 +22,7 @@ import Problema.Summation
 import Problema.Recurrence
 import Problema.Generating
 import Problema.CountingSieve
+import Problema.Walks
 /-!
 The dictionary for algebra. Each family has one entry, named after the word
 that starts its rules, and one reader for the words of its questions.
@@ -541,6 +542,30 @@ def counting : Items → Option Values
   | i![m, e!["groups" | gs] | qs] => do
     some (Counting.reading (← fraction m) (← each (column w!"labels") gs)
       (← each countingQuery qs))
+  | _ => none
+
+/-! ### Walks in a graph -/
+
+/-- A move from one node to another, and its cost. -/
+def walksMove : Data → Option (Walks.Move (Option Rat))
+  | e!["move", a, b, c] => do some ⟨← int a, ← int b, ← fraction c⟩
+  | _ => none
+
+def walksQuery : Data → Option Walks.Query
+  | e!["count"] => some .count
+  | e!["least"] => some .least
+  | e!["greatest"] => some .greatest
+  | e!["cheapest"] => some .cheapest
+  | e!["dearest"] => some .dearest
+  | e!["cost", r] => do some (.cost (← int r))
+  | e!["step", r, i] => do some (.step (← int r) (← int i))
+  | _ => none
+
+/-- After the moves and the end nodes come the start and the number of moves of a walk. -/
+def walks : Items → Option Values
+  | i![e!["moves" | ms], e!["ends" | es], s, k | qs] => do
+    some (Walks.reading (← each walksMove ms) (← each int es) (← int s) (← int k)
+      (← each walksQuery qs))
   | _ => none
 
 /-! ### Number fields and commutative rings

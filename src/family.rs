@@ -545,7 +545,7 @@ pub fn certify(f: &V, expected: Option<&V>, require_coverage: bool) -> Result<Ve
     if expected.is_some() || has(f, "steps") {
         prove(f, expected, None)?;
     }
-    let mut work = 0;
+    let (mut work, mut spent) = (0, 0);
     let mut batch = vec![];
     let mut results = vec![];
     let mut finish = |batch: &mut [verify::Case]| -> Result<()> {
@@ -565,11 +565,11 @@ pub fn certify(f: &V, expected: Option<&V>, require_coverage: bool) -> Result<Ve
     grid(f, |p, m| {
         external(&p)?;
         let candidate = generate::candidate(&p, &m)?;
-        let size = m.size();
-        if limits::flush(batch.len(), work, size) {
+        let (size, cost) = (m.size(), fragments::cost(&p));
+        if limits::flush(batch.len(), work, size) || spent + cost > fragments::RUN {
             finish(&mut batch)?;
             batch.clear();
-            work = 0;
+            (work, spent) = (0, 0);
         }
         batch.push(verify::prepare_model(
             &p,
@@ -579,6 +579,7 @@ pub fn certify(f: &V, expected: Option<&V>, require_coverage: bool) -> Result<Ve
             batch.len(),
         )?);
         work += size;
+        spent += cost;
         Ok(())
     })?;
     finish(&mut batch)?;
@@ -667,9 +668,9 @@ mod tests {
             Ok(())
         };
         let results = array(&suites)?.iter().map(|s| read(&s["template"]));
-        // Six of the others have a parameter where a number is needed. The rules of four are
+        // Seven of the others have a parameter where a number is needed. The rules of four are
         // outside what a proof for all integers covers, such as an `or` or a product of unknowns.
-        assert_eq!(results.filter(Result::is_err).count(), 10);
+        assert_eq!(results.filter(Result::is_err).count(), 11);
         for (i, texts) in texts.chunks(200).enumerate() {
             let names: Vec<_> = (0..texts.len())
                 .map(|k| format!("Family{}.stated", 200 * i + k))

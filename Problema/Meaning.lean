@@ -417,6 +417,10 @@ def distribution : Topic := family w!"distribution" Reading.distribution
 def quantified : Topic := family w!"quantified" Reading.quantified
 def induction : Topic := family w!"induction" Reading.induction
 def conjectures : Topic := family w!"conjectures" Reading.conjectures
+def runs : Topic := family w!"runs" Reading.runs
+
+/-! Graphs. -/
+def walks : Topic := family w!"walks" Reading.walks
 
 end Topic
 
@@ -429,7 +433,7 @@ def dictionary : List Topic := [
   .integrals, .convergence, .ode, .pde, .evolution, .signs, .piecewise, .regions, .projections,
   .compactness, .topology, .components, .homeomorphism, .measure, .coordinate, .plane, .triangles,
   .rotations, .solids, .probabilities, .moments, .regression, .estimation, .inference,
-  .distribution, .quantified, .induction, .conjectures]
+  .distribution, .quantified, .induction, .conjectures, .walks, .runs]
 
 /-- The words of the dictionary. -/
 def Topic.words : List Nat := [
@@ -442,7 +446,7 @@ def Topic.words : List Nat := [
   w!"signs", w!"piecewise", w!"regions", w!"projections", w!"compactness", w!"topology",
   w!"components", w!"homeomorphism", w!"measure", w!"coordinate", w!"plane", w!"triangles",
   w!"rotations", w!"solids", w!"probabilities", w!"moments", w!"regression", w!"estimation",
-  w!"inference", w!"distribution", w!"quantified", w!"induction", w!"conjectures"]
+  w!"inference", w!"distribution", w!"quantified", w!"induction", w!"conjectures", w!"walks", w!"runs"]
 
 theorem Topic.words_eq : dictionary.map Topic.word = words := rfl
 

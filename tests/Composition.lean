@@ -616,6 +616,43 @@ example : Verified (decorate.design (Recurrences.reference sample)) result :=
 
 end RecurrenceChecks
 
+namespace WalkChecks
+open Problema Problema.Standard
+
+-- There are three walks. Walks 0 and 1 have the greatest cost, and walk 2 has the least one.
+def sample : WeightedWalks.Input :=
+  ⟨[⟨0,1,some 4⟩,⟨1,0,some (1/2)⟩,⟨1,1,some (-1)⟩], [1], 0, 4,
+    [.count,.least,.greatest,.cheapest,.dearest,.cost 1,.step 1 2,.cost 3,.step 0 4,.step (-1) 0],
+    some 8⟩
+def decorate : Steps Rat (Int × Rat) :=
+  .thenDo (.thenDo (.thenDo .start (.define Rat.num)) .swap) (.first (.reflect 7))
+def result := decorate.solve (WeightedWalks.run sample)
+
+example : Verified (decorate.design (WeightedWalks.reference sample)) result :=
+  (WeightedWalks.composable.2 sample _ decorate).1
+#guard Walks.reading sample.moves sample.ends sample.start sample.steps sample.queries ==
+  [some 3,some 1,some (15/2),some 2,some 0,some (15/2),some 1,none,none,none]
+#guard Walks.solve sample.moves sample.ends sample.start sample.steps sample.queries ==
+  Walks.reading sample.moves sample.ends sample.start sample.steps sample.queries
+#guard result.answers.one.value == some (4,3)
+#guard result.answers.unique.value.isNone
+#guard result.answers.all.value.isSome
+#guard result.answers.count.value == some (some 5)
+#guard result.answers.min.value == some (7,0)
+#guard result.answers.max.value == some (-8, Rat.mk' 15 2)
+#guard result.answers.prove.value.isSome
+#guard (match result.answers.classify.value with | some .boundedMany => true | _ => false)
+#guard (WeightedWalks.run {sample with bound := some 7}).answers.prove.value.isNone
+#guard (WeightedWalks.run {sample with moves := [⟨5,5,none⟩]}).answers.one.value.isNone
+#guard (WeightedWalks.run {sample with steps := -1}).answers.unique.value == some 0
+#guard (WeightedWalks.run {sample with ends := []}).answers.unique.value == some 0
+-- Two moves from one node to itself: a walk is a binary number with a hundred digits.
+#guard Walks.solve [⟨0,0,some 1⟩,⟨0,0,some 2⟩] [0] 0 100
+    [.count,.dearest,.cost (2^99),.step 1 99] ==
+  [some ((2 : Rat)^100),some ((2 : Rat)^100-1),some 101,some 1]
+
+end WalkChecks
+
 namespace SieveTests
 open Problema Problema.Standard
 
@@ -2010,6 +2047,49 @@ example : Verified (decorate.design (Conjectures.reference sample)) result :=
 #guard (match result.answers.classify.value with | some .boundedMany => true | _ => false)
 
 end ConjectureTests
+
+namespace ProcessTests
+open Problema Problema.Standard
+
+-- The way back takes just as much as the first step wins. With one unit more, every run ends.
+def even : List Runs.Step := [⟨0,1,4,9⟩,⟨1,0,5,0⟩]
+def losing : List Runs.Step := [⟨0,1,4,9⟩,⟨1,0,6,0⟩]
+def sample : Processes.Input :=
+  ⟨even.map some,[.endless 1 (Runs.amount 8),.endless 0 (Runs.amount 4),.least 1],some 8⟩
+
+example : Runs.Endless even (0,4) := by
+  refine ⟨fun i => if i % 2 = 0 then (0,4) else (1,9),rfl,fun i => ?_⟩
+  rcases Nat.mod_two_eq_zero_or_one i with h | h <;>
+    simp [Runs.Next,even,h,Nat.add_mod]
+example : ¬Runs.Endless even (1,8) :=
+  fun h => absurd ((Runs.endless_exact ..).mpr h) (by decide)
+example (n : Nat) : ¬Runs.Endless losing (0,n) := by
+  have none : Runs.reading (losing.map some) [.least 0] = [none] :=
+    (Runs.exact ..).trans (by decide +kernel)
+  exact (Runs.least_undefined losing 0).mp (List.cons.inj none).1 n
+
+#guard Runs.solve (even.map some) sample.queries == [some 0,some 1,some 9]
+#guard Runs.solve (losing.map some) [.endless 0 (some (10^30)),.least 0,.least 7] ==
+  [some 0,none,none]
+#guard Runs.solve [Runs.step 0 0 0 0,Runs.step 1 1 0 (-1)] [.least 0] == [none]
+#guard Runs.solve [Runs.step 0 0 0 0] [.endless 0 (Runs.amount (-1)),.least 0] == [none,some 0]
+#guard Runs.solve [] [.endless 0 (some 5),.least 0] == [some 0,none]
+
+def decorate : Steps Rat (Int × Rat) := .thenDo (.thenDo .start (.define Rat.num)) .swap
+def result := decorate.solve (Processes.run sample)
+example : Verified (decorate.design (Processes.reference sample)) result :=
+  (Processes.composable.2 sample _ decorate).1
+
+#guard result.answers.one.value.isSome
+#guard result.answers.unique.value.isNone
+#guard result.answers.all.value.isSome
+#guard result.answers.count.value == some (some 3)
+#guard result.answers.min.value == some (0,0)
+#guard result.answers.max.value == some (9,9)
+#guard result.answers.prove.value.isNone
+#guard (match result.answers.classify.value with | some .boundedMany => true | _ => false)
+
+end ProcessTests
 
 namespace CompressionChecks
 open Problema.Compression

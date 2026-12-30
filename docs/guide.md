@@ -53,7 +53,9 @@ Each row runs from the repository root. Follow the link for the method, its limi
 | [Test exact multivariate identities](#multivariate-polynomial-identities) | `problema family examples/polynomial.json` |
 | [Vary one parameter, locate changes and certify transfers](#design-matched-problems) | `problema relate examples/relate/count.json` |
 | [Rank a loop or construct an infinite run](#inductive-proofs-for-repeated-processes) | `problema orbits examples/orbits/resource.json` |
+| [Decide whether a process can run forever, and from which reserve](#processes-with-a-reserve) | `problema family examples/runs.json` |
 | [Count paths, certify extrema and recover a ranked witness](#compressing-a-search) | `problema compress examples/compression/routing.json` |
+| [Count and price the walks in a graph, and find one by its number](#weighted-walks) | `problema family examples/walks.json` |
 | [Jump to a term of an affine recurrence](#affine-recurrences) | `problema family examples/recurrence.json` |
 | [Count words that hit overlapping groups](#counting-by-inclusion-exclusion) | `problema family examples/counting.json` |
 | [Extract generating function coefficients](#ordinary-generating-functions) | `problema family examples/generating.json` |
@@ -347,8 +349,15 @@ more constraint requires the remaining coefficients to vanish. Nietslov
 expands definitions as text and declines when they grow too large. High
 derivatives of nonlinear systems reach that limit first.
 
-CI builds Nietslov `e32467b` and gives it all 4,596 questions in edition 23.
-It reads every question and solves 3,204. Each solution is verified against
+[Walks in a graph](#weighted-walks) have `definitions` too. Each one states a
+fact about the walks from a node, such as their number, in terms of the facts
+about its neighbors and one move less. For a long walk, the declaration has
+these definitions for the first moves and numbers for the rest. These numbers
+come from Problema's own tables, so an outside solver does not test them. Nietslov
+finds it hard to separate several large results, so export them with `--parts`.
+
+CI builds Nietslov `e32467b` and gives it all 4,760 questions in edition 24.
+It reads every question and solves 3,349. Each solution is verified against
 the declaration, decoded and compared with the answer that the coverage run
 certifies. The others return `unknown`. To repeat the check on the current
 register with your own build, run
@@ -563,6 +572,8 @@ The answer is `{"g": 42, "n": 8}`, with one certificate for both numbers.
 | [odd-sums](../examples/general/odd-sums.json) | Is the sum of the first $n$ odd numbers $n^2$ for $n\le 40$? | Proved |
 | [euler](../examples/general/euler.json) | Is $n^2+n+41$ prime for $n\le 45$? | Refuted by $n=40$ |
 | [half](../examples/general/half.json) | Is there a positive rational $x$ with $4x^2=9$? | 3/2 |
+| [routing](../examples/general/routing.json) | Which moves does walk number $10^{19}$ make in a [graph with costs](#weighted-walks)? | 64 moves |
+| [reserve](../examples/general/reserve.json) | What is the greatest load up to 40 with which a [process](#processes-with-a-reserve) can run forever, and which reserve does it need? | 5 and 9 |
 | [primes](../examples/general/primes.json) | Which numbers up to 10, 30 and 50 are prime? A [grid](#generate-a-family) for `problema family` | 4, 10 and 15 primes |
 | [unit-fractions](../examples/general/unit-fractions.json) | Which integers $1\le x\le y\le z$ have $\frac1x+\frac1y+\frac1z=1$? | (2, 3, 6), (2, 4, 4) and (3, 3, 3) |
 | [circles](../examples/general/circles.json) | For which $n\le 40$ does $x^2+y^2=n$ have 8 integer solutions? | 5, 10, 13, 17, 20, 26, 29, 34, 37 and 40 |
@@ -690,7 +701,7 @@ $x=-3$, so the correct displayed answer is $13$. The second input, $2$,
 is the bound for the separate universal question.
 
 Run `lake env lean examples/Compositions.lean` in a [built checkout](#run) for
-[all sixty-six families](../examples/Compositions.lean).
+[all sixty-eight families](../examples/Compositions.lean).
 The [coverage rules](../standard/README.md#typed-proofs) distinguish proofs over
 these inputs from the operational limits of the JSON tools below.
 
@@ -2264,6 +2275,70 @@ execution from that initial state. Other runs can still terminate.
 See [the mathematical specification](specification.md#inductive-orbit-certificates)
 for the ranking proofs.
 
+## Processes with a reserve
+
+A machine takes two steps in turn. The first needs 4 units of a reserve,
+uses them up and earns 9. The second uses 5. How much does it need before
+the second step to run forever?
+
+```json
+{
+  "where": ["runs",
+    ["steps",["step",0,1,4,9],["step",1,0,5,0]],
+    ["endless",1,8],
+    ["least",1]
+  ],
+  "ask": "all"
+}
+```
+
+The answer is `[[0,1],[9,1]]`. With 8 units at node 1 every run ends. The
+least reserve from which a run can go on forever is 9.
+
+Use `["runs",["steps",step,…],query,…]`. A process moves from node to node
+and has a reserve, which is an integer from 0. The step `["step",a,b,t,g]`
+leads from node $a$ to node $b$. It needs a reserve of at least $t$, takes
+$t$ away and then adds $g$. A run takes one step after another and may choose
+any step that is possible. It ends only where no step is possible.
+
+| Query | Result |
+|---|---|
+| `["endless",s,n]` | 1 if some run from node $s$ with the reserve $n$ never ends, 0 if every run ends |
+| `["least",s]` | The least reserve from which some run from node $s$ never ends. Undefined if every run ends, whatever the reserve |
+
+One endless run is enough. Other runs from the same state can still end.
+
+Nodes are integers from 0 and need no list. A negative amount in a step makes
+every result undefined, and a negative reserve only its own. All eight
+questions apply to the distinct defined results. In the
+[general language](#the-general-language) the nodes, amounts and reserves can
+be names. [This question](../examples/general/reserve.json) finds the greatest
+load up to 40 that the second step can take in a process that runs forever.
+The answer is 5, with a reserve of 9.
+
+[The example](../examples/runs.json) varies what the second step takes. With 3
+the results are 1 and 7, with 5 they are 0 and 9. With 6 every run ends.
+
+```sh
+problema family examples/runs.json
+problema family examples/runs.json --symbolic
+problema generate examples/general/reserve.json
+```
+
+The symbolic command proves all eight decisions for every integer $n$.
+
+The CLI allows 128 steps, 16 queries, and amounts and reserves up to $10^{30}$.
+It also limits the work, because Lean and Nanoda repeat the calculation. One
+`least` with ten nodes, twenty steps and amounts up to $10^6$ always fits.
+Larger processes often do. `endless` needs far less work than `least`. List
+the steps in the order in which a run takes them, because that saves rounds.
+
+A [declaration](#manifest) for Nietslov contains every way through the steps up
+to the first node that it visits again. Nietslov decides which circuits lose
+and which way needs the least. The pinned version solves nearly all processes
+with up to five nodes. Long ways need definitions for their parts, and it leaves
+most of these declarations open. Larger processes can have too many ways.
+
 ## Compressing a search
 
 `problema compress` counts and prices the paths of a weighted machine.
@@ -2312,6 +2387,80 @@ The limits are 64 states, 256 edges, 128 steps and prices up to
 4,294,967,295. Steps times the sum of states and edges must fit 4,096.
 The 64 KiB wire and generated source limits and the usual proof checker
 timeouts can require smaller requests.
+
+## Weighted walks
+
+A graph has moves from node to node, and every move has a cost. How many
+walks of four moves lead from node 0 to node 1? What do the cheapest and the
+dearest of them cost?
+
+```json
+{
+  "where": ["walks",
+    ["moves",["move",0,1,4],["move",1,0,["div",1,2]],["move",1,1,-1]],
+    ["ends",1],
+    0, 4,
+    ["count"], ["least"], ["greatest"]
+  ],
+  "ask": "all"
+}
+```
+
+The answer is `[[3,1],[1,1],[15,2]]`. There are three walks, the least cost
+is 1 and the greatest cost is 15/2.
+
+Use `["walks",["moves",…],["ends",…],start,k,query,…]`. Each
+`["move",a,b,c]` leads from node $a$ to node $b$ at the cost $c$. Nodes are
+integers. Two equal moves are two choices. A walk makes $k$ moves. The first
+one begins at the start, each of the others begins where the one before it
+ended, and the last one leads to one of the ends. With $k=0$ there is one walk
+if the start is an end. The cost of a walk is the sum of the costs of its
+moves.
+
+A walk is written as the positions of its moves in the list, counted from 0.
+Walks are numbered from 0 in the dictionary order of these positions. The
+three walks above are 0, 1, 0, 2 and 0, 2, 1, 0 and 0, 2, 2, 2.
+
+| Query | Result |
+|---|---|
+| `["count"]` | How many walks there are |
+| `["least"]`, `["greatest"]` | The least and the greatest cost |
+| `["cheapest"]`, `["dearest"]` | The number of the first walk with that cost |
+| `["cost",r]` | The cost of walk number $r$ |
+| `["step",r,i]` | The position of move number $i$ of walk number $r$, with $i$ from 0 |
+
+If there are no walks, `count` gives 0 and the other queries have no result.
+A negative $k$ is such a case. `cost` and `step` have no result either for a
+walk or a move that does not exist. Costs are
+[exact rational expressions](#exact-rational-values). One undefined cost leaves
+no results at all. All eight questions apply to the distinct defined results.
+[The example](../examples/walks.json) asks every query about walks of 0, 1 and
+4 moves.
+
+```sh
+problema family examples/walks.json
+problema family examples/walks.json --symbolic
+problema generate examples/general/routing.json
+```
+
+The last command uses the [general language](#the-general-language). Its
+[graph](../examples/general/routing.json) has exactly
+18,446,744,073,709,551,616 walks of 64 moves. The query
+`["step",r,["var","i"]]` gives one move for each $i$ from 0 to 63, so the answer
+lists all moves of walk number 10,000,000,000,000,000,000.
+
+No list of walks is ever made. For every node and every number of moves the
+calculation keeps how many walks there are and which one is the first with the
+least cost. So the work grows with the number of moves, not with the number of
+walks. The CLI allows 256 listed moves, 256 ends, 64 queries and 65,536 visits
+of nodes and moves. With $N$ nodes and $M$ moves, `count` takes about $k(N+M)$
+visits, and `least` or `greatest` twice as many. The
+[specification](specification.md) has the exact limit under *Weighted walks*.
+In the general language all calls of one question share 256,000 visits, and each
+of them counts for at least 250. Nodes, numbers of walks and costs over their
+common denominator can have 4,096 bits.
+The [proof](../Problema/Walks.lean) covers every finite graph with rational
+costs and every number of moves.
 
 ## Affine recurrences
 

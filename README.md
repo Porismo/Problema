@@ -8,7 +8,7 @@ A solver can find a root of $x^2 = 9$. If you ask for **every** root, you also n
 
 A computer algebra system returns an answer and asks you to trust it. Problema proves three things separately: that the formal question says what the wording says (Lean reads the JSON and the English text itself), that the givens can hold, and that the answer is right. It repeats those proofs over a grid of inputs, or once for every integer value of a parameter.
 
-**What it leaves out.** Problema does not read free-form prose or solve arbitrary Lean goals. It targets [66 families of problems](docs/coverage.md). The register states which part of a family is proved for every input and [which pieces are missing](docs/coverage.md#targets-and-proofs). A failed search leaves the question open.
+**What it leaves out.** Problema does not read free-form prose or solve arbitrary Lean goals. It targets [68 families of problems](docs/coverage.md). The register states which part of a family is proved for every input and [which pieces are missing](docs/coverage.md#targets-and-proofs). A failed search leaves the question open.
 
 ## Demonstration
 
@@ -76,9 +76,9 @@ Change `ask` in a problem file to request `one`, `unique`, `all`, `count`, `min`
 | Prove the family for every integer parameter | `problema family examples/split.json --symbolic` |
 | Find where two questions differ | `problema compare examples/sum.json examples/diagonal.json` |
 
-One question can combine numbers, conditions, labels, 55 families of mathematical results and other questions. [The general language](docs/guide.md#the-general-language) has examples.
+One question can combine numbers, conditions, labels, 57 families of mathematical results and other questions. [The general language](docs/guide.md#the-general-language) has examples.
 
-The guide has [a worked example for each of 73 tasks](docs/guide.md#find-a-task), from finite sums to differential equations.
+The guide has [a worked example for each of 75 tasks](docs/guide.md#find-a-task), from finite sums to differential equations.
 
 **Full documentation:** [Guide](docs/guide.md) · [Reference](docs/reference.md) · [All pages](docs/README.md)
 

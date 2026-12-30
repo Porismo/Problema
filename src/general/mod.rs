@@ -290,6 +290,8 @@ pub(crate) struct Question {
     open: Vec<(V, Sample)>,
     /// The work of the last search.
     work: std::cell::Cell<usize>,
+    /// The part of the work for families without names. Lean calculates them once.
+    fixed: usize,
     /// What is left for the searches that Lean does not repeat.
     trials: std::cell::Cell<usize>,
 }
@@ -332,6 +334,10 @@ impl Question {
             "prove" => Goal::Prove(reader.typed(&p["claim"], Type::Truth, 1)?),
             _ => Goal::Find,
         };
+        ensure!(
+            reader.fixed <= search::WORK,
+            "the families without names take too much work. Ask about some of them alone"
+        );
         Ok(Self {
             // The names of the question have the first places.
             names: names
@@ -345,6 +351,7 @@ impl Question {
             families: reader.families,
             open: reader.open,
             work: std::cell::Cell::new(search::WORK),
+            fixed: reader.fixed,
             trials: std::cell::Cell::new(search::TRIALS),
         })
     }
@@ -395,6 +402,7 @@ struct Reader {
     nodes: usize,
     families: Set<String>,
     open: Vec<(V, Sample)>,
+    fixed: usize,
 }
 
 fn same(a: Option<Type>, b: Option<Type>) -> Result<Option<Type>> {
@@ -452,6 +460,7 @@ impl Reader {
         if fractions::known(tag) {
             let call = self.call(e)?;
             if call.names.is_empty() {
+                self.fixed = self.fixed.saturating_add(search::weight(e));
                 let xs = search::results(e)?;
                 let [x] = xs.as_slice() else {
                     bail!(

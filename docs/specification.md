@@ -1090,6 +1090,50 @@ and shares powers of the resulting homogeneous matrix across observations.
 A separate translation reads the original terms and indices into the
 recursive model. The checked solver uses binary composition for replay.
 
+**Weighted walks.** A question has a finite list of moves $(a_p,b_p,c_p)$ with
+integer nodes $a_p,b_p$ and rational costs $c_p$, a start $s$, a finite set $E$
+of end nodes and a number of moves $k$. A walk is a list of positions
+$p_1,\ldots,p_k$ with $a_{p_1}=s$, $a_{p_{i+1}}=b_{p_i}$ and $b_{p_k}\in E$, and
+its cost is $\sum_i c_{p_i}$. For $k=0$ the empty walk exists exactly when
+$s\in E$. The [reference](../Problema/Walks.lean) lists all walks by recursion
+on $k$. `Walks.listed` proves that the list has exactly these walks with these
+costs, and `Walks.ordered` that it strictly increases in lexicographic order.
+So each walk is listed once.
+
+The queries read this list: its length, the least and the greatest cost, the
+index of the first walk with such a cost, the cost at an index, and a position
+in the walk at an index. A query for a missing walk or position has no value.
+A negative $k$ gives the empty list. An undefined cost leaves no values.
+
+`Walks.exact` equates these values with a calculation that never makes the
+list. Over a common denominator, the costs become their distances from a number
+that is not above any of them, or from one that is not below any of them for the
+greatest cost. `Walks.graph_turn` proves that the second distances follow from the
+first ones. A table has for each node the number $n$ of its walks, the least
+total distance $x$ and the index $i$ of the first walk that has it. The walks
+that begin with one move have the distance of this move added to $x$. For two
+lists, one after the other,
+
+$$(n,x,i)\oplus(m,y,j)=\begin{cases}(n+m,x,i)&x\le y\\(n+m,y,n+j)&x>y.\end{cases}$$
+
+`Walks.Best.join_assoc` proves that this operation is associative. So the table
+for $j+1$ moves follows from the table for $j$ moves in one pass over the nodes
+and moves. For the walk with a given index, `Walks.trace_eq` passes over the
+moves from a node until their counts exceed the index, and goes on with the
+rest of it at the next node.
+
+The [Rust candidate](../src/walks.rs) keeps both extremes in one table of exact
+costs. A separate translation reads the moves, the ends and the queries into the
+reference. Let $N$ be the number of nodes among the start and all targets, $M$
+the number of listed moves, $e$ the number of listed ends, $m$ the largest number
+of moves from one node, and $q$ the number of different walks in `cost` and
+`step`. Let $w$ be 1 if `count`, `cost` or `step` is asked, plus 2 for `least` or
+`cheapest` and 2 for `greatest` or `dearest`. Let $g$ be the number of queries for
+these last two, and $z$ the sum of the numbers of moves in the `step` queries, each of
+them at most $k$. The work limit is
+$k\,(w(N+M)+qm)+N(3M+e)+g(N+M)+z\le 65{,}536$. The number of walks from a node has at
+most 4,096 bits.
+
 **Counting by inclusion-exclusion.** The [reference](../Problema/CountingSieve.lean)
 enumerates ordered tuples on $[0,m)$, optionally requires distinct entries
 and counts tuples meeting exactly $t$ listed groups. Each group contributes
@@ -2112,6 +2156,39 @@ synchronous derivation. `Conjecture.exact` proves agreement with the
 reference for every finite theory and query list. `Standard.Conjectures.complete`
 and `Standard.Conjectures.composable` cover the eight questions on
 distinct defined results and their permitted changes of coordinates.
+
+**Processes with a reserve.** The [reference](../Problema/Runs.lean) reads a
+finite list of steps $(a,b,t,g)$ over states $(q,n)$ of a node and a reserve
+$n\in\mathbb N$. `Next` relates $(a,n)$ to $(b,n-t+g)$ when $t\le n$.
+`Endless` requires an infinite path $p:\mathbb N\to\mathbb N\times\mathbb N$
+from the given state with `Next` between $p(i)$ and $p(i+1)$ for all $i$.
+`Least` is the least reserve with such a path. `least_undefined` proves that
+it is undefined exactly if every run from the node ends, whatever the reserve.
+
+`Endless.mono` proves that more reserve never hurts. A walk that comes back to
+a node with at least as much as before can repeat this circuit, which gives an
+endless run by `Loop.endless`. Let $m$ be the number of nodes that a step
+leaves. The calculation keeps one way to each node, the one with the greatest
+reserve and among these the longest. It tries all steps in rounds. If a round
+changes nothing, `grows_false` proves that every run ends, because the number
+of steps in an endless run would exceed every value in the table. If no walk of
+at most $m$ steps contains a circuit without a loss, then no way in the table
+visits a node twice, and `grows_simple` proves that one of the first $m+1$
+rounds changes nothing. So these rounds decide `endless`, by `endless_exact`.
+Moreover, an endless run exists only if some walk of at most $m$ steps contains
+such a circuit, by `Endless.loop`.
+
+Let $T$ be the greatest amount that a step takes. By `Loop.cheap` such a walk is
+possible from the reserve $mT$ if it is possible from any. So one test at the
+greatest number with as many binary digits as $mT$ decides whether `least` is
+defined. `search_exact` then finds it with one test per digit. `Runs.exact`
+proves that the calculation agrees with the reference for all lists of steps
+and queries.
+
+The [Rust solver](../src/runs.rs) repeats the calculation and counts the table
+entries that it reads, because both kernels have to read them.
+`Standard.Processes.composable` transports all eight judgments on distinct
+defined results through the permitted transformations.
 
 **Integer unions and exclusions.** The [Rust solver](../src/unions.rs) merges
 adjacent or overlapping intervals and forms complements by taking gaps.

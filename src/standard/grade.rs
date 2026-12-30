@@ -385,6 +385,13 @@ pub(super) fn discharge(levels: &mut V) -> Result<V> {
             "∀ n m : Nat, ",
             "(Lines.reference (n := n) (m := m))",
         ),
+        (
+            "graph-walks",
+            "WeightedWalks",
+            "",
+            "WeightedWalks.reference",
+        ),
+        ("counter-runs", "Processes", "", "Processes.reference"),
     ] {
         // A target can have several proofs, and a proof several targets.
         let mut proofs = targets[family].as_array().cloned().unwrap_or_default();

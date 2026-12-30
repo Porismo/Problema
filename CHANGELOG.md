@@ -8,9 +8,28 @@ What changed, newest first. Dates are those of the merge.
 
 ### 2026-12-30
 
+- A new family, [`runs`](docs/guide.md#processes-with-a-reserve), decides whether a
+  process with a reserve can run forever, and from which reserve. A process is a
+  list of steps between nodes. Each step takes from the reserve and then adds to it.
+  - The definition speaks about infinite runs, and `Runs.exact` proves that the
+    calculation finds the defined result for all steps and queries.
+  - The results can stand in any question. [One example](examples/general/reserve.json)
+    finds the greatest load with which a process can run forever.
+- [Walks in a graph](docs/guide.md#weighted-walks) are a new family, `walks`. Every
+  move has a rational cost. Ask for the number of walks with a given number of
+  moves, the least and the greatest cost, the first walk with such a cost, the cost
+  of a numbered walk or one of its moves.
+  - The results can stand in any question. [An example](examples/general/routing.json)
+    asks for all 64 moves of walk number 10,000,000,000,000,000,000.
+  - `Walks.exact` proves for every finite graph that the calculation agrees with the
+    list of all walks, which it never makes.
+- Edition 24 of the [coverage standard](docs/coverage.md) lists both as new families.
+  It adds 164 checks and preserves all 4,596 earlier results.
+- `family` starts a new Lean run when the expected work of a run gets too large, as
+  the coverage standard does. Until now it counted only questions and their size.
 - `generate`, `verify`, `language`, `cover`, `compare` and `family` read the
   [general language](docs/specification.md#the-general-language) wherever they read
-  `domains`. The guide has [an introduction with nine
+  `domains`. The guide has [an introduction with
   examples](docs/guide.md#the-general-language).
   - A name can range over all integers or all rational numbers if the rule limits
     it, in an inner question too. `x*x + y*y = 25` has 12 solutions. `min`, `max` and
