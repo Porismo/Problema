@@ -812,6 +812,48 @@ fn advice_for_narrow_forms() -> Result<()> {
                 "where":["eq",["var","A"],["set",{"y":{"range":[1,2]}},true,["var","y"]]],"ask":"all"}),
             j!([{"A":["set",1,2]}]),
         ),
+        // Sets of both forms.
+        (
+            j!({"sets":{"universes":{"V":[1,2,3]},"variables":[["A","V"]]},
+                "where":["and",["subset",["set",1],["var","A"]],["subset",["set","V",["add",1,1]],["var","A"]]],"ask":"count"}),
+            j!({"domains":{"A":{"subset":[[1,2,3]]}},
+                "where":["and",["subset",["set",1],["var","A"]],["subset",["set",["add",1,1]],["var","A"]]],"ask":"count"}),
+            j!(2),
+        ),
+        (
+            j!({"sets":{"universes":{"V":["a","b"]},"variables":[["A","V"],["R","V","V"]]},
+                "where":["and",["eq",["union",["var","A"],["set","a"]],["set","a","b"]],["subset",["set",["tuple","a","b"]],["var","R"]]],"ask":"count"}),
+            j!({"domains":{"A":{"subset":[["a","b"]]},"R":{"subset":[["a","b"],["a","b"]]}},
+                "where":["and",["eq",["union",["var","A"],["set","a"]],["set","a","b"]],["subset",["set",["tuple","a","b"]],["var","R"]]],"ask":"count"}),
+            j!(16),
+        ),
+        // The inner question has sets of the older form, also in its domains.
+        (
+            j!({"sets":{"universes":{"V":[1,2,3]},"variables":[["A","V"]]},
+                "where":["eq",["count",{"y":{"in":["full","V"]},"n":{"range":[["size",["empty","V"]],1]},
+                    "k":[["size",["set","V",1,2]]],"T":{"subset":[{"in":["set","V",3]}]}},
+                    ["in",["var","y"],["var","A"]]],8],"ask":"count"}),
+            j!({"domains":{"A":{"subset":[[1,2,3]]}},
+                "where":["eq",["count",{"y":{"in":["set",{"x1":[1,2,3]},true,["var","x1"]]},"n":{"range":[["size",["set"]],1]},
+                    "k":[["size",["set",1,2]]],"T":{"subset":[{"in":["set",3]}]}},
+                    ["in",["var","y"],["var","A"]]],8],"ask":"count"}),
+            j!(3),
+        ),
+        (
+            j!({"sets":{"universes":{"V":[1,2,3]},"variables":[["A","V"]]},
+                "where":["eq",["product",{"y":{"in":["var","A"]}},true,["var","y"]],6],"ask":"count"}),
+            j!({"domains":{"A":{"subset":[[1,2,3]]}},
+                "where":["eq",["product",{"y":{"in":["var","A"]}},true,["var","y"]],6],"ask":"count"}),
+            j!(2),
+        ),
+        // The first column of the table is a label, and the last one has a short set.
+        (
+            j!({"sets":{"universes":{"V":["member","in","a"]},"variables":[["A","V"]]},
+                "where":["exists",{"y":{"in":["var","A"]}},["table",["member",["var","y"],["size",["set","V","a"]]],[["member","in",1]]]],"ask":"count"}),
+            j!({"domains":{"A":{"subset":[["member","in","a"]]}},
+                "where":["exists",{"y":{"in":["var","A"]}},["table",["member",["var","y"],["size",["set","a"]]],[["member","in",1]]]],"ask":"count"}),
+            j!(4),
+        ),
         // Here `le` has a factor for the unknown.
         (
             j!({"where":["and",values(9),["le",2,5]],"ask":"prove","claim":["not",["le",-1,-3]]}),
@@ -821,6 +863,11 @@ fn advice_for_narrow_forms() -> Result<()> {
         (
             j!({"where":["and",values(9),["le",2,5]],"ask":"prove-le","bound":2}),
             j!({"domains":{"x":{"from":values(9)}},"where":["le",["mul",2,x()],5],"ask":"prove","claim":["le",x(),2]}),
+            j!(true),
+        ),
+        (
+            j!({"integers":["x"],"where":["and",["le",0,x()],["le",x(),3]],"ask":"prove-le","bound":5}),
+            j!({"domains":{"x":"integer"},"where":["and",["le",0,x()],["le",x(),3]],"ask":"prove","claim":["le",x(),5]}),
             j!(true),
         ),
         (
@@ -851,6 +898,7 @@ fn advice_for_narrow_forms() -> Result<()> {
         j!({"where":values(2),"ask":"min","cost":["red"]}),
         j!({"integers":["x","x"],"where":["le",["mul",x(),x()],4],"ask":"count"}),
         j!({"integers":["x"],"booleans":["y"],"where":["le",["mul",x(),x()],4],"ask":"count"}),
+        j!({"integers":["x","y"],"where":["and",["le",0,x()],["le",x(),3],["eq",["var","y"],1]],"ask":"prove-le","bound":5}),
     ];
     // Here it is not clear what the question asks.
     let slip = |universe: V, variables: V, rule: V, cost: V| {
@@ -917,6 +965,7 @@ fn advice_for_narrow_forms() -> Result<()> {
         j!(["set", "u", "a"]),
         j!(["union", set("A"), row()]),
         j!(["intersection", set("A"), row()]),
+        j!(["if", true, set("A"), row()]),
     ];
     wrong.extend(sets.map(|s| outside(j!(["ne", s, ["set"]]))));
     let rules = [
@@ -925,6 +974,9 @@ fn advice_for_narrow_forms() -> Result<()> {
         j!(["disjoint", set("A"), row()]),
         j!(["iff", set("A"), set("A")]),
         j!(["in", "d", set("A")]),
+        j!(["table", [["in", "d", set("A")]], [[false]]]),
+        j!(["in", "d", ["if", true, set("A"), set("A")]]),
+        j!(["subset", ["set", "a", "d"], set("A")]),
     ];
     wrong.extend(rules.map(outside));
     // A condition without a name could be about the unknown.
@@ -935,6 +987,12 @@ fn advice_for_narrow_forms() -> Result<()> {
         j!(["if", short(), ["le", 1, 3], true]),
         j!(["eq", short(), true]),
         j!(["exists", {"y":[1, 2]}, ["and", ["eq", ["var", "y"], 1], short()]]),
+        j!(["exists", {"y":[short()]}, ["var", "y"]]),
+        j!(["table", [["if", short(), 1, 2]], [[1]]]),
+        j!(["move", 1, ["gt", x(), 2]]),
+        j!(["reflect", ["gt", x(), 2]]),
+        // The names inside are those of another question.
+        j!(["le", ["answer", {"integers":["x"],"where":["and",["le",0,x()],["le",x(),3]],"ask":"count"}], 5]),
     ];
     wrong.extend(rules.map(|rule| j!({"where":["and",["le",-1,0],["le",1,9],rule],"ask":"count"})));
     wrong.push(j!({"where":values(3),"ask":"min","cost":["if",short(),1,2]}));
@@ -1060,6 +1118,29 @@ fn comparisons_count_as_work() -> Result<()> {
         let value = |i: i64| j!(["add", x, i * 7919 % 10007]);
         times(n, j!(0), list("distinct", many(60, &value)))
     };
+    // Lean compares each pair of so few values.
+    let pairs = |n: i64| {
+        let value = |i: i64| if i < 15 { j!(-i) } else { x.clone() };
+        times(n, j!(0), list("distinct", many(16, &value)))
+    };
+    // It looks at the common members again to find the set that is there twice.
+    let again = |n: i64| {
+        let mut p = sets(n);
+        let xs = p["domains"]["t"].as_array_mut().unwrap();
+        xs.push(j!(["union", ["set", 1000], s]));
+        p
+    };
+    let from = |n: i64| {
+        let value = |i: i64| {
+            if i == 0 {
+                x.clone()
+            } else {
+                j!(-i * 7919 % 10007)
+            }
+        };
+        let results = j!({"z":{"from":list("values", many(60, &value))}});
+        times(n, j!(0), j!(["exists", results, ["gt", z, 0]]))
+    };
     // One of the values is there twice.
     let twice = |n: i64| {
         let value = |i: i64| j!(["add", x, ["mul", i - 1, i - 1]]);
@@ -1074,6 +1155,9 @@ fn comparisons_count_as_work() -> Result<()> {
         ("table", table(300), table(1500)),
         ("distinct", distinct(200), distinct(500)),
         ("twice", twice(20), twice(100)),
+        ("pairs", pairs(3000), pairs(5000)),
+        ("again", again(50), again(75)),
+        ("from", from(300), from(600)),
     ];
     for (name, few, more) in cases {
         generate::propose(&few).context(name)?;

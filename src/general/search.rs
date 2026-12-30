@@ -402,16 +402,17 @@ impl<'a> Search<'a> {
     }
 
     /// The work to see whether the values differ from each other, as in
-    /// `General.Members.differ`. Lean puts many single values in order and
-    /// compares all pairs of sets.
+    /// `General.Members.differ`. Lean puts many single values in order. It
+    /// compares all pairs of sets and of up to 16 single values.
     fn differ(&self, xs: &[Atom]) -> Result<()> {
         let sets = xs.iter().filter_map(|x| match x {
             Atom::Set(s) => Some(s),
             _ => None,
         });
         let sets: Vec<_> = sets.collect();
-        if sets.is_empty() && xs.len() > 16 {
-            self.spend(order(xs))?;
+        if sets.is_empty() {
+            let n = xs.len();
+            self.spend(if n > 16 { order(xs) } else { n * n / 16 })?;
         }
         for (i, a) in sets.iter().enumerate() {
             let same = sets[i + 1..].iter().map(|b| common(a.iter(), b.iter()));
@@ -427,6 +428,7 @@ impl<'a> Search<'a> {
         let xs = once(xs);
         if xs.len() < n {
             // Lean compares all pairs in order to find the repeated values.
+            self.differ(&xs)?;
             self.spend(n * n)?;
         }
         Ok(xs)

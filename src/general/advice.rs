@@ -5,16 +5,15 @@ use std::cell::Cell;
 use std::slice::from_ref;
 
 /// Whether an expression mentions a name.
-fn mentions(e: &V) -> bool {
-    match e {
-        V::Array(xs) => xs.first() == Some(&j!("var")) || xs.iter().any(mentions),
-        V::Object(xs) => xs.values().any(mentions),
-        _ => false,
-    }
+fn open(e: &V) -> bool {
+    let mut names = Set::new();
+    mentions(e, &mut names);
+    !names.is_empty()
 }
 
 /// Whether a condition in `e` mentions no name. In a question about one unknown
-/// without a name, it could be about this unknown.
+/// without a name, it could be about this unknown. The arguments of a family and
+/// the question in an `answer` have a language of their own.
 fn bare(e: &V) -> bool {
     let conditions = [
         "le",
@@ -31,12 +30,19 @@ fn bare(e: &V) -> bool {
         "quadratic",
         "power",
     ];
-    op(e)
-        .is_ok_and(|(tag, args)| conditions.contains(&tag) && !mentions(e) || args.iter().any(bare))
+    match e {
+        V::Array(xs) if xs.first() == Some(&j!("answer")) => false,
+        V::Array(xs) => {
+            let condition = op(e).is_ok_and(|(tag, _)| conditions.contains(&tag));
+            condition && !open(e) || xs.iter().any(bare)
+        }
+        V::Object(xs) => xs.iter().any(|(k, x)| k != "from" && bare(x)),
+        _ => false,
+    }
 }
 
 /// What a short condition on one integer says about `x`. An expression with
-/// names stays as it is.
+/// names stays as it is, so nothing can move it.
 fn long(e: &V, x: &V) -> Option<V> {
     if !e.is_array() {
         return Some(e.clone());
@@ -46,6 +52,7 @@ fn long(e: &V, x: &V) -> Option<V> {
         ("free", []) => j!(true),
         ("le", [a, b]) if a.is_number() && b.is_number() => j!(["le", ["mul", a, x], b]),
         ("except", [a, b]) => j!(["and", long(a, x)?, ["not", long(b, x)?]]),
+        ("move", [_, e]) | ("reflect", [e]) if open(e) => return None,
         ("move", [k, e]) => long(e, &j!(["sub", x, k]))?,
         ("reflect", [e]) => long(e, &j!(["neg", x]))?,
         ("square", [n]) => j!(["eq", ["mul", x, x], n]),
@@ -127,9 +134,14 @@ pub(super) fn named(p: &V) -> Option<V> {
             _ => out[k] = v.clone(),
         }
     }
-    if let (true, Some("prove-le"), Some(bound)) = (one, p["ask"].as_str(), p.get("bound")) {
+    // This request is about the only unknown.
+    let only = match p["integers"].as_array().map(Vec::as_slice) {
+        Some([name]) => Some(j!(["var", name])),
+        _ => one.then(x),
+    };
+    if let (Some(x), Some("prove-le"), Some(bound)) = (only, p["ask"].as_str(), p.get("bound")) {
         out["ask"] = j!("prove");
-        out["claim"] = j!(["le", x(), bound]);
+        out["claim"] = j!(["le", x, bound]);
         out.as_object_mut()?.remove("bound");
     }
     Some(out)
@@ -195,23 +207,24 @@ impl<'a> Sets<'a> {
         self.universes.get(name.as_str()?).cloned()
     }
 
-    /// The members of a set that is written out. All of them are in its universe.
-    fn members(&self, axes: &[V], members: &[V]) -> Option<()> {
-        let inside = |m: &V| match op(m) {
-            Ok((_, parts)) => within(axes, parts),
-            _ => within(axes, from_ref(m)),
-        };
-        (distinct(members) && members.iter().all(inside)).then_some(())
+    /// Whether a text is the name of a universe. It could be a wrong one if it is
+    /// no value either.
+    fn universe(&self, u: &V) -> bool {
+        let mut universes = self.universes.as_object().into_iter().flatten();
+        u.is_string() && (self.values(u).is_some() || !universes.any(|(_, xs)| holds(xs, u)))
     }
 
     /// Whether an expression is a set or a relation of the short form.
     fn set(&self, e: &V) -> bool {
         op(e).is_ok_and(|(tag, args)| match tag {
             "var" => self.variables.iter().any(|(name, _)| args == [j!(name)]),
-            // The general language also has the set of the solutions of a question.
-            "set" => args.first().is_some_and(|u| !u.is_object()),
-            "relation" | "empty" | "full" | "complement" | "union" | "intersection"
-            | "difference" | "product" | "inverse" | "project" | "row" | "compose" => true,
+            // In the general language a set has no universe, and a product can be
+            // that of a value at all solutions of a question.
+            "set" => args.first().is_some_and(|u| self.universe(u)),
+            "product" => args.first().is_some_and(|a| !a.is_object()),
+            "union" | "intersection" | "difference" | "if" => args.iter().any(|x| self.set(x)),
+            "relation" | "empty" | "full" | "complement" | "inverse" | "project" | "row"
+            | "compose" => true,
             _ => false,
         })
     }
@@ -233,14 +246,7 @@ impl<'a> Sets<'a> {
                 vec![self.values(u)?, self.values(v)?]
             }
             ("complement", [a]) => self.axes(a)?,
-            ("union" | "intersection" | "difference", [a, rest @ ..]) => {
-                let axes = self.axes(a)?;
-                let same = |x| self.axes(x).is_some_and(|other| other == axes);
-                if !rest.iter().all(same) {
-                    return None;
-                }
-                axes
-            }
+            ("union" | "intersection" | "difference" | "if", sets) => self.shared(sets)?,
             ("product", [a, b]) => {
                 let axes = [self.axes(a)?, self.axes(b)?].concat();
                 (axes.len() == 2).then_some(axes)?
@@ -254,6 +260,20 @@ impl<'a> Sets<'a> {
             }
             _ => return None,
         })
+    }
+
+    /// The axes of the sets among these expressions. All of them have the same, and
+    /// a set of the general language has members from there.
+    fn shared(&self, xs: &[V]) -> Option<Vec<V>> {
+        let mut sets = xs.iter().filter(|x| self.set(x)).map(|x| self.axes(x));
+        let axes = sets.next()??;
+        let fits = |x: &V| match op(x) {
+            Ok(("set", [first, ..])) if first.is_object() || self.set(x) => true,
+            Ok(("set", members)) => members.iter().all(|m| inside(&axes, m)),
+            _ => true,
+        };
+        let same = sets.all(|other| other.as_ref() == Some(&axes));
+        (same && xs.iter().all(fits)).then_some(axes)
     }
 
     /// A question about new names, with the expressions `body` for each solution.
@@ -281,20 +301,45 @@ impl<'a> Sets<'a> {
         self.inner("set", axes, |_| j!(true), <[V]>::to_vec)
     }
 
+    /// The same values of a name in an inner question.
+    fn domain(&self, d: &V) -> Option<V> {
+        let same = |(k, x): (&String, &V)| {
+            let x = match k.as_str() {
+                "in" => self.expr(x)?,
+                "range" => self.each(x, Self::expr)?,
+                "subset" => self.each(x, Self::domain)?,
+                _ => x.clone(),
+            };
+            Some((k.clone(), x))
+        };
+        match d {
+            V::Array(_) => self.each(d, Self::expr),
+            V::Object(d) => d.iter().map(same).collect::<Option<_>>().map(V::Object),
+            _ => Some(d.clone()),
+        }
+    }
+
+    fn each(&self, xs: &V, same: impl Fn(&Self, &V) -> Option<V>) -> Option<V> {
+        xs.as_array()?.iter().map(|x| same(self, x)).collect()
+    }
+
     /// The same expression. Operators that both forms have stay as they are.
     fn expr(&self, e: &V) -> Option<V> {
+        // The names of an inner question.
+        if let V::Object(names) = e {
+            let same = |(x, d): (&String, &V)| Some((x.clone(), self.domain(d)?));
+            return names.iter().map(same).collect::<Option<_>>().map(V::Object);
+        }
         let Ok((tag, args)) = op(e) else {
             return Some(e.clone());
         };
         let size = |tag: &str, a: &V, k: &V| Some(j!([tag, ["size", self.expr(a)?], k]));
         if self.set(e) {
             self.axes(e)?;
-        } else {
+        } else if args.iter().any(|x| self.set(x)) {
             // Only sets from the same universes can be compared.
-            let sets = args.iter().filter(|x| self.set(x));
-            let sets: Vec<_> = sets.map(|x| self.axes(x)).collect::<Option<_>>()?;
-            let conditions = matches!(tag, "iff" | "xor") && !sets.is_empty();
-            if conditions || sets.windows(2).any(|w| w[0] != w[1]) {
+            self.shared(args)?;
+            if matches!(tag, "iff" | "xor") {
                 return None;
             }
         }
@@ -303,11 +348,11 @@ impl<'a> Sets<'a> {
             ("empty", _) => j!(["set"]),
             ("full", _) => self.full(&self.axes(e)?),
             ("set", [_, members @ ..]) if self.set(e) => {
-                self.members(&self.axes(e)?, members)?;
+                written(&self.axes(e)?, members).then_some(())?;
                 list(tag, members.to_vec())
             }
             ("relation", [_, _, pairs @ ..]) => {
-                self.members(&self.axes(e)?, pairs)?;
+                written(&self.axes(e)?, pairs).then_some(())?;
                 let pairs = pairs.iter().map(|p| match op(p) {
                     Ok(("pair", [a, b])) => Some(j!(["tuple", a, b])),
                     _ => None,
@@ -374,6 +419,8 @@ impl<'a> Sets<'a> {
             ("atmost", [a, k]) => size("le", a, k)?,
             ("iff", [a, b]) => j!(["eq", self.expr(a)?, self.expr(b)?]),
             ("xor", [a, b]) => j!(["ne", self.expr(a)?, self.expr(b)?]),
+            ("table", [cols, rows]) => j!([tag, self.each(cols, Self::expr)?, rows]),
+            ("answer", _) => e.clone(),
             _ => list(
                 tag,
                 args.iter().map(|x| self.expr(x)).collect::<Option<_>>()?,
@@ -431,12 +478,27 @@ fn list(tag: &str, xs: Vec<V>) -> V {
     V::Array(std::iter::once(j!(tag)).chain(xs).collect())
 }
 
-/// Whether each part that is written out is a value of its axis.
+fn holds(values: &V, x: &V) -> bool {
+    values.as_array().is_some_and(|values| values.contains(x))
+}
+
+/// Whether each part is a value of its axis. A part can also be calculated.
 fn within(axes: &[V], parts: &[V]) -> bool {
-    let value = |(axis, x): (&V, &V)| {
-        x.is_array() || axis.as_array().is_some_and(|values| values.contains(x))
-    };
+    let value = |(axis, x): (&V, &V)| x.is_array() || holds(axis, x);
     axes.len() == parts.len() && axes.iter().zip(parts).all(value)
+}
+
+/// The same for a member.
+fn inside(axes: &[V], m: &V) -> bool {
+    match op(m) {
+        Ok(("pair" | "tuple", parts)) => within(axes, parts),
+        _ => within(axes, from_ref(m)),
+    }
+}
+
+/// Whether the members of a set of the short form are right.
+fn written(axes: &[V], members: &[V]) -> bool {
+    distinct(members) && members.iter().all(|m| inside(axes, m))
 }
 
 fn member(parts: &[V], s: &V) -> V {
