@@ -30,14 +30,28 @@ fn bare(e: &V) -> bool {
         "quadratic",
         "power",
     ];
-    match e {
-        V::Array(xs) if xs.first() == Some(&j!("answer")) => false,
-        V::Array(xs) => {
-            let condition = op(e).is_ok_and(|(tag, _)| conditions.contains(&tag));
-            condition && !open(e) || xs.iter().any(bare)
-        }
-        V::Object(xs) => xs.iter().any(|(k, x)| k != "from" && bare(x)),
-        _ => false,
+    let parts = |x: &V| match x {
+        V::Object(names) => names.values().flat_map(calculated).any(bare),
+        _ => bare(x),
+    };
+    match op(e) {
+        Ok(("answer", _)) | Err(_) => false,
+        Ok(("table", [cols, _])) => calculated(cols).into_iter().any(bare),
+        Ok((tag, args)) => conditions.contains(&tag) && !open(e) || args.iter().any(parts),
+    }
+}
+
+/// The expressions in the values of a name. A list is no expression itself.
+fn calculated(d: &V) -> Vec<&V> {
+    match d {
+        V::Array(xs) => xs.iter().collect(),
+        V::Object(d) => match (d.get("range"), d.get("subset"), d.get("in")) {
+            (Some(ends), ..) => calculated(ends),
+            (_, Some(V::Array(axes)), _) => axes.iter().flat_map(calculated).collect(),
+            (.., Some(s)) => vec![s],
+            _ => vec![],
+        },
+        _ => vec![],
     }
 }
 
@@ -207,11 +221,16 @@ impl<'a> Sets<'a> {
         self.universes.get(name.as_str()?).cloned()
     }
 
-    /// Whether a text is the name of a universe. It could be a wrong one if it is
-    /// no value either.
-    fn universe(&self, u: &V) -> bool {
+    /// Whether a set begins with its universe, as in the short form. The name could
+    /// be a wrong one if no universe has all the texts as values.
+    fn universe(&self, set: &[V]) -> bool {
+        let texts = set.iter().filter(|x| x.is_string());
         let mut universes = self.universes.as_object().into_iter().flatten();
-        u.is_string() && (self.values(u).is_some() || !universes.any(|(_, xs)| holds(xs, u)))
+        let first = set.first().filter(|u| u.is_string());
+        first.is_some_and(|u| {
+            let labels = |xs| texts.clone().all(|x| holds(xs, x));
+            self.values(u).is_some() || !universes.any(|(_, xs)| labels(xs))
+        })
     }
 
     /// Whether an expression is a set or a relation of the short form.
@@ -220,7 +239,7 @@ impl<'a> Sets<'a> {
             "var" => self.variables.iter().any(|(name, _)| args == [j!(name)]),
             // In the general language a set has no universe, and a product can be
             // that of a value at all solutions of a question.
-            "set" => args.first().is_some_and(|u| self.universe(u)),
+            "set" => self.universe(args),
             "product" => args.first().is_some_and(|a| !a.is_object()),
             "union" | "intersection" | "difference" | "if" => args.iter().any(|x| self.set(x)),
             "relation" | "empty" | "full" | "complement" | "inverse" | "project" | "row"
@@ -267,13 +286,20 @@ impl<'a> Sets<'a> {
     fn shared(&self, xs: &[V]) -> Option<Vec<V>> {
         let mut sets = xs.iter().filter(|x| self.set(x)).map(|x| self.axes(x));
         let axes = sets.next()??;
-        let fits = |x: &V| match op(x) {
-            Ok(("set", [first, ..])) if first.is_object() || self.set(x) => true,
-            Ok(("set", members)) => members.iter().all(|m| inside(&axes, m)),
-            _ => true,
-        };
         let same = sets.all(|other| other.as_ref() == Some(&axes));
-        (same && xs.iter().all(fits)).then_some(axes)
+        (same && xs.iter().all(|x| self.fits(x, &axes))).then_some(axes)
+    }
+
+    fn fits(&self, x: &V, axes: &[V]) -> bool {
+        match op(x) {
+            _ if self.set(x) => true,
+            Ok(("set", [first, ..])) if first.is_object() => true,
+            Ok(("set", members)) => members.iter().all(|m| inside(axes, m)),
+            Ok(("union" | "intersection" | "difference" | "if", xs)) => {
+                xs.iter().all(|x| self.fits(x, axes))
+            }
+            _ => true,
+        }
     }
 
     /// A question about new names, with the expressions `body` for each solution.

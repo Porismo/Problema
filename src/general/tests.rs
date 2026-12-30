@@ -812,6 +812,13 @@ fn advice_for_narrow_forms() -> Result<()> {
                 "where":["eq",["var","A"],["set",{"y":{"range":[1,2]}},true,["var","y"]]],"ask":"all"}),
             j!([{"A":["set",1,2]}]),
         ),
+        // These labels are no conditions.
+        (
+            j!({"where":["and",["le",-1,0],["le",1,9],["exists",{"y":["free","busy"]},["table",[["var","y"],x()],[["free",4],["busy",5]]]]],"ask":"count"}),
+            j!({"domains":{"x":"integer"},"where":["and",["le",["mul",-1,x()],0],["le",["mul",1,x()],9],
+                ["exists",{"y":["free","busy"]},["table",[["var","y"],x()],[["free",4],["busy",5]]]]],"ask":"count"}),
+            j!(2),
+        ),
         // Sets of both forms.
         (
             j!({"sets":{"universes":{"V":[1,2,3]},"variables":[["A","V"]]},
@@ -977,6 +984,9 @@ fn advice_for_narrow_forms() -> Result<()> {
         j!(["table", [["in", "d", set("A")]], [[false]]]),
         j!(["in", "d", ["if", true, set("A"), set("A")]]),
         j!(["subset", ["set", "a", "d"], set("A")]),
+        j!(["subset", ["union", ["set", "a"], ["set", "d"]], set("A")]),
+        // The first label could be a wrong name of a universe.
+        j!(["exactly", ["set", "d", "b"], 1]),
     ];
     wrong.extend(rules.map(outside));
     // A condition without a name could be about the unknown.
@@ -988,6 +998,8 @@ fn advice_for_narrow_forms() -> Result<()> {
         j!(["eq", short(), true]),
         j!(["exists", {"y":[1, 2]}, ["and", ["eq", ["var", "y"], 1], short()]]),
         j!(["exists", {"y":[short()]}, ["var", "y"]]),
+        j!(["exists", {"from":[["if", short(), 1, 2]]}, ["eq", ["var", "from"], 1]]),
+        j!(["exists", {"y":{"range":[["if", short(), 1, 2], 2]}}, ["eq", ["var", "y"], 1]]),
         j!(["table", [["if", short(), 1, 2]], [[1]]]),
         j!(["move", 1, ["gt", x(), 2]]),
         j!(["reflect", ["gt", x(), 2]]),
