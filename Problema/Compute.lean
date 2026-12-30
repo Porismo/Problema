@@ -28,6 +28,12 @@ noncomputable def span (a b : Option Value) : List Value :=
   | some l, some h => ints l.ceil h.floor
   | _, _ => []
 
+/-- Whether a value is an integer from one number up to another. -/
+def between (a b : Option Value) (v : Value) : Bool :=
+  match v, a.bind Value.rational, b.bind Value.rational with
+  | .int i, some l, some h => decide (l ≤ i) && decide ((i : Rat) ≤ h)
+  | _, _, _ => false
+
 /-! ### What a calculation finds -/
 
 /-- What a calculation finds for given values of the names. `sure` has an answer in every row.
@@ -117,20 +123,51 @@ noncomputable def other (l : Look) (names : List Nat) : Clause where
   holds r := (l.value.at r).map fun v => !yes v
   claim g r := (l.guess g r).other
 
+/-- The condition that the name `n` is an integer from one number up to another. The two numbers
+depend on `names`. -/
+noncomputable def within (a b : Look) (n : Nat) (names : List Nat) : Clause where
+  names := n :: names
+  holds r := (a.value.at r).bind fun a => (b.value.at r).map fun b => (r.lookup n).any (between a b)
+  claim g r :=
+    ((a.guess g r).atMost (Guess.name n g r)).and ((Guess.name n g r).atMost (b.guess g r))
+
 end Look
 
-/-- The values that a name can have. There is no list if they have no end. If they are numbers,
-`start` is an interval for them, and `claim` says what else is known about the name. -/
+/-- The values that a name can have. There is no list if they have no end, or if a range is searched
+in the other way. If they are numbers, `start` is an interval for them. The values of a range are
+the integers between its two `ends`. If the values are the value of one expression, `guess` is what
+is known about it. -/
 structure Pool where
   values : Option (Finding (List Value))
   start : Option Interval := none
-  claim : Option (Nat → Gap → Env → Claim) := none
+  ends : Option (Look × Look) := none
+  guess : Option Guess := none
+
+/-- The same values for a search in the other way. All integers take the place of a range, and its
+two ends become a condition. If the name stands for an expression, the search does not look into it
+before the name has its value. -/
+def Pool.other (p : Pool) : Pool :=
+  match p.ends with
+  | some e => { values := none, start := some ⟨none, none, true⟩, ends := some e }
+  | none => { p with guess := none }
 
 /-- A name, the names on which its values depend and the values. -/
 structure Unknown where
   name : Nat
   names : List Nat
   pool : Pool
+
+namespace Unknown
+
+/-- The condition that a name is in its range. -/
+noncomputable def within (u : Unknown) : Option Clause :=
+  u.pool.ends.map fun e => e.1.within e.2 u.name u.names
+
+/-- The same, if the search has to test it: there is no list of the values. -/
+noncomputable def limit (u : Unknown) : Option Clause :=
+  if u.pool.values.isSome then none else u.within
+
+end Unknown
 
 /-- A part of a rule. -/
 structure Piece where
@@ -164,12 +201,14 @@ noncomputable def Unknown.item (u : Unknown) : Item where
   names := u.names
   values := u.pool.values.map Finding.at
   start := u.pool.start
-  claim := u.pool.claim.map fun c => c u.name
+  claim := if u.pool.values.isSome then u.within.map Clause.claim else none
+  guess := u.pool.guess
 
 /-- A search with limits that can leave something open, with some more conditions. -/
 noncomputable def seek (us : List Unknown) (ps : List Piece) (more : List Clause) :
     Env → List (Option Env) :=
-  Bounds.solve (us.map Unknown.item) (ps.map (fun p => p.look.true p.names) ++ more)
+  Bounds.solve (us.map Unknown.item)
+    (us.filterMap Unknown.limit ++ ps.map (fun p => p.look.true p.names) ++ more)
 
 /-- The values of an expression in some rows, if all of them are settled. -/
 def observe (e : Finding (Option Value)) (ys : List Env) : Option (List (Option Value)) :=
@@ -203,16 +242,21 @@ structure Solver extends Family where
   run : Items → Option Reading.Values
   exact : read = run
 
-/-- What a calculation can use: families with their calculations, and questions of the dictionary
-with the answers that certificates prove. -/
+/-- What a calculation can use: families with their calculations, questions of the dictionary with
+the answers that certificates prove, and the names that are searched in the other way (`Pool.other`),
+each with its domain. -/
 structure Tools where
   solvers : List Solver
   facts : List Fact
+  others : List Fields
 
 /-- What the solvers are about. -/
 def families (library : Tools) : List Family := library.solvers.map Solver.toFamily
 
 variable (library : Tools)
+
+/-- Whether a name with this domain is searched in the other way. -/
+def Tools.turns (n : Nat) (d : Data) : Bool := library.others.any (sameFields (.cons n d .nil))
 
 /-- The solver for a family. -/
 def solver (w : Nat) : Option Solver := library.solvers.find? fun f => f.word == w
@@ -329,7 +373,10 @@ noncomputable def pool : Data → Option Pool
   | .list xs => (runs xs).map fun fs =>
     { values := some <| match Finding.sures (fs.map Look.value) with
         | some fs => .sure fun r => once (fs.filterMap fun f => f r)
-        | none => .open (gather (fs.map Look.value)) }
+        | none => .open (gather (fs.map Look.value))
+      guess := match fs with
+        | [f] => some f.guess
+        | _ => none }
   | .object (.cons n (.list xs) .nil) =>
     if n = w!"range" then
       (runs xs).bind fun
@@ -338,9 +385,7 @@ noncomputable def pool : Data → Option Pool
           | .sure a, .sure b => .sure fun r => span (a r) (b r)
           | a, b => .open fun r => (a.at r).bind fun a => (b.at r).map fun b => span a b
         start := some ⟨none, none, true⟩
-        claim := some fun n g r =>
-          ((a.guess g r).atMost (Guess.name n g r)).and
-            ((Guess.name n g r).atMost (b.guess g r)) }
+        ends := some (a, b) }
       | _ => none
     else if n = w!"from" then
       (supply library xs).bind fun (f, ys) => (supplied f.run ys).map fun vs =>
@@ -350,7 +395,8 @@ noncomputable def pool : Data → Option Pool
 
 noncomputable def unknowns : Fields → Option (List Unknown)
   | .nil => some []
-  | .cons n d ds => (pool d).bind fun p => (unknowns ds).map fun us => ⟨n, mentions d, p⟩ :: us
+  | .cons n d ds => (pool d).bind fun p => (unknowns ds).map fun us =>
+    ⟨n, mentions d, if library.turns n d then p.other else p⟩ :: us
 end
 
 end Problema.General

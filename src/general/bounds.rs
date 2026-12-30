@@ -147,6 +147,58 @@ impl Form {
         };
         both(&ends, &square())
     }
+
+    /// The rational roots of a polynomial in one name, if its coefficients are
+    /// exact, not all 0 and not too large, like `PolynomialRoot.compute`.
+    fn roots(&self, work: &Meter) -> Option<Vec<Fraction>> {
+        let Powers(p) = self else { return None };
+        let exact = |c: &Self| match c {
+            Flat(i) => i.pointed().cloned(),
+            Powers(_) => None,
+        };
+        let row: Vec<_> = p.iter().map(exact).collect::<Option<_>>()?;
+        let d = row.iter().fold(Z::one(), |d, c| d.lcm(&c.1));
+        let cs: Vec<_> = row.iter().map(|c| &c.0 * (&d / &c.1)).collect();
+        let low = cs.iter().find(|c| !c.is_zero())?.magnitude().to_u32()?;
+        let high = cs.iter().rfind(|c| !c.is_zero())?.magnitude().to_u32()?;
+        if low.checked_add(high)? > 1 << 31 {
+            return None;
+        }
+        // A root in lowest terms has a divisor of each of them in its parts. Lean
+        // tries two numbers, or eight parts of a sum, in one step of the search.
+        if !work.divide((low.isqrt() + high.isqrt()) as usize / 2) {
+            return None;
+        }
+        let divisors = |c: u32| {
+            let some = (1..=c.isqrt()).filter(|k| c.is_multiple_of(*k));
+            some.flat_map(|k| [c / k, k]).collect::<Set<_>>()
+        };
+        let (tops, bottoms) = (divisors(low), divisors(high));
+        // It looks at two pairs of divisors in one step. A pair in lowest terms
+        // takes three steps for each coefficient.
+        if !work.divide(tops.len() * bottoms.len() / 2) {
+            return None;
+        }
+        let mut out = vec![Fraction::integer(0)];
+        for a in &tops {
+            for b in bottoms.iter().filter(|b| a.gcd(b) == 1) {
+                let (a, b) = (Z::from(*a), Z::from(*b));
+                out.extend([Fraction(a.clone(), b.clone()), Fraction(-a, b)]);
+            }
+        }
+        if !work.divide(out.len() / 2 * cs.len() * 3) {
+            return None;
+        }
+        out.retain(|x| {
+            let (mut value, mut power) = (Z::zero(), Z::one());
+            for c in cs.iter().rev() {
+                value = c * &power + &x.0 * value;
+                power *= &x.1;
+            }
+            value.is_zero()
+        });
+        Some(out)
+    }
 }
 
 /// A polynomial in the other names that is not above `c₀ + c₁ x + c₂ x² + …`
@@ -347,21 +399,28 @@ impl Number {
                 let part = b.image(x, work)?.inverse()?;
                 p.times(&Form::constant(part, k), k, work)
             }
-            Number::Raise(_, n @ 2..=8, a) => a.form(names, x, work)?.power(*n, k, work),
+            Number::Raise(even, n, a) if u32::from(*even) < *n && *n <= 8 => {
+                a.form(names, x, work)?.power(*n, k, work)
+            }
             Number::Given(c, a) => a.form(names, &c.narrow(x.clone(), work)?, work)?,
             _ => Form::constant(self.image(x, work)?, k),
         })
     }
 }
 
+/// `a - b` as a polynomial in these names.
+fn difference(a: &Number, b: &Number, names: &[usize], x: &Region, work: &Meter) -> Option<Form> {
+    let (p, q) = (a.form(names, x, work)?, b.form(names, x, work)?);
+    Some(p.plus(q.negated(), work))
+}
+
 /// `a - b` is above 0 everywhere, or at least 0 if `strict` is true.
 fn above(strict: bool, a: &Number, b: &Number, x: &Region, work: &Meter) -> bool {
     let names: Vec<_> = x.0.iter().map(|(n, _)| *n).collect();
-    let forms = a.form(&names, x, work).zip(b.form(&names, x, work));
-    let Some((p, q)) = forms else {
+    let Some(p) = difference(a, b, &names, x, work) else {
         return true;
     };
-    let least = p.plus(q.negated(), work).least(x, &names, work);
+    let least = p.least(x, &names, work);
     if strict {
         nonneg(&least)
     } else {
@@ -445,6 +504,18 @@ impl Claim {
             Claim::Less(strict, a, b) => above(*strict, a, b, x, work),
             Claim::Same(a, b) => above(false, a, b, x, work) || above(false, b, a, x, work),
             Claim::Any | Claim::Differ(..) | Claim::Within(..) => false,
+        }
+    }
+
+    /// All numbers that a name can be if the condition is true, if it finds them.
+    pub fn roots(&self, x: &Region, n: usize, work: &Meter) -> Option<Vec<Fraction>> {
+        match self {
+            Claim::Never => Some(vec![]),
+            Claim::And(a, b) => a.roots(x, n, work).or_else(|| b.roots(x, n, work)),
+            Claim::Or(a, b) => Some([a.roots(x, n, work)?, b.roots(x, n, work)?].concat()),
+            Claim::Integers(a, b, c) if integers(a, b, x, work) => c.roots(x, n, work),
+            Claim::Same(a, b) => difference(a, b, &[n], x, work)?.roots(work),
+            _ => None,
         }
     }
 }
@@ -556,9 +627,12 @@ impl Estimate {
         })
     }
 
-    /// `a ^ n` for `n > 0`.
+    /// `a ^ n` for a number `n`.
     pub fn raised(&self, n: u32) -> Self {
-        self.map(|a| Number::Raise(n.is_multiple_of(2), n, a))
+        self.map(|a| match n {
+            0 => Number::Constant(Fraction::integer(1)),
+            _ => Number::Raise(n.is_multiple_of(2), n, a),
+        })
     }
 
     /// A power whose exponent is known. The work of a huge one is too much.
@@ -569,8 +643,7 @@ impl Estimate {
             _ => return Self::Nothing,
         };
         match n.magnitude().to_u32().unwrap_or(u32::MAX) {
-            0 => Self::Nothing,
-            k if n.is_positive() => self.raised(k),
+            k if !n.is_negative() => self.raised(k),
             k => Self::Known(Some(Atom::integer(1))).divide(&self.raised(k)),
         }
     }

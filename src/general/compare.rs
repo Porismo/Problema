@@ -75,11 +75,25 @@ fn goals(s: &Sight, key: &str, i: usize) -> Vec<(String, String)> {
 }
 
 pub(crate) fn compare(left: &V, right: &V, emit: Option<&Path>) -> Result<V> {
-    let (l, r) = (Question::new(left)?, Question::new(right)?);
+    // Limits for the ranges can lead to other rows.
+    let found = differ(left, right, false, emit);
+    found.or_else(|e| differ(left, right, true, emit).map_err(|_| e))
+}
+
+/// Look for a row that shows a difference, with all ranges turned if `wide` is
+/// true.
+fn differ(left: &V, right: &V, wide: bool, emit: Option<&Path>) -> Result<V> {
+    let read = |p: &V| match Question::new(p)? {
+        q if wide => Question::with(p, q.turned.union(&q.ranges).cloned().collect()),
+        q => Ok(q),
+    };
+    let (l, r) = (read(left)?, read(right)?);
     ensure!(
         left["ask"] == right["ask"] && l.names.keys().eq(r.names.keys()),
         "incompatible questions"
     );
+    let ranges = !l.ranges.is_empty() || !r.ranges.is_empty();
+    ensure!(ranges || !wide, "there are no ranges");
     let mut open = None;
     for rule in [true, false] {
         for x in rows(left, &l, rule)?.iter().chain(&rows(right, &r, rule)?) {

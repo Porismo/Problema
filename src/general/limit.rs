@@ -226,17 +226,25 @@ impl Limits<'_> {
         } else if self.integers.contains(&n) {
             None
         } else {
-            single(x).or_else(|| {
+            let sides = || {
                 let mut out = self.half(x, n, false, 0, single)?;
                 out.extend(self.half(x, n, true, 0, single)?);
                 Some(search::once(out))
-            })
+            };
+            single(x).or_else(sides).or_else(|| self.solved(x, n))
         }
     }
 
-    /// The first of these names with a list of values.
-    fn first(&self, x: Region, names: &[usize]) -> Limit {
-        let mut lists = names.iter().map(|n| (*n, self.list(&x, *n)));
+    /// The values that an equation leaves for a name.
+    fn solved(&self, x: &Region, n: usize) -> Option<Vec<Atom>> {
+        let mut roots = self.claims.iter().map(|c| c.roots(x, n, self.work));
+        let roots = roots.find_map(|roots| roots)?;
+        Some(search::once(roots.into_iter().map(Atom::Number).collect()))
+    }
+
+    /// The first name with a list of values.
+    fn first(&self, x: Region) -> Limit {
+        let mut lists = self.names.iter().map(|n| (*n, self.list(&x, *n)));
         match lists.find_map(|(n, vs)| Some((n, vs?))) {
             Some((n, vs)) => Limit::Among(n, vs, x),
             None => Limit::Open(x),
@@ -256,7 +264,7 @@ impl Limits<'_> {
     /// The values of the name with the fewest ones, if there are limits for one.
     fn pick(&self, x: &Region) -> Option<Limit> {
         let (_, n) = fewest(x, &self.names)?;
-        Some(self.first(x.clone(), &[n]))
+        Some(Limit::Among(n, self.list(x, n)?, x.clone()))
     }
 
     /// Look for limits, then for ends that can be left out.
@@ -283,7 +291,7 @@ impl Limits<'_> {
             let ends = self.names.iter().flat_map(|n| [(*n, false), (*n, true)]);
             let shaved = { ends }.find_map(|(n, up)| self.shave(&y, n, up));
             match shaved {
-                None => return self.first(y, &self.names),
+                None => return self.first(y),
                 Some(None) => return Limit::Never,
                 Some(Some(y)) => x = y,
             }

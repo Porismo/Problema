@@ -70,7 +70,7 @@ fn replay_public_library_and_foundations() -> Result<()> {
         assert!(scope.is_empty());
     }
     names.sort();
-    assert_eq!(names.len(), 2357);
+    assert_eq!(names.len(), 2371);
     let r = replay::independent("Problema", &names, None)?;
     let deps = obj(&r["axioms"])?;
     let mut foundation = j!({});
@@ -1059,10 +1059,14 @@ fn universal_evaluators_outside_the_sample_grids() -> Result<()> {
 
 #[test]
 fn symbolic_scope_is_independent_of_samples() -> Result<()> {
-    let mut f = j!({"parameters":{"b":[100_000],"k":[0]},"domains":{"x":{"range":["$k","$b"]},"flag":[false,true]},
-        "where":["table",[["var","x"],["var","flag"]],[["$b",true]]],
+    // No square leaves the rest 3, but only a look at all values of `y` shows it.
+    let (x, y) = (j!(["var", "x"]), j!(["var", "y"]));
+    let mut f = j!({"parameters":{"b":[100_000],"k":[0]},
+        "domains":{"x":{"range":["$k","$b"]},"y":{"range":["$k","$b"]},"flag":[false,true]},
+        "where":["and",["table",[x,["var","flag"]],[["$b",true]]],["eq",["mod",["mul",y,y],4],3]],
         "questions":[{"ask":"min","cost":["if",["var","flag"],"$k","$b"]}]});
-    assert!(family::certify(&f, None, false).is_err());
+    let error = family::certify(&f, None, false).unwrap_err();
+    assert!(format!("{error:#}").contains("too long"), "{error:#}");
     let report = family::prove(&f, None, None)?;
     f["parameters"] = j!({"k":[7],"b":[4]});
     assert_eq!(family::prove(&f, Some(&report), None)?, report);

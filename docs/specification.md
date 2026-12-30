@@ -258,19 +258,37 @@ each name that waits, and makes it smaller in three steps.
 1. It uses every condition a few times. A condition says something about its
    parts, and this is passed down to the names through all operators. For
    $x^2+y^2=25$, both names lie between −5 and 5. For $xy=12$ they lie between
-   −12 and 12.
+   −12 and 12. A name whose domain is one expression stands for this expression,
+   unless that is large.
 2. If a name still has no end on one side, the search assumes that the name is
    far beyond the other end. If the conditions contradict this, it looks for the
    nearest distance 1, 2, 4, … at which they still do. This gives $1/x+1/y+1/z=1$
    with $1\le x\le y\le z$ a limit for $x$, then for $y$, then for $z$.
 3. The name with the fewest values comes next: the integers in its interval, up
-   to 65,536 of them on each side of 0. A rational name needs an interval with only one number, or
-   two such intervals on the two sides of 0.
+   to 65,536 of them on each side of 0. A rational name needs an interval with only
+   one number, two such intervals on the two sides of 0, or an equation between
+   polynomials in which no other name waits.
+   [`PolynomialRoot`](../Problema/PolynomialRoot.lean) lists all rational roots. It
+   tries all divisors of the first and of the last coefficient. So these two can go
+   up to about $10^9$, but they must not have hundreds of divisors. A power counts
+   as a polynomial if its exponent is at most 8.
 
 A limit can be wider than necessary, because all conditions are tested again at
 the values. It cannot be too narrow: `Bounds.solve_right` proves that every
-solution is found, and only once, unless something stays open. The limits of an inner question can depend on
-the names around it.
+solution is found, and only once, unless something stays open. The limits of an
+inner question can depend on the names around it.
+
+**Two ways to search.** The search can go through the values of a range from the
+first one on. Or it takes the name as an integer and the two ends as one more
+condition, and looks for limits as above. A name that stands for an expression has
+two ways as well: the search can look into the expression, or wait until the name
+has its value. This helps if many names build on each other, because then the
+expressions grow fast. A certificate lists the names that are searched in the
+second way, each with its domain (`Tools.others`). Rust chooses them, and a bad
+choice can only make the search longer or leave something open: `Pool.Right.other`
+proves that both ways are about the same values. If two inner questions have the
+same name with the same domain, both search it in the same way. If they need
+different ways, rename it in one of them.
 
 **Three outcomes.** An expression has a value in a row, it has none, or the
 calculation does not settle it. Three things are not settled: a question about
@@ -280,10 +298,10 @@ count as "no value" or "no solutions". An expression with such a part is not
 settled either, except where the other parts decide: a false part decides `and`,
 a true part decides `or`, one part can decide `implies`, and `if` and `when`
 need only the part that the condition selects. In the same way, one false
-condition excludes a row, whatever other conditions are not settled there. The
-search tests a condition as soon as its names have values. So a condition on the
-arguments of a family or of a question can leave out the values that it cannot
-read, also if a later name ranges over its results. `run_correct` proves that
+condition excludes a row, whatever other conditions are not settled there. A name
+whose own values are not settled in a row waits for the others, because these can
+still exclude the row. So a question can leave out the values that a family or a
+question cannot read, in whatever order its names come. `run_correct` proves that
 every settled value is the one that `General.meaning` gives the expression.
 
 **Optima and claims.** A minimum is right if no solution costs less. The search

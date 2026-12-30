@@ -1,7 +1,7 @@
 import Problema
 open Problema Problema.General
 
-noncomputable def library : Tools := ⟨[Solver.divisors, Solver.values, Solver.polyroots], []⟩
+noncomputable def library : Tools := ⟨[Solver.divisors, Solver.values, Solver.polyroots], [], []⟩
 
 /-- `holds "claim"`: the claim is true. `fails "claim"`: it is false or has no value. -/
 macro "holds " claim:str : command => do
@@ -169,7 +169,7 @@ noncomputable def shaped : Tools := ⟨[Solver.linsolve, Solver.spectrum, Solver
   Solver.polysys, Solver.polynomial, Solver.ringpoly, Solver.trigpoly, Solver.fieldsolve,
   Solver.recurrence, Solver.finitegroups, Solver.topology, Solver.measure, Solver.induction,
   Solver.probabilities, Solver.moments, Solver.regression, Solver.estimation, Solver.regions,
-  Solver.signs, Solver.rotations, Solver.evolution], []⟩
+  Solver.signs, Solver.rotations, Solver.evolution], [], []⟩
 
 /-- `shape "call" "call"`: a family reads the first call and refuses the second. -/
 macro "shape " right:str wrong:str : command => do
@@ -392,7 +392,7 @@ judged "{\"domains\":{\"a\":[1,2]},\"where\":[\"eq\",[\"div\",1,0],1],\"ask\":\"
 judged "{\"domains\":{\"a\":[1,2]},\"where\":true,\"ask\":\"count\"}"
   none, some (some 2), [[(w!"a", .int 1)]] is ⟨some false, some true, none⟩
 -- A sample shows that a family can read numbers. A label shows nothing.
-example : known ⟨[Solver.evolution], []⟩ [[(w!"u", .word w!"x")]]
+example : known ⟨[Solver.evolution], [], []⟩ [[(w!"u", .word w!"x")]]
   (question% "{\"domains\":{\"u\":[1,2]},\"where\":[\"eq\",[\"evolution\",[\"system\",[\"start\",0],[\"space\",[\"var\",\"u\"]],[\"equation\",[\"d\",\"f\",\"t\"],1,[\"initial\",3]]],[\"at\",[\"point\",5],\"f\"]],8],\"ask\":\"count\"}") =
     false := by decide +kernel
 
@@ -442,6 +442,30 @@ counts r#"{"x":"integer","y":"integer"}"#
 counts r#"{"x":"integer"}"# r#"["eq",["floor",["div",["var","x"],7]],3]"# 7
 counts r#"{"x":"integer"}"# r#"["eq",["mod",60,["var","x"]],0]"# 24
 counts r#"{"x":"integer"}"# r#"["table",[["mul",["var","x"],["var","x"]],"a"],[[4,"a"],[9,"b"],[16,"a"]]]"# 4
+-- A name can stand for an expression with other names, also through several steps.
+counts r#"{"x":"integer","y":[["sub",10,["var","x"]]]}"#
+  r#"["eq",["mul",["var","x"],["var","y"]],21]"# 2
+counts r#"{"a":[["add",["var","s"],1]],"s":[["mul",["var","x"],["var","x"]]],"x":"integer"}"#
+  r#"["le",["var","a"],20]"# 9
+counts r#"{"x":"rational","y":[["sub",10,["var","x"]]]}"#
+  r#"["eq",["sub",["var","x"],["var","y"]],4]"# 1
+unsettled r#"{"x":"integer","y":[["mul",["var","x"],["var","x"]]]}"# r#"["ge",["var","y"],4]"#
+-- An equation between polynomials has a list of rational solutions.
+counts r#"{"x":"rational"}"# r#"["eq",["add",["mul",3,["var","x"]],1],["add",["var","x"],8]]"# 1
+counts r#"{"x":"rational"}"# r#"["eq",["add",["var","x"],1],["var","x"]]"# 0
+counts r#"{"x":"rational"}"#
+  r#"["eq",["add",["mul",6,["var","x"],["var","x"]],["mul",-5,["var","x"]],1],0]"# 2
+counts r#"{"x":"rational"}"# r#"["eq",["mul",["var","x"],["var","x"]],2]"# 0
+counts r#"{"x":"rational"}"#
+  r#"["or",["eq",["pow",["var","x"],3],["var","x"]],["eq",["mul",3,["var","x"]],["add",["var","x"],5]]]"# 4
+counts r#"{"x":"rational","y":"rational"}"#
+  r#"["and",["eq",["add",["mul",["var","x"],["var","x"]],2],["mul",3,["var","x"]]],["eq",["mul",["var","y"],["var","y"]],["mul",["var","x"],["var","y"]]]]"# 4
+unsettled r#"{"x":"rational","y":"rational"}"# r#"["eq",["add",["var","x"],["var","y"]],10]"#
+-- The search does not look for divisors of large numbers.
+unsettled r#"{"x":"rational"}"#
+  r#"["eq",["add",["mul",["var","x"],["var","x"]],["var","x"]],1000000000002]"#
+judged r#"{"domains":{"x":"rational"},"where":["eq",["mul",["sub",["var","x"],1],["sub",["var","x"],2]],0],"ask":"all"}"#
+  none, some [[(w!"x", .int 1)]], [] is ⟨some false, some true, none⟩
 -- A wrong list or number has no proof: a solution is missing, or there is one too many.
 judged r#"{"domains":{"x":"integer"},"where":["le",["mul",["var","x"],["var","x"]],2],"ask":"all"}"#
   none, some [[(w!"x", .int 0)], [(w!"x", .int 1)]], [] is ⟨some false, some true, none⟩
@@ -478,10 +502,54 @@ judged r#"{"domains":{"x":"integer"},"where":true,"ask":"prove","claim":["gt",["
 judged r#"{"domains":{"x":"integer"},"where":true,"ask":"prove","claim":["le",["div",1,["var","x"]],1]}"#
   some [(w!"x", .int 1)], some (), [] is ⟨some true, some false, some false⟩
 
+/-! ### Names that are searched in the other way -/
+
+/-- The search takes these ranges as integers with two conditions. -/
+noncomputable def widened : Tools := ⟨[], [], [
+  fields% r#"{"d":{"range":[0,1000000000000]}}"#, fields% r#"{"d":{"range":[2,1000000000000]}}"#,
+  fields% r#"{"d":{"range":[5,1000000000000]}}"#, fields% r#"{"d":{"range":[["div",1,0],3]}}"#,
+  fields% r#"{"d":{"range":[["var","e"],1000000000000]}}"#,
+  fields% r#"{"e":{"range":[["div",-3,2],1000000000000]}}"#,
+  fields% r#"{"s":[["add",["var","x"],["var","x"]]]}"#]⟩
+/-- `ranged q a is verdict`: the verdict about the answer `a`. -/
+macro "ranged " q:str a:term " is " x:term : command =>
+  `(example : check widened [] (question% $q) none (some $a) [] = some $x := by decide +kernel)
+
+-- Other conditions cut a range before the search goes through it, here from 0 to 10^12.
+ranged r#"{"domains":{"d":{"range":[0,1000000000000]}},"where":["eq",["mul",["var","d"],["var","d"]],144],"ask":"all"}"#
+  [[(w!"d", .int 12)]] is ⟨some false, some true, some true⟩
+ranged r#"{"domains":{"d":{"range":[5,1000000000000]}},"where":["lt",["var","d"],3],"ask":"count"}"#
+  (some 0) is ⟨some true, some true, some true⟩
+ranged r#"{"domains":{"d":{"range":[2,1000000000000]}},"where":["eq",["mod",143,["var","d"]],0],"ask":"min","cost":["var","d"]}"#
+  [(w!"d", .int 11)] is ⟨some false, some true, some true⟩
+-- The ends count, also if they depend on another name or are no integers.
+ranged r#"{"domains":{"d":{"range":[["var","e"],1000000000000]},"e":{"range":[["div",-3,2],1000000000000]}},"where":["le",["add",["var","d"],["var","e"]],1],"ask":"count"}"#
+  (some 6) is ⟨some false, some true, some true⟩
+ranged r#"{"domains":{"d":{"range":[["div",1,0],3]}},"where":true,"ask":"count"}"#
+  (some 0) is ⟨some true, some true, some true⟩
+ranged r#"{"domains":{"n":[1,4,5]},"where":["eq",["count",{"d":{"range":[0,1000000000000]}},["eq",["mul",["var","d"],["var","d"]],["var","n"]]],1],"ask":"count"}"#
+  (some 2) is ⟨some false, some true, some true⟩
+-- If no condition cuts a wide range, nothing is settled. Then the search has to go through it.
+ranged r#"{"domains":{"d":{"range":[2,1000000000000]}},"where":["eq",["mod",17568539,["mul",["var","d"],67]],0],"ask":"classify"}"#
+  .empty is ⟨none, some true, none⟩
+-- Only a name with the same domain is searched in the other way. This range is short.
+ranged r#"{"domains":{"n":[1,4,5]},"where":["and",["eq",["count",{"d":{"range":[0,1000000000000]}},["eq",["mul",["var","d"],["var","d"]],["var","n"]]],1],["exists",{"d":{"range":[1,9]}},["eq",["mod",["mul",["var","d"],["var","d"]],7],2]]],"ask":"count"}"#
+  (some 2) is ⟨some false, some true, some true⟩
+-- An expression gives limits to the names in it. In the other way, it waits for them.
+judged r#"{"domains":{"s":[["add",["var","x"],["var","x"]]],"x":"integer"},"where":["le",["abs",["var","s"]],5],"ask":"count"}"#
+  none, some (some 5), [] is ⟨some false, some true, some true⟩
+ranged r#"{"domains":{"s":[["add",["var","x"],["var","x"]]],"x":"integer"},"where":["le",["abs",["var","s"]],5],"ask":"count"}"#
+  (some 5) is ⟨none, some true, none⟩
+ranged r#"{"domains":{"s":[["add",["var","x"],["var","x"]]],"x":"integer"},"where":["and",["le",["abs",["var","x"]],9],["le",["abs",["var","s"]],5]],"ask":"count"}"#
+  (some 5) is ⟨some false, some true, some true⟩
+-- A power with a known exponent is a polynomial, also for the exponents 0 and 1.
+judged r#"{"domains":{"x":"rational"},"where":["eq",["mul",["pow",["var","x"],1],["var","x"]],["mul",2,["var","x"],["pow",["var","x"],0]]],"ask":"count"}"#
+  none, some (some 2), [] is ⟨some false, some true, some true⟩
+
 /-! ### Families that cannot read their arguments -/
 
 -- A ring cannot have -1 beads. This is no empty domain and no missing value: nothing is settled.
-noncomputable def rings : Tools := ⟨[Solver.symmetry], []⟩
+noncomputable def rings : Tools := ⟨[Solver.symmetry], [], []⟩
 macro "rings " domains:str rule:str n:term " is " x:term : command => do
   let q := Lean.Syntax.mkStrLit
     s!"\{\"domains\":{domains.getString},\"where\":{rule.getString},\"ask\":\"count\"}"
@@ -494,6 +562,13 @@ rings r#"{"k":{"range":[-1,3]}}"# r#"["gt",["symmetry",["necklaces",["var","k"],
 -- A question can leave out such a row by its own condition, in any place.
 rings r#"{"k":{"range":[-1,3]},"x":{"from":["symmetry",["necklaces",["var","k"],2]]}}"#
   r#"["and",["ge",["var","x"],0],["ne",["var","k"],-1]]"# 4 is ⟨some false, some true, some true⟩
+-- The order of the names does not matter. A name without settled values waits for the others.
+rings r#"{"k":{"range":[-1,3]},"x":{"from":["symmetry",["necklaces",["var","k"],2]]},"z":[["var","k"]]}"#
+  r#"["ge",["var","z"],0]"# 4 is ⟨some false, some true, some true⟩
+rings r#"{"k":{"range":[-1,3]},"x":{"from":["symmetry",["necklaces",["var","k"],2]]},"z":"integer"}"#
+  r#"["eq",["mul",["var","z"],["var","z"]],["var","k"]]"# 3 is ⟨some false, some true, some true⟩
+rings r#"{"k":{"range":[-1,3]},"x":{"from":["symmetry",["necklaces",["var","k"],2]]},"z":[["var","k"]]}"#
+  r#"["le",["var","z"],0]"# 1 is ⟨none, some true, none⟩
 rings r#"{"k":{"range":[-1,3]}}"#
   r#"["and",["gt",["symmetry",["necklaces",["var","k"],2]],2],["ge",["var","k"],0]]"#
   2 is ⟨some false, some true, some true⟩
@@ -518,7 +593,7 @@ example : legible (codes "Let $x\u00a0range over 1..3.") = false := by decide +k
 -- Both texts of a certificate ask the same question. Other texts are refused.
 noncomputable def squares : Statement :=
   question% "{\"domains\":{\"q\":\"rational\"},\"where\":[\"eq\",[\"mul\",[\"var\",\"q\"],[\"var\",\"q\"]],[\"div\",4,9]],\"ask\":\"one\"}"
-theorem squares_known : known ⟨[], []⟩ [] squares = true := by decide +kernel
+theorem squares_known : known ⟨[], [], []⟩ [] squares = true := by decide +kernel
 example : Posed
     "{\"domains\":{\"q\":\"rational\"},\"where\":[\"eq\",[\"mul\",[\"var\",\"q\"],[\"var\",\"q\"]],[\"div\",4,9]],\"ask\":\"one\"}"
     "Choose a value for each name. A name takes each value once and leaves out what has no value. An expression has no value if a part that it needs has none. One part can decide \"and\", \"or\" or \"implies\". Then the other parts need no value. A condition without a value does not hold.\nA division by 0 has no value.\nLet $q range over the rational numbers.\nRequire (($q * $q) = (4 / 9)).\nFind one solution."
@@ -534,8 +609,8 @@ example : Posed
 noncomputable def forged : Solver := ⟨⟨w!"divisors", fun _ => none⟩, fun _ => none, rfl⟩
 noncomputable def Fake.divisors : Solver := forged
 noncomputable def one : Statement := question% "{\"domains\":{\"q\":[1]},\"where\":true,\"ask\":\"one\"}"
-theorem forged_known : known ⟨[forged], []⟩ [] one = true := by decide +kernel
-theorem fake_known : known ⟨[Fake.divisors], []⟩ [] one = true := by decide +kernel
+theorem forged_known : known ⟨[forged], [], []⟩ [] one = true := by decide +kernel
+theorem fake_known : known ⟨[Fake.divisors], [], []⟩ [] one = true := by decide +kernel
 /-- error: forged is no family of the library -/
 #guard_msgs (substring := true) in
 example : Posed "{\"domains\":{\"q\":[1]},\"where\":true,\"ask\":\"one\"}"

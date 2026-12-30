@@ -44,7 +44,8 @@ pub(crate) fn stated(p: &V, text: &str) -> String {
 }
 
 /// Write the question into the model. The library lists only the families that
-/// it uses and the answers that it needs. The samples show that both can be read.
+/// it uses, the answers that it needs and the names that are turned. The samples
+/// show that families and answers can be read.
 pub(crate) fn define(p: &V, b: &mut V, m: &mut Model, only: Judgment) -> Result<()> {
     let q = m.general.as_ref().context("expected a general question")?;
     let answers = q.open.iter().any(|(e, _)| given::asked(e).is_some());
@@ -52,13 +53,23 @@ pub(crate) fn define(p: &V, b: &mut V, m: &mut Model, only: Judgment) -> Result<
         answers || !has(b, "given"),
         "this question needs no answers"
     );
-    if has(b, "given") {
-        q.given.submit(&b["given"])?;
-    }
+    let given = b.get("given").cloned();
+    let submit = |q: &Question| match &given {
+        Some(given) => q.given.submit(given),
+        None => Ok(()),
+    };
+    submit(q)?;
+    let samples = search::samples(p, q)?;
     // The facts for a missing coverage are among those that Lean needs.
     if matches!(only, Judgment::All | Judgment::Coverage) && !has(b, "coverage") {
         b["coverage"] = generate::support(p, m)?;
     }
+    let q = if only == Judgment::Fidelity {
+        q
+    } else {
+        q.chosen(p)
+    };
+    submit(q)?;
     if answers && only != Judgment::Fidelity {
         search::explore(p, q, b)?;
     }
@@ -77,17 +88,22 @@ pub(crate) fn define(p: &V, b: &mut V, m: &mut Model, only: Judgment) -> Result<
         }
         _ => (),
     }
-    let samples = search::samples(p, q)?;
     let families: Vec<_> = q
         .families
         .iter()
         .map(|w| format!("General.Solver.{w}"))
         .collect();
+    let turned = q.turned.iter().map(|(name, domain)| {
+        let text = format!("{{{}:{domain}}}", j!(name));
+        format!("fields% {}", reference::literal(&text))
+    });
+    let turned: Vec<_> = turned.collect();
     m.defs = format!(
-        "{code}set_option maxRecDepth 32768\nset_option maxHeartbeats 1500000\ndef question : Statement := question% {}\nnoncomputable def library : General.Tools := ⟨[{}], [{}]⟩\ndef samples : List General.Env := [{}]\ntheorem known : General.known library samples question = true := by decide +kernel\nnoncomputable def reference := General.sense known\nnoncomputable def compiled := reference\n",
+        "{code}set_option maxRecDepth 32768\nset_option maxHeartbeats 1500000\ndef question : Statement := question% {}\nnoncomputable def library : General.Tools := ⟨[{}], [{}], [{}]⟩\ndef samples : List General.Env := [{}]\ntheorem known : General.known library samples question = true := by decide +kernel\nnoncomputable def reference := General.sense known\nnoncomputable def compiled := reference\n",
         reference::literal(&p.to_string()),
         families.join(", "),
         facts.join(", "),
+        turned.join(", "),
         samples.join(", ")
     );
     Ok(())

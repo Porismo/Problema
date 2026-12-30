@@ -1,5 +1,6 @@
 import Problema.Interval
 import Problema.Depends
+import Problema.PolynomialRoot
 /-!
 What a condition on numbers says about the names in it, before they have values. A `Number` is an
 expression: an interval for its value, what follows for the names if the value is in an interval,
@@ -86,15 +87,33 @@ noncomputable def least (X : Box) (ns : List Nat) : Form ns → End :=
       if% ends.positive then ends else ends.both ((square ns least c d e).rec none least)
     | _ => ends
 
+/-- The numbers, if each interval has only one. -/
+noncomputable def exact (p : List Interval) : Option (List Rat) :=
+  p.rec (some []) fun I _ rest => I.pointed.rec none fun a => a.force fun a =>
+    rest.rec none fun cs => some (a.value :: cs)
+
+/-- The rational roots of a polynomial in one name, if its coefficients are exact and not all 0. The
+first and the last one must not be large: their divisors are found by trying all smaller numbers up
+to the square root. -/
+noncomputable def roots (p : List Interval) : Option (List Rat) :=
+  (exact p).rec none fun cs =>
+    let zs := PolynomialRoot.clearDen cs
+    if% PolynomialRoot.allZero cs then none else
+    if% Nat.ble (PolynomialRoot.low zs + PolynomialRoot.low zs.reverse) 2147483648 then
+      some (PolynomialRoot.compute .rational cs)
+    else none
+
 end Form
 
 /-! ### Conditions -/
 
 /-- What follows from a condition. `use` makes a box smaller; there is none if the condition is
-impossible in the box. `clash` is a stronger test for that. -/
+impossible in the box. `clash` is a stronger test for that. `roots` has all numbers that a name can
+be if the condition is true, if it finds them. -/
 structure Claim where
   use : Box → Option Box
-  clash : Box → Bool
+  clash : Box → Bool := fun _ => false
+  roots : Box → Nat → Option (List Rat) := fun _ _ => none
 
 /-! ### Numbers -/
 
@@ -160,7 +179,7 @@ noncomputable def raise (even : Bool) (n : Nat) (A : Number) : Number where
     else if% (if% I.high.nonneg then true else T.high.nonneg) then
       (roots n I.whole T.neg).rec none fun R => A.narrow R.neg X
     else some X
-  form ns X := if% (if% Nat.blt 1 n then Nat.ble n 8 else false) then
+  form ns X := if% (if% Nat.blt (if% even then 1 else 0) n then Nat.ble n 8 else false) then
       (A.form ns X).rec none fun p => some (p.pow ns n)
     else (A.image X).rec none fun I => some (.constant (I.power even n) ns)
 
@@ -210,14 +229,13 @@ noncomputable def union (A B : Number) : Number :=
     narrow := fun T X => Box.hull (A.narrow T X) (B.narrow T X)
     form := flat image }
 
-/-- `a - b` as a polynomial in the names of the box. -/
-noncomputable def difference (A B : Number) (X : Box) : Option (Form (X.map Prod.fst)) :=
-  let ns := X.map Prod.fst
+/-- `a - b` as a polynomial in these names. -/
+noncomputable def difference (A B : Number) (ns : List Nat) (X : Box) : Option (Form ns) :=
   (A.form ns X).rec none fun p => (B.form ns X).rec none fun q => some (p.add ns (q.neg ns))
 
 /-- `a - b` is above 0, or at least 0 if `strict` is true. -/
 noncomputable def above (strict : Bool) (A B : Number) (X : Box) : Bool :=
-  (difference A B X).rec true fun D =>
+  (difference A B (X.map Prod.fst) X).rec true fun D =>
     if% strict then (D.least X _).nonneg else (D.least X _).positive
 
 end Number
@@ -225,23 +243,26 @@ end Number
 namespace Claim
 
 /-- Nothing follows. -/
-def any : Claim := ⟨some, fun _ => false⟩
+def any : Claim := { use := some }
 
 /-- This is impossible. -/
-def never : Claim := ⟨fun _ => none, fun _ => true⟩
+def never : Claim := ⟨fun _ => none, fun _ => true, fun _ _ => some []⟩
 
 noncomputable def and (a b : Claim) : Claim where
   use X := (a.use X).rec none b.use
   clash X := if% a.clash X then true else b.clash X
+  roots X n := (a.roots X n).rec (b.roots X n) some
 
 noncomputable def or (a b : Claim) : Claim where
   use X := Box.hull (a.use X) (b.use X)
   clash X := if% a.clash X then b.clash X else false
+  roots X n := (a.roots X n).rec none fun u => (b.roots X n).rec none fun w => some (u ++ w)
 
 /-- `a`, if the box passes a test. -/
 noncomputable def provided (test : Box → Bool) (a : Claim) : Claim where
   use X := if% test X then a.use X else some X
   clash X := if% test X then a.clash X else false
+  roots X n := if% test X then a.roots X n else none
 
 /-- `a ≤ b`, or `a < b` if `strict` is true. -/
 noncomputable def less (strict : Bool) (A B : Number) : Claim where
@@ -259,6 +280,7 @@ noncomputable def same (A B : Number) : Claim where
   use X := (A.image X).rec none fun I => (B.image X).rec none fun J =>
     (A.narrow J X).rec none fun X => B.narrow I X
   clash X := if% Number.above false A B X then true else Number.above false B A X
+  roots X n := (A.difference B [n] X).rec none Form.roots
 
 /-- The number `a` in `I` differs from the only number in `J`. -/
 noncomputable def beside (A : Number) (I J : Interval) (X : Box) : Option Box :=
@@ -272,7 +294,6 @@ noncomputable def beside (A : Number) (I J : Interval) (X : Box) : Option Box :=
 noncomputable def differ (A B : Number) : Claim where
   use X := (A.image X).rec none fun I => (B.image X).rec none fun J =>
     (beside A I J X).rec none fun X => beside B J I X
-  clash _ := false
 
 noncomputable def zero (A : Number) : Claim := same A (.constant .zero)
 
@@ -510,13 +531,47 @@ theorem least_below {X : Box} (hX : X.Holds y) : (ns : List Nat) → Lower y ns 
     · exact either_low ends (best fun S k => square_le low h k)
     · exact ends
 
+theorem exact_has {x : Rat} : {p : List Interval} → {q : Rat} → {cs : List Rat} →
+    Series Interval.Has x p q → exact p = some cs → q = PolynomialRoot.eval x cs
+  | [], _, _, h, e => by cases e; exact h
+  | I :: p, _, cs, ⟨a, b, ha, hb, rfl⟩, e => by
+    change I.pointed.rec none (fun a => a.force fun a =>
+      (exact p).rec none fun cs => some (a.value :: cs)) = some cs at e
+    cases e1 : I.pointed with
+    | none => rw [e1] at e; nomatch e
+    | some c =>
+      rw [e1] at e
+      dsimp only at e
+      rw [Num.force_eq] at e
+      cases e2 : exact p with
+      | none => rw [e2] at e; nomatch e
+      | some cs =>
+        rw [e2] at e
+        cases e
+        rw [PolynomialRoot.eval, ← exact_has hb e2, ← ha.pointed e1]
+
+theorem roots_has {n : Nat} {p : Form [n]} {qs : List Rat} (h : Has y [n] p 0)
+    (e : roots p = some qs) : number y n ∈ qs := by
+  unfold roots at e
+  cases e1 : exact p with
+  | none => rw [e1] at e; nomatch e
+  | some cs =>
+    rw [e1] at e
+    dsimp only at e
+    generalize Nat.ble _ 2147483648 = small at e
+    cases e2 : PolynomialRoot.allZero cs <;> rw [e2] at e <;> cases small <;> cases e
+    rw [← PolynomialRoot.computed]
+    exact (PolynomialRoot.roots_iff _ cs _).mpr ⟨e2, rfl, (exact_has h e1).symm⟩
+
 end Form
 
 /-! ### What holds for a row -/
 
-/-- The claim is right for the row: it keeps every box in which the row is. -/
+/-- The claim is right for the row: it keeps every box in which the row is, and the value of a name
+is one of its roots. -/
 def Claim.Holds (c : Claim) (y : Env) : Prop :=
-  ∀ X : Box, X.Holds y → (∃ Z, c.use X = some Z ∧ Z.Holds y) ∧ c.clash X = false
+  ∀ X : Box, X.Holds y → (∃ Z, c.use X = some Z ∧ Z.Holds y) ∧ c.clash X = false ∧
+    ∀ n qs, c.roots X n = some qs → number y n ∈ qs
 
 /-- What is known about a number is right for `q`. -/
 structure Number.Holds (N : Number) (y : Env) (q : Rat) : Prop where
@@ -662,13 +717,14 @@ theorem abs_pow_form {n : Nat} (e : n = 1 ∨ n % 2 = 0) (m : 1 < n) : a.abs ^ n
   abs_pow_even a (e.resolve_left (Nat.ne_of_gt m))
 
 theorem raise_form {even : Bool} {n : Nat} {r : Rat} (h : A.Holds y a)
-    (flat : ∀ I : Interval, I.Has a → (I.power even n).Has r) (same : 1 < n → r = a ^ n)
+    (flat : ∀ I : Interval, I.Has a → (I.power even n).Has r)
+    (same : (if% even then 1 else 0) < n → r = a ^ n)
     (ns : List Nat) (X : Box) (hX : X.Holds y) :
     ∃ p, (raise even n A).form ns X = some p ∧ Form.Has y ns p r := by
   obtain ⟨p, e, hp⟩ := h.form ns X hX
   obtain ⟨I, e', hI⟩ := h.image X hX
   dsimp only [raise]
-  cases k : (if% Nat.blt 1 n then Nat.ble n 8 else false)
+  cases k : (if% Nat.blt (if% even then 1 else 0) n then Nat.ble n 8 else false)
   · dsimp only
     rw [e']
     exact ⟨_, rfl, Form.constant_has (flat I hI) ns⟩
@@ -899,14 +955,29 @@ theorem union_holds (h : A.Holds y a ∨ B.Holds y a) : (A.union B).Holds y a :=
   exact ⟨image, fun T X hT hX => Box.hull_holds (h.imp (fun h => h.narrow T X hT hX)
     fun h => h.narrow T X hT hX), flat_has image⟩
 
+theorem difference_holds (h : A.Holds y a) (k : B.Holds y b) (ns : List Nat) (X : Box)
+    (hX : X.Holds y) : ∃ p, difference A B ns X = some p ∧ Form.Has y ns p (a + -b) := by
+  obtain ⟨p, e, hp⟩ := h.form ns X hX
+  obtain ⟨q, e', hq⟩ := k.form ns X hX
+  dsimp only [difference]
+  rw [e, e']
+  exact ⟨_, rfl, Form.add_has _ hp (Form.neg_has _ hq)⟩
+
+/-- If two numbers are equal, a name has one of the roots of their difference. -/
+theorem roots_hold (h : A.Holds y a) (k : B.Holds y a) (X : Box) (hX : X.Holds y) (n : Nat)
+    (qs : List Rat) (e : (difference A B [n] X).rec none Form.roots = some qs) :
+    number y n ∈ qs := by
+  obtain ⟨p, e', hp⟩ := difference_holds h k [n] X hX
+  rw [e'] at e
+  exact Form.roots_has (Rat.add_neg_cancel a ▸ hp) e
+
 /-- `a - b` is not found to be above 0 in a row where `a` is at most `b`. -/
 theorem above_false {strict : Bool} (h : A.Holds y a) (k : B.Holds y b) (le : a ≤ b)
     (lt : strict = true → a < b) (X : Box) (hX : X.Holds y) : above strict A B X = false := by
-  obtain ⟨p, e, hp⟩ := h.form (X.map Prod.fst) X hX
-  obtain ⟨q, e', hq⟩ := k.form (X.map Prod.fst) X hX
-  have low := Form.least_below hX _ _ _ (Form.add_has _ hp (Form.neg_has _ hq))
-  dsimp only [above, difference]
-  rw [e, e']
+  obtain ⟨p, e, hp⟩ := difference_holds h k (X.map Prod.fst) X hX
+  have low := Form.least_below hX _ _ _ hp
+  dsimp only [above]
+  rw [e]
   cases strict <;> refine Bool.eq_false_iff.mpr fun z => ?_
   · exact Rat.not_lt.mpr le (by have := low.positive z; grind)
   · exact Rat.not_le.mpr (lt rfl) (by have := low.nonneg z; grind)
@@ -916,37 +987,54 @@ end Number
 /-! ### Claims -/
 
 namespace Claim
-variable {A B : Number} {c d : Claim} {y : Env} {a b : Rat}
+variable {A B : Number} {c d : Claim} {X : Box} {y : Env} {a b : Rat}
 
-theorem any_holds : any.Holds y := fun X hX => ⟨⟨X, rfl, hX⟩, rfl⟩
+theorem any_holds : any.Holds y := fun X hX => ⟨⟨X, rfl, hX⟩, rfl, nofun⟩
 
 theorem Holds.and (h : c.Holds y) (k : d.Holds y) : (c.and d).Holds y := fun X hX => by
-  obtain ⟨⟨Z, e, hZ⟩, h2⟩ := h X hX
+  obtain ⟨⟨Z, e, hZ⟩, h2, h3⟩ := h X hX
   dsimp only [Claim.and]
   rw [e, h2]
-  exact ⟨(k Z hZ).1, (k X hX).2⟩
+  refine ⟨(k Z hZ).1, (k X hX).2.1, fun n => ?_⟩
+  cases e : c.roots X n with
+  | none => exact (k X hX).2.2 n
+  | some u => exact fun _ e' => Option.some.inj e' ▸ h3 n u e
+
+theorem or_roots (h : (∀ n qs, c.roots X n = some qs → number y n ∈ qs) ∨
+    ∀ n qs, d.roots X n = some qs → number y n ∈ qs) (n : Nat) (qs : List Rat)
+    (e : (c.or d).roots X n = some qs) : number y n ∈ qs := by
+  dsimp only [Claim.or] at e
+  cases e1 : c.roots X n with
+  | none => rw [e1] at e; nomatch e
+  | some u =>
+    cases e2 : d.roots X n with
+    | none => rw [e1, e2] at e; nomatch e
+    | some w =>
+      rw [e1, e2] at e
+      cases e
+      exact List.mem_append.mpr (h.imp (fun h => h n u e1) fun h => h n w e2)
 
 theorem Holds.or_left (h : c.Holds y) (d : Claim) : (c.or d).Holds y := fun X hX => by
+  refine ⟨Box.hull_holds (.inl (h X hX).1), ?_, or_roots (.inl (h X hX).2.2)⟩
   dsimp only [Claim.or]
-  rw [(h X hX).2]
-  exact ⟨Box.hull_holds (.inl (h X hX).1), rfl⟩
+  rw [(h X hX).2.1]
 
 theorem Holds.or_right (h : d.Holds y) (c : Claim) : (c.or d).Holds y := fun X hX => by
+  refine ⟨Box.hull_holds (.inr (h X hX).1), ?_, or_roots (.inr (h X hX).2.2)⟩
   dsimp only [Claim.or]
-  rw [(h X hX).2]
-  refine ⟨Box.hull_holds (.inr (h X hX).1), ?_⟩
+  rw [(h X hX).2.1]
   cases c.clash X <;> rfl
 
 theorem Holds.provided {test : Box → Bool} (h : ∀ X, X.Holds y → test X = true → c.Holds y) :
     (provided test c).Holds y := fun X hX => by
   dsimp only [Claim.provided]
   cases e : test X
-  · exact ⟨⟨X, rfl, hX⟩, rfl⟩
+  · exact ⟨⟨X, rfl, hX⟩, rfl, nofun⟩
   · exact h X hX e X hX
 
 theorem less_holds {strict : Bool} (h : A.Holds y a) (k : B.Holds y b) (le : a ≤ b)
     (lt : strict = true → a < b) : (less strict A B).Holds y := fun X hX => by
-  refine ⟨?_, Number.above_false h k le lt X hX⟩
+  refine ⟨?_, Number.above_false h k le lt X hX, nofun⟩
   obtain ⟨I, e, hI⟩ := h.image X hX
   obtain ⟨J, e', hJ⟩ := k.image X hX
   have below {l m : End} (hl : l.Below b) (hm : m.Below (-a)) :
@@ -985,7 +1073,7 @@ theorem same_holds (h : A.Holds y a) (k : B.Holds y a) : (same A B).Holds y := f
   obtain ⟨Z, e, hZ⟩ := h.narrow J X hJ hX
   dsimp only
   rw [e]
-  exact ⟨k.narrow I Z hI hZ, rfl⟩
+  exact ⟨k.narrow I Z hI hZ, rfl, Number.roots_hold h k X hX⟩
 
 theorem beside_holds (h : A.Holds y a) {I J : Interval} (hI : I.Has a) (hJ : J.Has b) (ne : a ≠ b)
     (X : Box) (hX : X.Holds y) : ∃ Z, beside A I J X = some Z ∧ Z.Holds y := by
@@ -1041,7 +1129,7 @@ theorem differ_holds (h : A.Holds y a) (k : B.Holds y b) (ne : a ≠ b) : (diffe
     obtain ⟨Z, e, hZ⟩ := beside_holds h hI hJ ne X hX
     dsimp only
     rw [e]
-    exact ⟨beside_holds k hJ hI ne.symm Z hZ, rfl⟩
+    exact ⟨beside_holds k hJ hI ne.symm Z hZ, rfl, nofun⟩
 
 theorem zero_holds (h : A.Holds y 0) : (zero A).Holds y :=
   same_holds h (Number.constant_holds .zero)

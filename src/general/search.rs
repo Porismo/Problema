@@ -5,6 +5,7 @@ use super::limit::{Limit, Limits};
 use super::*;
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::ops::ControlFlow::{self, Break, Continue};
 use std::rc::Rc;
 
 /// The work of one question, counted in values and expressions. Lean and
@@ -16,6 +17,8 @@ const TRIAL: usize = 1 << 18;
 pub(super) const TRIALS: usize = 1 << 21;
 /// The work of an ordinary family.
 const FAMILY: usize = 1 << 6;
+/// The work of a search after which another way to search is worth a try.
+const MUCH: usize = 1 << 12;
 
 /// The values of the names that have one, by their places.
 type Row = Vec<Option<Atom>>;
@@ -55,6 +58,8 @@ pub(super) struct Clause<'a> {
 #[derive(Clone, Copy)]
 enum Test<'a> {
     True(&'a Expr),
+    /// The value of a name is in its range.
+    Within(&'a Item),
     /// The expression is not true.
     Other(&'a Expr),
     /// A cost is less than the given one, if the second part is true, or greater.
@@ -62,6 +67,14 @@ enum Test<'a> {
 }
 
 impl<'a> Clause<'a> {
+    fn within(item: &'a Item) -> Self {
+        Self {
+            places: item.needs | 1 << item.place,
+            test: Test::Within(item),
+            asks: item.values.asks(),
+        }
+    }
+
     fn other(e: &'a Expr) -> Self {
         Self {
             places: e.places(),
@@ -132,6 +145,8 @@ pub(super) struct Search<'a> {
     given: &'a given::Given,
     work: Meter,
     results: RefCell<HashMap<String, Settled<Vec<Atom>>>>,
+    /// The ranges in which the work ran out, first the one inside all others.
+    long: RefCell<Vec<Key>>,
 }
 
 /// The work of a family. Lean calculates the results again each time.
@@ -287,12 +302,18 @@ impl<'a> Search<'a> {
             given,
             work: Meter::new(work),
             results: RefCell::default(),
+            long: RefCell::default(),
         }
     }
 
     fn spend(&self, n: usize) -> Result<()> {
+        let enough = self.work.spend(n);
         ensure!(
-            self.work.spend(n),
+            enough || !self.work.divisors.get(),
+            "the search for rational values is too long. Use an equation with smaller coefficients, or fewer values of the other names"
+        );
+        ensure!(
+            enough,
             "the search is too long. Give the names fewer values or add a condition that fails early"
         );
         Ok(())
@@ -465,6 +486,10 @@ impl<'a> Search<'a> {
     fn holds(&self, clause: &Clause, row: &mut Row) -> Settled<bool> {
         match clause.test {
             Test::True(e) => self.truth(e, row),
+            Test::Within(item) => {
+                let values = self.values(&item.values, row)?;
+                Ok(row[item.place].as_ref().is_some_and(|v| values.has(v)))
+            }
             Test::Other(e) => Ok(!self.truth(e, row)?),
             Test::Better(cost, least, than) => Ok(self.cost(cost, row)?.is_some_and(|w| {
                 if least {
@@ -609,7 +634,8 @@ impl<'a> Search<'a> {
             test: Test::True(&p.test),
             asks: p.asks,
         });
-        let all: Vec<_> = parts.chain(more.iter().copied()).collect();
+        let wide = plan.items.iter().filter(|i| i.wide()).map(Clause::within);
+        let all: Vec<_> = wide.chain(parts).chain(more.iter().copied()).collect();
         let mut region = Region::default();
         if !plan.direct {
             let start = |i: &&Item| Some((i.place, i.values.start()?));
@@ -648,22 +674,28 @@ impl<'a> Search<'a> {
         }
     }
 
-    /// Give the next name its values. The first one with a list comes first,
-    /// then one that the conditions limit, like `Bounds.seek`.
+    /// Give the next name its values. The first one with a list that is settled
+    /// comes first, then one that the conditions limit, like `Bounds.seek`.
     fn seek(&self, scan: Scan, rest: &Rest, row: &mut Row, visit: &mut Visit) -> Settled<bool> {
         let items = &rest.items;
         if items.is_empty() {
             return visit(self, row, None);
         }
         let waiting = places(items);
-        let listed = |i: &&&Item| i.values.listed() && i.needs & waiting == 0;
-        let mut missing = None;
-        let (place, values, region) = if let Some(item) = items.iter().find(listed) {
+        let known = |i: &&&Item| i.listed() && i.needs & waiting == 0;
+        let (mut listed, mut unsettled, mut missing) = (None, None, None);
+        for item in items.iter().filter(known) {
             match self.values(&item.values, row) {
-                Ok(values) => (item.place, values, rest.region.clone()),
-                Err(Stop::Open(why)) => return visit(self, row, Some(why)),
+                Ok(values) => {
+                    listed = Some((item.place, values));
+                    break;
+                }
+                Err(Stop::Open(why)) => _ = unsettled.get_or_insert(why),
                 Err(e) => return Err(e),
             }
+        }
+        let (place, values, region) = if let Some((place, values)) = listed {
+            (place, values, rest.region.clone())
         } else {
             match self.limit(rest, row)? {
                 Limit::Never => return Ok(false),
@@ -672,20 +704,26 @@ impl<'a> Search<'a> {
                     (place, List::All(values), region)
                 }
                 Limit::Open(region) => {
-                    let endless = items.iter().filter(|i| !i.values.listed());
+                    let endless = items.iter().filter(|i| !i.listed());
                     let endless: Vec<_> = endless.copied().collect();
-                    let why = unlimited(scan.plan, &endless, &region);
-                    let Some(trial) = scan.trial else {
+                    let (why, trial) = match unsettled {
+                        // Values of the other names do not change this.
+                        Some(why) => (why, None),
+                        None => (unlimited(scan.plan, &endless, &region), scan.trial),
+                    };
+                    let Some(trial) = trial else {
                         return visit(self, row, Some(why));
                     };
                     missing = Some(why);
                     let place = endless[0].place;
-                    let whole = matches!(endless[0].values, Values::Integers);
+                    let whole = !matches!(endless[0].values, Values::Rationals);
                     let values = trial.list(whole, &region.find(place));
                     (place, List::All(values), region)
                 }
             }
         };
+        let range = items.iter().find(|i| i.place == place);
+        let range = range.filter(|_| matches!(values, List::Range(..)));
         let others = items.iter().filter(|i| i.place != place);
         let items: Vec<_> = others.copied().collect();
         let (now, mut clauses) = ready(&items, &rest.clauses);
@@ -699,13 +737,19 @@ impl<'a> Search<'a> {
             clauses,
             region: Region(intervals.collect()),
         };
+        let failed = |stop: &Stop| {
+            if let Some(item) = range.filter(|_| matches!(stop, Stop::Fail(_))) {
+                self.long.borrow_mut().push(item.key.clone());
+            }
+        };
         for v in values.each(self) {
             if missing.is_some() {
                 // A candidate can take no work of its own.
                 self.spend(1)?;
             }
-            row[place] = Some(v?);
-            let end = self.after(scan, &now, &rest, row, visit)?;
+            row[place] = Some(v.inspect_err(failed)?);
+            let end = self.after(scan, &now, &rest, row, visit);
+            let end = end.inspect_err(failed)?;
             row[place] = None;
             if end {
                 return Ok(true);
@@ -721,17 +765,24 @@ impl<'a> Search<'a> {
     fn limit(&self, rest: &Rest, row: &mut Row) -> Settled<Limit> {
         let items = &rest.items;
         let numbers = items.iter().filter(|i| i.values.start().is_some());
-        let gap = Gap {
+        let mut gap = Gap {
             waiting: places(items),
             numbers: numbers.fold(0, |out, i| out | 1 << i.place),
+            defined: vec![],
         };
+        // An expression can contain other names that stand for one.
+        let definitions = items.iter().filter_map(|i| Some((*i, i.definition()?)));
+        let mut definitions: Vec<_> = definitions.collect();
+        while !definitions.is_empty() {
+            let left = definitions.iter().fold(0, |out, (i, _)| out | 1 << i.place);
+            let ready = definitions.iter().position(|(i, _)| i.needs & left == 0);
+            let (item, e) = definitions.remove(ready.context("a circle of definitions")?);
+            let known = self.guess(e, &gap, row)?;
+            gap.defined.push((item.place, known));
+        }
         let mut claims = vec![];
-        for item in items {
-            if let Values::Range(a, b) = &item.values {
-                let name = Estimate::Number(Rc::new(Number::Name(item.place)), never());
-                let (a, b) = (self.guess(a, &gap, row)?, self.guess(b, &gap, row)?);
-                claims.push(and(at_most(&a, &name), at_most(&name, &b)));
-            }
+        for item in items.iter().filter(|i| i.listed()) {
+            claims.extend(self.within(item, &gap, row)?);
         }
         for clause in &rest.clauses {
             claims.push(self.claim(clause, &gap, row)?);
@@ -742,7 +793,7 @@ impl<'a> Search<'a> {
         };
         let limits = Limits {
             claims,
-            names: select(&|i| !i.values.listed()),
+            names: select(&|i| !i.listed()),
             integers: select(&|i| i.values.start().is_some_and(|start| start.whole)),
             work: &self.work,
         };
@@ -751,10 +802,21 @@ impl<'a> Search<'a> {
         Ok(limit)
     }
 
+    /// What the two ends of a range say about the name, like `Look.within`.
+    fn within(&self, item: &Item, gap: &Gap, row: &mut Row) -> Settled<Option<Rc<Claim>>> {
+        let Values::Range(a, b) = &item.values else {
+            return Ok(None);
+        };
+        let name = self.guess(&Expr::Name(item.place), gap, row)?;
+        let (a, b) = (self.guess(a, gap, row)?, self.guess(b, gap, row)?);
+        Ok(Some(and(at_most(&a, &name), at_most(&name, &b))))
+    }
+
     /// What follows from a condition while some names wait for a value.
     fn claim(&self, clause: &Clause, gap: &Gap, row: &mut Row) -> Settled<Rc<Claim>> {
         Ok(match clause.test {
             Test::True(e) => self.guess(e, gap, row)?.yes(),
+            Test::Within(item) => self.within(item, gap, row)?.unwrap_or_else(bounds::any),
             Test::Other(e) => self.guess(e, gap, row)?.other(),
             Test::Better(cost, least, than) => {
                 let first = self.guess(&cost[0], gap, row)?;
@@ -780,10 +842,13 @@ impl<'a> Search<'a> {
 
     /// What is known about an expression, like `General.run`.
     fn guess(&self, e: &Expr, gap: &Gap, row: &mut Row) -> Settled<Estimate> {
-        if let Expr::Name(i) = e
-            && gap.numbers & 1 << i != 0
-        {
-            return Ok(Estimate::Number(Rc::new(Number::Name(*i)), never()));
+        if let Expr::Name(i) = e {
+            if gap.numbers & 1 << i != 0 {
+                return Ok(Estimate::Number(Rc::new(Number::Name(*i)), never()));
+            }
+            if let Some((_, known)) = gap.defined.iter().find(|(n, _)| n == i) {
+                return Ok(known.clone());
+            }
         }
         if e.places() & gap.waiting == 0 {
             return match self.eval(e, row) {
@@ -814,10 +879,12 @@ impl<'a> Search<'a> {
     }
 }
 
-/// The names that wait for a value, and those of them that are numbers.
+/// The names that wait for a value, those of them that are numbers, and what is
+/// known about those that stand for an expression.
 struct Gap {
     waiting: Places,
     numbers: Places,
+    defined: Vec<(usize, Estimate)>,
 }
 
 fn places(items: &[&Item]) -> Places {
@@ -858,12 +925,16 @@ fn unlimited(plan: &Plan, items: &[&Item], region: &Region) -> String {
     }
     // Between two rational numbers there are always others.
     let names: Vec<_> = items.iter().filter(rational).map(name).collect();
-    match names.first() {
-        None => format!("there are too many values for {}", name(&items[0])),
-        Some(first) => format!(
-            "the search finds no list of values for the rational unknown {}. Add an equation that leaves one value, such as [\"eq\", [\"mul\", 2, [\"var\", {:?}]], 3]",
-            names.join(" or "),
-            &first[1..]
+    match &names[..] {
+        [] => format!("there are too many values for {}", name(&items[0])),
+        [x] => format!(
+            "the search finds no list of values for the rational number {x}. Add an equation between polynomials in {x} alone, with small coefficients and exponents up to 8"
+        ),
+        [x, y, ..] => format!(
+            "the search finds no list of values for the rational numbers {}. Add an equation between polynomials in one of them alone, with small coefficients and exponents up to 8. The domains can define the others, such as {:?}: [[\"sub\", 10, [\"var\", {:?}]]]",
+            names.join(", "),
+            &y[1..],
+            &x[1..]
         ),
     }
 }
@@ -946,7 +1017,7 @@ impl Question {
     ) -> Result<Option<String>> {
         let mut open = None;
         let mut row = vec![None; NAMES];
-        search.find(
+        let end = search.find(
             &self.plan,
             more,
             trial,
@@ -975,7 +1046,9 @@ impl Question {
                 });
                 Ok(all)
             },
-        )?;
+        );
+        self.long.borrow_mut().append(&mut search.long.borrow_mut());
+        end?;
         Ok(open)
     }
 
@@ -995,13 +1068,17 @@ impl Question {
     }
 
     /// Some of the solutions that meet the other conditions, too. There are no
-    /// more if these are less than `most`.
+    /// more if these are less than `most`. If the search finds no limits for some
+    /// names, it goes on with candidates for them, as long as trials are left.
     fn some(&self, p: &V, more: &[Clause], most: usize) -> Result<Vec<Row>> {
         let mut error = None;
         let known = self.given.mark();
         for size in [0, 2, 8, 32, 128, 512, 2048] {
-            let trial = (size > 0).then(|| Trial::new(p, size));
             let left = self.trials.get();
+            if size > 0 && (left == 0 || self.plan.direct) {
+                break;
+            }
+            let trial = (size > 0).then(|| Trial::new(p, size));
             let work = if size > 0 { TRIAL.min(left) } else { WORK };
             let search = self.search(work);
             let mut rows = vec![];
@@ -1029,9 +1106,6 @@ impl Question {
                 Err(e) => e,
             };
             error.get_or_insert(why);
-            if self.plan.direct {
-                break;
-            }
         }
         Err(error.context("the question is not settled")?)
     }
@@ -1047,6 +1121,9 @@ impl Question {
         let mut best: Option<Row> = None;
         // The best of all solutions, or of those with a small cost.
         for k in 0..64 {
+            if k > 0 && self.trials.get() == 0 {
+                break;
+            }
             let bound: Z = Z::one() << (k - 1).max(0);
             let bound = [Fraction::integer(if least { bound } else { -bound })];
             let small = [Clause::better(cost, least, &bound)];
@@ -1086,16 +1163,26 @@ impl Question {
             },
         };
         const STEPS: usize = 64;
+        // The next one has to be better by a jump. It grows until there is none,
+        // then it gets smaller each time.
+        let (mut jump, mut grows) = (Z::zero(), true);
         for _ in 0..STEPS {
-            let than = price(&row)?;
+            let mut than = price(&row)?;
+            if let Some(first) = than.first_mut() {
+                let jump = if least { -&jump } else { jump.clone() };
+                *first = first.plus(&Fraction::integer(jump));
+            }
             // Lean needs only the last search.
             self.given.back(known);
-            match self
-                .some(p, &[Clause::better(cost, least, &than)], 1)?
-                .pop()
-            {
-                Some(other) => row = other,
-                None => return Ok(Some(row)),
+            match self.some(p, &[Clause::better(cost, least, &than)], 1) {
+                Ok(mut rows) if !rows.is_empty() => {
+                    row = rows.remove(0);
+                    jump = if grows { jump * 16 + 15 } else { jump / 2 };
+                }
+                Ok(_) if jump.is_zero() => return Ok(Some(row)),
+                Ok(_) => (jump, grows) = (jump / 2, false),
+                Err(e) if jump.is_zero() => return Err(e),
+                Err(_) => (jump, grows) = (Z::zero(), false),
             }
         }
         let why = error.unwrap_or_else(|| anyhow::anyhow!("the search is too long"));
@@ -1137,15 +1224,194 @@ impl Question {
         let all = all.iter().map(|row| self.object(row)).collect();
         generate::issue(p, ask, first, other, rows.len(), all)
     }
+
+    /// A question has several ways to search. The first one takes the values of
+    /// each range one after another, and it looks into every expression that has
+    /// a name and is not large. The others look into large expressions too, or
+    /// turn some of the names (`Item`). That pays off if other conditions leave
+    /// few of the values of a range. An answer with little work ends the choice.
+    /// Candidates come last.
+    fn choose(&self, p: &V) -> (Result<V>, Option<Box<Question>>) {
+        self.long.take();
+        let mut found = answer(p, self, 0);
+        let work = self.work.get();
+        if found.as_ref().is_ok_and(|b| work <= MUCH || shown(b)) {
+            return (found, None);
+        }
+        let mut ways = Ways {
+            p,
+            first: self,
+            most: if found.is_ok() { work / 2 } else { usize::MAX },
+            tried: vec![Way {
+                turned: self.turned.clone(),
+                long: self.long.take(),
+                question: None,
+            }],
+        };
+        let all = |names: &Set<Key>| self.turned.union(names).cloned().collect::<Set<_>>();
+        let ranges = all(&self.ranges);
+        if found.is_ok() {
+            if let Break((b, q)) = ways.attempt(&ranges) {
+                return (Ok(b), Some(q));
+            }
+            return (found, None);
+        }
+        if let Break((b, q)) = ways.ranges(&ranges) {
+            return (Ok(b), Some(q));
+        }
+        // A calculation that settles everything does not look into expressions.
+        let direct = usize::from(self.plan.direct);
+        if !self.turned.is_disjoint(&self.definitions) {
+            // Look into the large expressions too.
+            for names in [&self.turned, &ranges].into_iter().skip(direct) {
+                let names = names.difference(&self.definitions).cloned().collect();
+                if let Break((b, q)) = ways.attempt(&names) {
+                    return (Ok(b), Some(q));
+                }
+            }
+        }
+        let some = ways.tried.len();
+        for names in [&self.turned, &ranges].into_iter().skip(direct) {
+            let names = names.union(&self.definitions).cloned().collect();
+            if let Break((b, q)) = ways.attempt(&names) {
+                return (Ok(b), Some(q));
+            }
+        }
+        if !self.plan.direct {
+            found = answer(p, self, TRIALS);
+            if found.is_ok() {
+                return (found, None);
+            }
+        }
+        ways.tried.truncate(some);
+        match ways.candidates() {
+            Some((b, q)) => (Ok(b), Some(q)),
+            None => (found, None),
+        }
+    }
+
+    /// The question with the names turned that suit its search.
+    pub(super) fn chosen(&self, p: &V) -> &Self {
+        if self.chosen.get().is_none() {
+            _ = propose(p, self);
+        }
+        self.chosen.get().and_then(Option::as_deref).unwrap_or(self)
+    }
+}
+
+/// An answer, and the question that led to it.
+type Found = (V, Box<Question>);
+
+/// The ways to search a question that were tried. The first one is its own.
+struct Ways<'a> {
+    p: &'a V,
+    first: &'a Question,
+    /// Another way must not take more work.
+    most: usize,
+    tried: Vec<Way>,
+}
+
+/// The names that are turned, and the ranges in which the work ran out.
+struct Way {
+    turned: Set<Key>,
+    long: Vec<Key>,
+    question: Option<Box<Question>>,
+}
+
+impl Ways<'_> {
+    /// Search in another way, without candidates. If nothing is found, there are
+    /// the ranges in which the work ran out.
+    fn attempt(&mut self, turned: &Set<Key>) -> ControlFlow<Found, Vec<Key>> {
+        if let Some(way) = self.tried.iter().find(|way| way.turned == *turned) {
+            return Continue(way.long.clone());
+        }
+        let Ok(mut q) = Question::with(self.p, turned.clone()) else {
+            return Continue(vec![]);
+        };
+        q.given = self.first.given.share();
+        _ = q.chosen.set(None);
+        match answer(self.p, &q, 0) {
+            Ok(b) if q.work.get() <= self.most => return Break((b, Box::new(q))),
+            _ => (),
+        }
+        let long = q.long.take();
+        self.tried.push(Way {
+            turned: turned.clone(),
+            long: long.clone(),
+            question: Some(Box::new(q)),
+        });
+        Continue(long)
+    }
+
+    /// Turn the ranges in which the work ran out, one more each time. Begin with
+    /// the one around all others, then with the one inside them. At last turn all
+    /// ranges.
+    fn ranges(&mut self, all: &Set<Key>) -> ControlFlow<Found> {
+        for around in [true, false] {
+            let first = &self.tried[0];
+            let (mut turned, mut long) = (first.turned.clone(), first.long.clone());
+            loop {
+                let mut left = long.iter().filter(|key| !turned.contains(*key));
+                let next = if around {
+                    left.next_back()
+                } else {
+                    left.next()
+                };
+                let Some(next) = next.cloned() else {
+                    break;
+                };
+                turned.insert(next);
+                long = self.attempt(&turned)?;
+            }
+        }
+        self.attempt(all)?;
+        Continue(())
+    }
+
+    /// Search with candidates where the work did not run out in a range. There is
+    /// enough for two ways, and more ways share it.
+    fn candidates(self) -> Option<Found> {
+        let ways = self.tried.into_iter().filter(|way| way.long.is_empty());
+        let mut ways: Vec<_> = ways.filter_map(|way| way.question).collect();
+        let mut trials = 2 * TRIALS;
+        while !ways.is_empty() {
+            let share = TRIALS.min(trials / ways.len());
+            let q = ways.remove(0);
+            if let Ok(b) = answer(self.p, &q, share) {
+                return Some((b, q));
+            }
+            trials -= share - q.trials.get();
+        }
+        None
+    }
+}
+
+/// Whether Lean only tests the rows that a certificate shows.
+fn shown(b: &V) -> bool {
+    let rule = b.get("refutation").unwrap_or(&b["coherence"]);
+    matches!(op(rule), Ok(("exists" | "two" | "counterexample", _)))
 }
 
 /// A solution, or `None` if there is none.
 pub(crate) fn support(p: &V, q: &Question) -> Result<Option<V>> {
+    let q = q.chosen(p);
+    q.trials.set(TRIALS);
     Ok(q.some(p, &[], 1)?.first().map(|row| q.object(row)))
 }
 
 pub(crate) fn propose(p: &V, q: &Question) -> Result<V> {
+    if let Some(chosen) = q.chosen.get() {
+        return answer(p, chosen.as_deref().unwrap_or(q), TRIALS);
+    }
+    let (found, chosen) = q.choose(p);
+    _ = q.chosen.set(chosen);
+    found
+}
+
+/// The answer to a question. The searches with candidates have so much work.
+fn answer(p: &V, q: &Question, trials: usize) -> Result<V> {
     let ask = string(&p["ask"])?;
+    q.trials.set(trials);
     if !q.plan.direct {
         return q.settle(p, ask);
     }
@@ -1222,6 +1488,13 @@ pub(super) fn samples(p: &V, q: &Question) -> Result<Vec<String>> {
         });
         q.given.back(known);
     }
+    let missing = q.open.iter().any(|(_, sample)| sample.get().is_none());
+    if missing && !q.ranges.is_subset(&q.turned) {
+        // The first values of a long range can all be wrong.
+        let mut other = Question::with(p, q.turned.union(&q.ranges).cloned().collect())?;
+        other.given = q.given.share();
+        return samples(p, &other);
+    }
     let mut out = Set::new();
     for (family, sample) in &q.open {
         let row = sample.get().with_context(|| {
@@ -1278,7 +1551,7 @@ pub(super) fn rows(p: &V, q: &Question, rule: bool) -> Result<Vec<V>> {
     if rule {
         all["where"] = p["where"].clone();
     }
-    let mut free = Question::new(&all)?;
+    let mut free = Question::with(&all, q.turned.clone())?;
     free.given = q.given.share();
     let q = free;
     let mut out = vec![];

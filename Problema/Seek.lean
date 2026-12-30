@@ -3,9 +3,9 @@ import Problema.Estimate
 A search over names whose domains can have no end. As long as a name has a list of values, it is
 chosen first. For the others the rule has to give limits: `tighten` uses all conditions on a box
 until it does not get much smaller, `probe` looks for a number from which on the conditions are
-impossible. What has no limits stays open, and so does a condition that a calculation cannot
-settle. The search says so: an entry `none` in its result stands for rows about which nothing is
-settled.
+impossible. What has no limits stays open, and so does a condition or a list of values that a
+calculation cannot settle. The search says so: an entry `none` in its result stands for rows about
+which nothing is settled.
 -/
 
 namespace Problema.General.Bounds
@@ -168,6 +168,11 @@ noncomputable def sides (X : Box) (n : Nat) : Option (List Value) :=
   let part (up : Bool) : Option (List Value) := s.half X n up 0 [] fun X => single X n
   (part false).rec none fun a => (part true).rec none fun b => some (once (a ++ b))
 
+/-- The values that an equation leaves for a name. -/
+noncomputable def solved (X : Box) (n : Nat) : Option (List Value) :=
+  let qs : Option (List Rat) := s.claims.rec none fun c _ rest => (c.roots X n).rec rest some
+  qs.map fun qs => once (qs.map Value.number)
+
 /-- The values of a name, if it has limits. -/
 noncomputable def list (X : Box) (n : Nat) : Option (List Value) :=
   let I := X.find n
@@ -179,7 +184,7 @@ noncomputable def list (X : Box) (n : Nat) : Option (List Value) :=
       else if% I.high.positive then (s.range n false X).map segment
       else s.halves X n
   else if% member n s.integers then none
-  else (single X n).rec (s.sides X n) some
+  else (single X n).rec ((s.sides X n).rec (s.solved X n) some) some
 
 end Search
 
@@ -217,7 +222,7 @@ noncomputable def probes (ns : List Nat) : Box → Option Box :=
 
 /-- The values of the name with the fewest ones, if there are limits for one. -/
 noncomputable def pick (X : Box) (other : Limit) : Limit :=
-  (fewest X s.names).rec other fun p => s.first X [p.2]
+  (fewest X s.names).rec other fun p => (s.list X p.2).rec other fun vs => .among p.2 vs X
 
 /-- Look for limits, then for ends that can be left out, up to `k` times. -/
 noncomputable def limit (k : Nat) : Box → Limit :=
@@ -231,13 +236,15 @@ end Search
 
 /-- A name and its domain. `values` are those in a row, if the domain has an end; they can be
 unsettled there. If the values are numbers, `start` is an interval for them. `claim` is what else
-the domain says about them. -/
+the domain says about them. If the name stands for an expression, `guess` is what is known about
+it. -/
 structure Item where
   name : Nat
   names : List Nat
   values : Option (Env → Option (List Value))
   start : Option Interval
   claim : Option (Gap → Env → Claim)
+  guess : Option Guess
 
 /-- The values are integers. -/
 noncomputable def Item.integral (i : Item) : Bool := i.start.rec false Interval.whole
@@ -265,11 +272,16 @@ noncomputable def forced {α : Type} (v : Value) (f : Value → α) : α :=
     (fun q => integer q.num fun n => natural q.den fun d => f (.ratio (mkRat n d)))
     (fun b => f (.bit b)) fun w => f (.word w)
 
-/-- The first name whose values are known. -/
-noncomputable def listed (ws : List Nat) : List Item → Option (Nat × (Env → Option (List Value)))
-  | [] => none
-  | i :: is => i.values.rec (listed ws is) fun vs =>
-    if% ready ws i.names then some (i.name, vs) else listed ws is
+/-- The names with a list of values that depends on none of the names in `ws`. -/
+noncomputable def listed (ws : List Nat) (is : List Item) :
+    List (Nat × (Env → Option (List Value))) :=
+  is.rec [] fun i _ rest => i.values.rec rest fun vs =>
+    if% ready ws i.names then (i.name, vs) :: rest else rest
+
+/-- The first of them whose values are settled in a row. -/
+noncomputable def settled (r : Env) (l : List (Nat × (Env → Option (List Value)))) :
+    Option (Nat × List Value) :=
+  l.rec none fun p _ rest => (p.2 r).rec rest fun vs => some (p.1, vs)
 
 /-- Give the name `m` each of its values, test the conditions that this decides, then `go` on with
 the others. Conditions on the newest name come first. -/
@@ -286,9 +298,12 @@ noncomputable def extend (go : List Item → List Clause → Box → Env → Lis
   vs.flatMap fun v => forced v fun v =>
     after (judge now ((m, v) :: r)) (go rest later Y ((m, v) :: r))
 
-/-- The names that wait, and those that are numbers. -/
+/-- The names that wait and what is known about them. An expression can contain other names that
+stand for one, so there is one step for each of them. -/
 noncomputable def Gap.of (is : List Item) : Gap :=
-  ⟨is.map Item.name, (is.filter fun i => i.start.isSome).map Item.name⟩
+  (is.filterMap Item.guess).rec
+    ⟨is.map Item.name, (is.filter fun i => i.start.isSome).map Item.name, []⟩ fun _ _ g =>
+      ⟨g.waiting, g.numbers, is.filterMap fun i => i.guess.map fun f => (i.name, f g)⟩
 
 /-- What is known about the names that wait. -/
 noncomputable def Search.of (is : List Item) (ps : List Clause) (r : Env) : Search :=
@@ -296,14 +311,15 @@ noncomputable def Search.of (is : List Item) (ps : List Clause) (r : Env) : Sear
   ⟨(is.filterMap Item.claim ++ ps.map Clause.claim).map fun c => c gap r,
     (is.filter fun i => i.values.isNone).map Item.name, (is.filter Item.integral).map Item.name⟩
 
-/-- The solutions that extend a row. The number bounds the names. -/
+/-- The solutions that extend a row. A name whose values are not settled there waits: the others
+can still show that there is none. The number bounds the names. -/
 noncomputable def seek : Nat → List Item → List Clause → Box → Env → List (Option Env)
   | 0, _, _, _, _ => [none]
   | _ + 1, [], _, _, r => [some r]
   | k + 1, i :: is, ps, X, r =>
-    (listed ((i :: is).map Item.name) (i :: is)).rec
+    (settled r (listed ((i :: is).map Item.name) (i :: is))).rec
       (((Search.of (i :: is) ps r).limit 16 X).rec [] (extend (seek k) (i :: is) ps r) [none])
-      fun p => (p.2 r).rec [none] fun vs => extend (seek k) (i :: is) ps r p.1 vs X
+      fun p => extend (seek k) (i :: is) ps r p.1 p.2 X
 
 /-- The solutions, each of them once. A condition that depends on none of the names is tested
 first. -/
@@ -396,7 +412,7 @@ theorem Fits.fails (h : s.Fits y) (hX : X.Holds y) : s.fails (some X) = false :=
   | nil => rfl
   | cons c cs ih =>
     show (if% c.clash Z then true else _) = false
-    rw [(h c (.head _) Z hZ).2]
+    rw [(h c (.head _) Z hZ).2.1]
     exact ih fun d hd => h d (.tail _ hd)
 
 theorem Fits.out (h : s.Fits y) (hX : X.Holds y) {up : Bool} {t : Int} (e : s.out X n up t = true) :
@@ -648,6 +664,32 @@ theorem single_once (e : single X n = some vs) : Numbers vs := by
     refine ⟨List.nodup_cons.mpr ⟨nofun, .nil⟩, fun v hv => ⟨a.value, ?_⟩⟩
     rw [List.mem_singleton.mp hv, Num.written_eq]
 
+theorem solved_some (e : s.solved X n = some vs) : ∃ c ∈ s.claims, ∃ qs,
+    c.roots X n = some qs ∧ vs = once (qs.map Value.number) := by
+  obtain ⟨qs, k, rfl⟩ := Option.map_eq_some_iff.mp e
+  generalize s.claims = cs at k ⊢
+  induction cs with
+  | nil => nomatch k
+  | cons c cs ih =>
+    dsimp only at k
+    cases m : c.roots X n with
+    | none =>
+      rw [m] at k
+      obtain ⟨d, hd, h⟩ := ih k
+      exact ⟨d, .tail _ hd, h⟩
+    | some ws => rw [m] at k; cases k; exact ⟨c, .head _, _, m, rfl⟩
+
+theorem Fits.solved (h : s.Fits y) (hX : X.Holds y) (e : s.solved X n = some vs) :
+    value y n ∈ vs := by
+  obtain ⟨c, hc, qs, e', rfl⟩ := solved_some e
+  exact mem_once.mpr (List.mem_map_of_mem ((h c hc X hX).2.2 n qs e'))
+
+theorem solved_once (e : s.solved X n = some vs) : Numbers vs := by
+  obtain ⟨-, -, qs, -, rfl⟩ := solved_some e
+  refine ⟨nodup_once _, fun v hv => ?_⟩
+  obtain ⟨q, -, rfl⟩ := List.mem_map.mp (mem_once.mp hv)
+  exact ⟨q, rfl⟩
+
 theorem sides_some (e : s.sides X n = some vs) : ∃ a b,
     s.half X n false 0 [] (fun X => single X n) = some a ∧
     s.half X n true 0 [] (fun X => single X n) = some b ∧ vs = once (a ++ b) := by
@@ -710,7 +752,11 @@ theorem list_once (e : s.list X n = some vs) : Listed s n vs := by
     · have number (h : Numbers vs) : Listed s n vs := ⟨h.1, fun v hv => .inr ⟨m, h.2 v hv⟩⟩
       dsimp only at e
       cases k : single X n with
-      | none => rw [k] at e; exact number (sides_once e)
+      | none =>
+        rw [k] at e
+        cases k' : s.sides X n with
+        | none => rw [k'] at e; exact number (solved_once e)
+        | some ws => rw [k'] at e; cases e; exact number (sides_once k')
       | some ws => rw [k] at e; cases e; exact number (single_once k)
     · nomatch e
   · dsimp only at e
@@ -758,7 +804,11 @@ theorem Fits.list (h : s.Fits y) (hX : X.Holds y) (e : s.list X n = some vs) : v
     cases m : member n s.integers <;> rw [m] at e
     · dsimp only at e
       cases k : single X n with
-      | none => rw [k] at e; exact h.sides hX e
+      | none =>
+        rw [k] at e
+        cases k' : s.sides X n with
+        | none => rw [k'] at e; exact h.solved hX e
+        | some ws => rw [k'] at e; cases e; exact h.sides hX k'
       | some ws => rw [k] at e; cases e; exact single_has hX k
     · nomatch e
   · obtain ⟨i, hi⟩ := (hX.find n).whole w
@@ -888,13 +938,21 @@ theorem Fits.pick (h : s.Fits y) (hX : X.Holds y) {other : Limit} (k : other.Rig
   unfold Search.pick
   cases fewest X s.names with
   | none => exact k
-  | some p => exact h.first hX _
+  | some p =>
+    dsimp only
+    cases e : s.list X p.2 with
+    | none => exact k
+    | some vs => exact ⟨hX, h.list hX e⟩
 
 theorem pick_once {other : Limit} (k : other.Once s) : (s.pick X other).Once s := by
   unfold Search.pick
   cases e : fewest X s.names with
   | none => exact k
-  | some p => exact first_once _ fun n hn => List.mem_singleton.mp hn ▸ fewest_mem _ e
+  | some p =>
+    dsimp only
+    cases e' : s.list X p.2 with
+    | none => exact k
+    | some vs => exact ⟨fewest_mem _ e, list_once e'⟩
 
 theorem Fits.limit (h : s.Fits y) : (k : Nat) → {X : Box} → X.Holds y → (s.limit k X).Right y
   | 0, _, _ => trivial
@@ -947,6 +1005,8 @@ structure Item.Right (i : Item) (D : Env → Value → Prop) : Prop where
   start : ∀ I, i.start = some I → ∀ r v, D r v → ∃ q, v = .number q ∧ I.Has q
   claim : ∀ c, i.claim = some c → ∀ g r y, Completes g r y →
     (∃ v, y.lookup i.name = some v ∧ D y v) → (c g r).Holds y
+  guess : ∀ f, i.guess = some f → ∀ g r y, Completes g r y →
+    (∃ v, y.lookup i.name = some v ∧ D y v) → (f g r).Sound (y.lookup i.name) y
   endless : i.values = none → ∃ I, i.start = some I ∧ ∀ r v,
     D r v ↔ if I.whole then ∃ j, v = .int j else ∃ q, v = .number q
 
@@ -1214,15 +1274,15 @@ theorem extend_found {go} (h : Finds D P go) (nd : (is.map Item.name).Nodup)
       rw [here (inside (after_some ha).2), here (inside (after_some hb).2)]
       exact fun e => ne (Option.some.inj e)
 
-theorem listed_some {ws : List Nat} : {is : List Item} → {p : Nat × (Env → Option (List Value))} →
-    listed ws is = some p → ∃ i ∈ is, i.name = p.1 ∧ i.values = some p.2 ∧ ready ws i.names = true
+theorem settled_some {ws : List Nat} : {is : List Item} → {p : Nat × List Value} →
+    settled r (listed ws is) = some p →
+      ∃ i ∈ is, i.name = p.1 ∧ ready ws i.names = true ∧ ∃ f, i.values = some f ∧ f r = some p.2
   | i :: is, p, h => by
-    change (i.values.rec (listed ws is) (fun vs =>
-      if% ready ws i.names then some (i.name, vs) else listed ws is) :
-        Option (Nat × (Env → Option (List Value)))) = some p at h
-    have rest (h : listed ws is = some p) : ∃ j ∈ i :: is, j.name = p.1 ∧ j.values = some p.2 ∧
-        ready ws j.names = true := by
-      obtain ⟨j, hj, k⟩ := listed_some h
+    change settled r (i.values.rec (listed ws is) fun vs =>
+      if% ready ws i.names then (i.name, vs) :: listed ws is else listed ws is) = some p at h
+    have rest (h : settled r (listed ws is) = some p) : ∃ j ∈ i :: is, j.name = p.1 ∧
+        ready ws j.names = true ∧ ∃ f, j.values = some f ∧ f r = some p.2 := by
+      obtain ⟨j, hj, k⟩ := settled_some h
       exact ⟨j, .tail _ hj, k⟩
     cases e : i.values with
     | none => rw [e] at h; exact rest h
@@ -1231,20 +1291,31 @@ theorem listed_some {ws : List Nat} : {is : List Item} → {p : Nat × (Env → 
       dsimp only at h
       cases k : ready ws i.names <;> rw [k] at h
       · exact rest h
-      · cases h; exact ⟨i, .head _, rfl, e, k⟩
+      · change (f r).rec (settled r (listed ws is)) (fun vs => some (i.name, vs)) = some p at h
+        cases v : f r with
+        | none => rw [v] at h; exact rest h
+        | some vs => rw [v] at h; cases h; exact ⟨i, .head _, rfl, k, f, e, v⟩
 
 /-- A solution completes the row, and all numbers in it are numbers. -/
 theorem Solves.completes {y : Env} (hi : ∀ i ∈ is, i.Right (D i))
     (ext : Extends (is.map Item.name) r y) (hy : Solves D P is ps y) :
-    Completes (Gap.of is) r y where
-  same := ext
-  numbers n hn := by
+    Completes (Gap.of is) r y := by
+  unfold Gap.of
+  generalize is.filterMap Item.guess = fs
+  induction fs with
+  | nil =>
+    refine ⟨ext, fun n hn => ?_, List.forall_mem_nil _⟩
     obtain ⟨i, hm, rfl⟩ := List.mem_map.mp hn
     obtain ⟨hm, k⟩ := List.mem_filter.mp hm
     obtain ⟨v, e, hv⟩ := hy.1 i hm
     obtain ⟨I, hI⟩ := Option.isSome_iff_exists.mp k
     obtain ⟨q, rfl, -⟩ := (hi i hm).start I hI y v hv
     exact ⟨q, e⟩
+  | cons _ _ ih =>
+    refine ⟨ih.same, ih.numbers, fun p hp => ?_⟩
+    obtain ⟨i, hm, e⟩ := List.mem_filterMap.mp hp
+    obtain ⟨f, hf, rfl⟩ := Option.map_eq_some_iff.mp e
+    exact (hi i hm).guess f hf _ _ _ ih (hy.1 i hm)
 
 theorem Solves.fits {y : Env} (hi : ∀ i ∈ is, i.Right (D i)) (hp : ∀ p ∈ ps, p.Right (P p))
     (ext : Extends (is.map Item.name) r y) (hy : Solves D P is ps y) :
@@ -1271,25 +1342,21 @@ theorem seek_finds : (k : Nat) → Finds D P (seek k)
         rw [waits p (.head _)] at e
         nomatch e
     | cons i is =>
-      show Found D P _ _ _ _ ((listed ((i :: is).map Item.name) (i :: is)).rec
+      show Found D P _ _ _ _ ((settled r (listed ((i :: is).map Item.name) (i :: is))).rec
         (((Search.of (i :: is) ps r).limit 16 X).rec [] (extend (seek k) (i :: is) ps r) [none])
-        fun p => (p.2 r).rec [none] fun vs => extend (seek k) (i :: is) ps r p.1 vs X)
+        fun p => extend (seek k) (i :: is) ps r p.1 p.2 X)
       generalize i :: is = is at *
-      cases e : listed (is.map Item.name) is with
+      cases e : settled r (listed (is.map Item.name) is) with
       | some p =>
-        obtain ⟨m, f⟩ := p
-        dsimp only
-        cases e' : f r with
-        | none => exact found_open
-        | some vs =>
-          obtain ⟨j, hj, rfl, hf, rd⟩ := listed_some e
-          have hr := (hi j hj).listed f hf r vs e'
-          have same {y : Env} (h : Extends (is.map Item.name) r y) : D j y = D j r :=
-            (hi j hj).depends _ _ fun n hn => h n (ready_iff.mp rd n hn)
-          refine extend_found (seek_finds k) nd hi hp hj hr.1
-            (fun v hv y ext => same ext ▸ (hr.2 v).mp hv) fun y ext hy hX => ⟨hX, ?_⟩
-          obtain ⟨v, hv, hd⟩ := hy.1 j hj
-          exact ⟨v, (hr.2 v).mpr (same ext ▸ hd), hv⟩
+        obtain ⟨m, vs⟩ := p
+        obtain ⟨j, hj, rfl, rd, f, hf, e'⟩ := settled_some e
+        have hr := (hi j hj).listed f hf r vs e'
+        have same {y : Env} (h : Extends (is.map Item.name) r y) : D j y = D j r :=
+          (hi j hj).depends _ _ fun n hn => h n (ready_iff.mp rd n hn)
+        refine extend_found (seek_finds k) nd hi hp hj hr.1
+          (fun v hv y ext => same ext ▸ (hr.2 v).mp hv) fun y ext hy hX => ⟨hX, ?_⟩
+        obtain ⟨v, hv, hd⟩ := hy.1 j hj
+        exact ⟨v, (hr.2 v).mpr (same ext ▸ hd), hv⟩
       | none =>
         dsimp only
         have right {y : Env} (ext : Extends (is.map Item.name) r y) (hy : Solves D P is ps y)

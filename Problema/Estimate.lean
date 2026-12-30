@@ -17,10 +17,12 @@ inductive Estimate where
   | truth (yes no void : Claim)
   | nothing
 
-/-- The names that still wait for a value, and those of them that are numbers. -/
+/-- The names that still wait for a value, those of them that are numbers, and what is known in a
+row about those that stand for an expression. -/
 structure Gap where
   waiting : List Nat
   numbers : List Nat
+  defined : List (Nat × (Env → Estimate))
 
 /-- What is known about an expression while some names wait and the others have values. -/
 abbrev Guess := Gap → Env → Estimate
@@ -78,14 +80,15 @@ noncomputable def atMost (a b : Estimate) : Claim :=
 noncomputable def apply (f : Number → Number) (a : Estimate) : Estimate :=
   a.withNumber fun A u => number (f A) u
 
-/-- `a ^ n` for `n > 0`. -/
+/-- `a ^ n` for a number `n`. -/
 noncomputable def raised (n : Nat) : Estimate → Estimate :=
-  apply (.raise (Nat.beq (Nat.mod n 2) 0) n)
+  apply (if% Nat.beq n 0 then fun _ => .constant (.int 1)
+    else .raise (Nat.beq (Nat.mod n 2) 0) n)
 
 /-- A power whose exponent is known. -/
 noncomputable def pow (a b : Estimate) : Estimate :=
   b.rec (fun v => v.rec (known none) fun v => v.rec
-      (fun i => i.rec (fun n => if% Nat.beq n 0 then nothing else raised n a)
+      (fun i => i.rec (fun n => raised n a)
         fun n => divide (known (some (.int 1))) (raised (Nat.succ n) a))
       (fun _ => nothing) (fun _ => nothing) fun _ => nothing)
     (fun _ _ => nothing) (fun _ _ _ => nothing) nothing
@@ -187,10 +190,14 @@ noncomputable def member (n : Nat) (ns : List Nat) : Bool :=
 noncomputable def look (n : Nat) (r : Env) : Option Value :=
   r.rec none fun p _ rest => if% Nat.beq p.1 n then some p.2 else rest
 
+/-- What is known about a name from a list. -/
+noncomputable def definition (n : Nat) (ds : List (Nat × (Env → Estimate))) (r : Env) : Estimate :=
+  ds.rec .nothing fun p _ rest => if% Nat.beq p.1 n then p.2 r else rest
+
 /-- What is known about a name. -/
 noncomputable def Guess.name (n : Nat) : Guess := fun g r =>
   if% member n g.numbers then .number (.name n) .never
-  else if% member n g.waiting then .nothing else .known (look n r)
+  else if% member n g.waiting then definition n g.defined r else .known (look n r)
 
 mutual
 /-- Whether two expressions are the same. -/
@@ -238,7 +245,7 @@ noncomputable def among : List Guess → List (Option Interval) → Gap → Env 
   | f :: fs, I :: Is, g, r =>
     let rest := among fs Is g r
     I.rec rest fun I =>
-      (f g r).rec (fun _ => rest) (fun A _ => .and ⟨A.narrow I, fun _ => false⟩ rest)
+      (f g r).rec (fun _ => rest) (fun A _ => .and { use := A.narrow I } rest)
       (fun _ _ _ => rest) rest
   | _, _, _, _ => .any
 
@@ -480,7 +487,7 @@ theorem absolutely (p : Rat) : absolute (.number p) = some (.number p.abs) := by
 theorem floored (p : Rat) : General.floor (.number p) = some (.number (p.floor : Rat)) := by
   rw [General.floor, rational_number, number_int]; rfl
 
-theorem raised_sound {n : Nat} (hn : n ≠ 0) (h : a.Sound v y) :
+theorem raised_sound {n : Nat} (h : a.Sound v y) :
     (raised n a).Sound (strict power v (some (.int (.ofNat n)))) y := by
   have op : ∀ p, power (.number p) (.int (.ofNat n)) = some (.number (p ^ n)) := fun p => by
     rw [power, rational_number]; rfl
@@ -488,13 +495,17 @@ theorem raised_sound {n : Nat} (hn : n ≠ 0) (h : a.Sound v y) :
     cases v <;> rfl
   rw [e]
   refine apply_sound op (fun {A p} hA => ?_) h
-  cases e : Nat.beq (Nat.mod n 2) 0
-  · refine Number.raise_odd ?_ hA
-    have := Nat.ne_of_beq_eq_false e
-    change n % 2 ≠ 0 at this
-    omega
-  · have e : n % 2 = 0 := Nat.eq_of_beq_eq_true e
-    exact abs_pow_even p e ▸ Number.raise_even hn (.inr e) hA
+  cases z : Nat.beq n 0
+  · have hn := Nat.ne_of_beq_eq_false z
+    cases e : Nat.beq (Nat.mod n 2) 0
+    · refine Number.raise_odd ?_ hA
+      have := Nat.ne_of_beq_eq_false e
+      change n % 2 ≠ 0 at this
+      omega
+    · have e : n % 2 = 0 := Nat.eq_of_beq_eq_true e
+      exact abs_pow_even p e ▸ Number.raise_even hn (.inr e) hA
+  · cases Nat.eq_of_beq_eq_true z
+    exact Rat.pow_zero p ▸ Number.constant_holds (.int 1)
 
 theorem pow_ne {p : Rat} (h : p ≠ 0) : ∀ n : Nat, p ^ n ≠ 0
   | 0 => by rw [Rat.pow_zero]; decide
@@ -529,13 +540,10 @@ theorem pow_sound (h : a.Sound v y) (k : b.Sound w y) : (a.pow b).Sound (strict 
       | int i =>
         cases i with
         | ofNat n =>
-          dsimp only [Estimate.pow]
-          cases e : Nat.beq n 0
-          · exact raised_sound (Nat.ne_of_beq_eq_false e) h
-          · trivial
+          exact raised_sound h
         | negSucc n =>
           have := divide_sound (v := some (.int 1)) (a := known (some (.int 1))) rfl
-            (raised_sound (Nat.succ_ne_zero n) h)
+            (raised_sound (n := n + 1) h)
           have e : strict power v (some (.int (.negSucc n))) = strict General.divide (some (.int 1))
               (strict power v (some (.int (.ofNat (n + 1))))) := by
             cases v with
@@ -756,6 +764,7 @@ end Estimate
 structure Completes (g : Gap) (r y : Env) : Prop where
   same : ∀ n, n ∉ g.waiting → y.lookup n = r.lookup n
   numbers : ∀ n ∈ g.numbers, ∃ q, y.lookup n = some (.number q)
+  defined : ∀ p ∈ g.defined, (p.2 r).Sound (y.lookup p.1) y
 
 namespace Guess
 
@@ -929,12 +938,21 @@ theorem look_eq (n : Nat) : (r : Env) → look n r = r.lookup n
       exact look_eq n r
     · rw [Nat.eq_of_beq_eq_true e, beq_self_eq_true]
 
+theorem definition_sound {n : Nat} {r y : Env} : {ds : List (Nat × (Env → Estimate))} →
+    (∀ p ∈ ds, (p.2 r).Sound (y.lookup p.1) y) → (definition n ds r).Sound (y.lookup n) y
+  | [], _ => trivial
+  | p :: ds, h => by
+    show Estimate.Sound (if% Nat.beq p.1 n then p.2 r else definition n ds r) _ _
+    cases e : Nat.beq p.1 n
+    · exact definition_sound fun q m => h q (.tail _ m)
+    · exact Nat.eq_of_beq_eq_true e ▸ h p (.head _)
+
 theorem name_sound (n : Nat) : (name n).Sound fun r => r.lookup n := fun g r y h => by
   unfold name
   cases e1 : member n g.numbers
   · cases e2 : member n g.waiting
     · exact (h.same n fun m => by rw [member_iff.mpr m] at e2; nomatch e2).trans (look_eq n r).symm
-    · trivial
+    · exact definition_sound h.defined
   · obtain ⟨q, hq⟩ := h.numbers n (member_iff.mp e1)
     have : number y n = q := by rw [number, hq, Option.bind_some, rational_number]; rfl
     dsimp only
@@ -1106,7 +1124,7 @@ theorem product_sound (value : Data → Option Value) {g : Gap} {r y : Env} :
       unfold raise
       cases e : Nat.beq n 1
       · rw [ite_eq_right (Nat.ne_of_beq_eq_false e)]
-        exact Estimate.raised_sound hn hf
+        exact Estimate.raised_sound hf
       · rw [ite_eq_left (Nat.eq_of_beq_eq_true e)]
         exact hf
     cases l with
@@ -1153,7 +1171,7 @@ theorem among_holds {g : Gap} {r y : Env} (h : Completes g r y) : (Gs : List Gue
         rw [k] at sound
         obtain ⟨p, e', hA⟩ := (sound : _ ∧ _).1 _ (hv.trans e)
         cases number_inj e'
-        exact Claim.Holds.and (fun X hX => ⟨hA.narrow I X hI hX, rfl⟩) rest
+        exact Claim.Holds.and (fun X hX => ⟨hA.narrow I X hI hX, rfl, nofun⟩) rest
       | _ => exact rest
 
 theorem table_sound {Gs : List Guess} {fs : List Fun} (all : All Gs fs) (rs : List (List Value)) :
