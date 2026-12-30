@@ -80,6 +80,7 @@ mod regression;
 mod ringpoly;
 mod rings;
 mod rotations;
+mod runs;
 mod signs;
 mod solids;
 mod spectrum;
@@ -90,6 +91,7 @@ mod topology;
 mod triangles;
 mod trigpoly;
 mod values;
+mod walks;
 
 pub use diagnostics::{audit, compare};
 #[cfg(feature = "manifest")]

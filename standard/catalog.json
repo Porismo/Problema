@@ -1,5 +1,5 @@
 {
-  "edition": 23,
+  "edition": 24,
   "domains": {
     "Linear integer arithmetic": {
       "integer-bands": "Intersections of affine bounds on one integer, including translations and reflections",
@@ -84,7 +84,8 @@
     "Graph theory": {
       "graph-colorings": "Coloring arbitrary finite graphs",
       "graph-paths": "Paths, connectivity and trees",
-      "graph-flows": "Flows, cuts and matchings"
+      "graph-flows": "Flows, cuts and matchings",
+      "graph-walks": "Numbers, costs and best choices of walks"
     },
     "Differential equations": {
       "ode": "Ordinary differential equations with initial or boundary data",
@@ -110,6 +111,9 @@
       "logic-quantifiers": "First-order reasoning with explicit theories",
       "logic-induction": "Inductive definitions and induction proofs",
       "logic-conjectures": "Theorem generation and proof search in declared theories"
+    },
+    "Theory of computation": {
+      "counter-runs": "Endless runs of machines with counters"
     }
   }
 }

@@ -1,4 +1,4 @@
-# Mathematical coverage standard · Edition 23
+# Mathematical coverage standard · Edition 24
 
 [Current register](../docs/coverage.md) · [Catalog](catalog.json) · [Scopes](scopes.json) · [Workload](benchmarks.json) · [Results](results.json)
 
@@ -138,6 +138,14 @@ register now lists four gaps that earlier editions missed: matrix entries
 outside the rationals, proportions with unknowns on both sides, fits without
 an intercept or by other criteria, and primality tests and prime
 factorizations.
+
+Edition 24 preserves all 4,596 earlier checks and adds 164 for two new
+families, so the catalog now has 68. Walks in a graph have rational costs:
+the suites count them, find extreme costs and the first walk with each,
+and follow route number $10^{19}$ of $2^{64}$. Processes with a reserve ask
+whether a run can go on forever, and from which reserve. The suites include
+steps that take before they give, a circuit that needs more or less depending
+on its start, and amounts of up to thirty digits.
 
 ## Units and denominators
 

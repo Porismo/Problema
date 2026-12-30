@@ -1,6 +1,7 @@
 //! The coverage register is rebuilt from the catalog, independent inputs and
 //! live verification results. Its previous scores are never inputs to grading.
 use super::*;
+use fragments::{RUN, cost};
 mod grade;
 mod report;
 use grade::{discharge, maturity, qualified, tally};
@@ -313,16 +314,6 @@ struct Worker {
 // one replay shares them between this many full batches. A failed replay is
 // split back into those batches by flush.
 const MERGED: usize = 3;
-
-// One Lean run holds checks whose costs (fragments::Family::cost, 1 for an
-// ordinary check) add up to at most this. Expensive checks then run in
-// smaller groups, well inside the time limit of one process. A check that
-// costs more than this runs alone.
-const RUN: usize = MERGED * limits::BATCH;
-
-fn cost(p: &V) -> usize {
-    fragments::find(&p["where"]).map_or(1, |f| (f.cost)(&p["where"]).min(RUN))
-}
 
 impl Worker {
     fn enqueue(&mut self, mut block: Batch) {

@@ -23,6 +23,7 @@ import Problema.Matrix
 import Problema.Polynomial
 import Problema.Recurrence
 import Problema.CountingSieve
+import Problema.Walks
 import Problema.Generating
 import Problema.Distribution
 import Problema.Topology
@@ -68,6 +69,7 @@ import Problema.Compact
 import Problema.Measure
 import Problema.Induction
 import Problema.Conjecture
+import Problema.Runs
 import Problema.Compression
 import Problema.Ranking
 import Problema.Orbit

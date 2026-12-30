@@ -1,12 +1,12 @@
-# Mathematical coverage · Edition 23
+# Mathematical coverage · Edition 24
 
-**Of 66 target families, 14 are proved for the whole target, 52 for a part of it and 0 not at all.** [Targets and proofs](#targets-and-proofs) names each part and what is missing.
+**Of 68 target families, 14 are proved for the whole target, 54 for a part of it and 0 not at all.** [Targets and proofs](#targets-and-proofs) names each part and what is missing.
 
-Lean and Nanoda check all eight question types for every input inside those parts. For 66 families the proofs also cover every finite sequence of [reversible designs](../Problema/Composition.lean). These theorems concern the mathematical inputs. The JSON tools retain their resource limits.
+Lean and Nanoda check all eight question types for every input inside those parts. For 68 families the proofs also cover every finite sequence of [reversible designs](../Problema/Composition.lean). These theorems concern the mathematical inputs. The JSON tools retain their resource limits.
 
-**Operational results** · 4596/4596 checks matched expectations, including 939 certified refutations. Each check is one question at one parameter value.
+**Operational results** · 4760/4760 checks matched expectations, including 971 certified refutations. Each check is one question at one parameter value.
 
-**Certified reformulations** · 17/4596 checks used a verified counting plan, including 1 that translated between families. [Compare routes and replay solutions](../examples/reformulation/README.md).
+**Certified reformulations** · 17/4760 checks used a verified counting plan, including 1 that translated between families. [Compare routes and replay solutions](../examples/reformulation/README.md).
 
 These two counts describe the [fixed workload](../standard/benchmarks.json). A large input earns the same credit as a small one. See the [grading rules](../standard/README.md) and [machine-readable results](../standard/results.json).
 
@@ -67,6 +67,7 @@ These two counts describe the [fixed workload](../standard/benchmarks.json). A l
 | Graph theory | Coloring arbitrary finite graphs (`graph-colorings`) | [Every finite adjacency relation and finite palette, with any Boolean condition on the coloring function](../Problema/Standard.lean) | — |
 |  | Paths, connectivity and trees (`graph-paths`) | [Any finite grid schema with graph tests on fixed or variable relations, Boolean combinations and side conditions](../Problema/Standard.lean) | — |
 |  | Flows, cuts and matchings (`graph-flows`) | [Finite grid schemas with directed integer flows, cuts, matchings in any finite graph, Boolean combinations and side conditions](../Problema/Standard.lean) | — |
+|  | Numbers, costs and best choices of walks (`graph-walks`) | [Every finite list of moves with rational costs, all end nodes and every number of moves: how many walks there are, the least and the greatest cost, the first walk with each, and the cost and the moves of a numbered walk](../Problema/Walks.lean) | Cheapest walks of any length, as in shortest path problems<br>Costs that depend on earlier moves |
 | Differential equations | Ordinary differential equations with initial or boundary data (`ode`) | [Every derivative at the initial time for systems $y_i^{(k_i)}=P_i(t,y,y',\ldots)$ of any size and order with polynomial right sides and rational initial values. At other times, the values of solutions that are polynomials in time](../Problema/Evolution.lean)<br>[Polynomial solutions of $y^{(n)}=P(t)$ over the rationals with derivative values or paired endpoint conditions, including definite integrals](../Problema/ODE.lean) | Values away from the initial time when the solution is not a polynomial in time<br>Endpoint conditions when the unknown is on the right-hand side<br>Equations not solved for the highest derivative, or whose right-hand side is not a polynomial<br>*No procedure decides how long the solution of an arbitrary polynomial system exists (Graça, Campagnolo and Buescu)* |
 |  | Partial differential equations with domains and boundary data (`pde`) | [Every derivative at the initial time for systems $\partial_t^{k_i}u_i=P_i(t,x,u,\partial u,\ldots)$ of any size, order and number of space variables with polynomial right sides and initial data. At other times, the values of solutions that are polynomials in time](../Problema/Evolution.lean)<br>[Polynomial solutions of $u_t+v(t)u_x=q(t)$ with a polynomial trace at a rational time, including both first partials](../Problema/PDE.lean) | Values away from the initial time when the solution is not a polynomial in time<br>Boundary data on a domain<br>Equations not solved for the highest time derivative, or whose right-hand side is not a polynomial<br>*No procedure decides how long the solution of an arbitrary polynomial system exists (Graça, Campagnolo and Buescu)* |
 | Abstract algebra | Group operations, subgroups and homomorphisms (`groups`) | [Finite multiplication tables, generated subgroups and homomorphisms with their kernels and images](../Problema/Group.lean) | Infinite groups, such as finitely generated abelian groups<br>Permutation and matrix groups given by generators<br>*No procedure decides equality of words in arbitrary finitely presented groups (Novikov and Boone)* |
@@ -82,6 +83,7 @@ These two counts describe the [fixed workload](../standard/benchmarks.json). A l
 |  | First-order reasoning with explicit theories (`logic-quantifiers`) | [Finite relational structures with partially specified tables, equality, nested quantifiers, model counting, witnesses and consequence](../Problema/Quantified.lean) | Theories with infinite models, such as dense orders and Presburger arithmetic<br>*No procedure decides validity in every structure (Church and Turing)* |
 |  | Inductive definitions and induction proofs (`logic-induction`) | [Finite guarded rules, least inductive closures, invariants, fixed points and derivation traces](../Problema/Induction.lean) | Infinite inductive types, such as numbers, lists and trees<br>*No procedure decides every statement about the natural numbers (Church and Gödel)* |
 |  | Theorem generation and proof search in declared theories (`logic-conjectures`) | [Finite guarded Horn theories with minimal sufficient premise sets, least proof depths and countermodels](../Problema/Conjecture.lean) | Clauses with variables and functions<br>Negation and equality<br>*No procedure decides provability in an arbitrary theory (Church and Turing)* |
+| Theory of computation | Endless runs of machines with counters (`counter-runs`) | [Every finite list of steps between nodes that take from one counter and add to it: whether some run from a node with a given reserve never ends, and the least such reserve](../Problema/Runs.lean) | Several counters<br>Steps that need an empty counter<br>*No procedure decides whether a machine with two counters and tests for zero ever stops (Minsky)* |
 
 ### Objectives and claims
 
@@ -102,7 +104,7 @@ Every proof also fixes what `min` and `max` optimize and which universal claims 
 | Rational order and an exact or undefined upper bound | rational-ratios |
 | Rational order on defined moments and an exact or undefined upper bound | probability-moments |
 | Rational order on defined probabilities and indicators, with an exact or undefined upper bound | probability-events |
-| Rational order on distinct defined results and an optional upper bound | integer-regions, integer-quantifiers, integer-divisibility, integer-nonlinear-systems, rational-equations, real-algebraic, real-inequalities, real-absolute, polynomial-identities, polynomial-factors, polynomial-roots, polynomial-systems, linear-spaces, linear-systems, linear-matrices, linear-spectra, geometry-plane, geometry-coordinate, geometry-solid, trigonometry-triangles, trigonometry-identities, trigonometry-equations, calculus-limits, calculus-derivatives, calculus-integrals, sequence-recurrences, sequence-sums, sequence-convergence, probability-distributions, statistics-inference, combinatorics-counting, combinatorics-generating, combinatorics-symmetry, ode, pde, groups, rings, fields, analysis-continuity, analysis-compactness, analysis-measure, topology-spaces, topology-connectedness, topology-equivalence, logic-quantifiers, logic-induction, logic-conjectures |
+| Rational order on distinct defined results and an optional upper bound | integer-regions, integer-quantifiers, integer-divisibility, integer-nonlinear-systems, rational-equations, real-algebraic, real-inequalities, real-absolute, polynomial-identities, polynomial-factors, polynomial-roots, polynomial-systems, linear-spaces, linear-systems, linear-matrices, linear-spectra, geometry-plane, geometry-coordinate, geometry-solid, trigonometry-triangles, trigonometry-identities, trigonometry-equations, calculus-limits, calculus-derivatives, calculus-integrals, sequence-recurrences, sequence-sums, sequence-convergence, probability-distributions, statistics-inference, combinatorics-counting, combinatorics-generating, combinatorics-symmetry, graph-walks, ode, pde, groups, rings, fields, analysis-continuity, analysis-compactness, analysis-measure, topology-spaces, topology-connectedness, topology-equivalence, logic-quantifiers, logic-induction, logic-conjectures, counter-runs |
 | Rational order on distinct defined results, with an exact or undefined upper bound | statistics-estimation |
 | Rational order on distinct results identified by all minimizers, with an exact or undefined upper bound | statistics-regression |
 
@@ -163,6 +165,7 @@ Every proof also fixes what `min` and `max` optimize and which universal claims 
 | graph-colorings | whole | 5 · Composable | 9/9 | 52/52 | 52/52 | 52/52 | 52/52 | 2/2 | 14/14 |
 | graph-paths | whole | 5 · Composable | 11/11 | 58/58 | 58/58 | 58/58 | 58/58 | 2/2 | 10/10 |
 | graph-flows | whole | 5 · Composable | 10/10 | 54/54 | 54/54 | 54/54 | 54/54 | 2/2 | 10/10 |
+| graph-walks | part | 5 · Composable | 6/6 | 77/77 | 77/77 | 77/77 | 77/77 | 1/1 | 15/15 |
 | ode | part | 5 · Composable | 13/13 | 106/106 | 106/106 | 106/106 | 106/106 | 1/1 | 40/40 |
 | pde | part | 5 · Composable | 13/13 | 108/108 | 108/108 | 108/108 | 108/108 | 1/1 | 57/57 |
 | groups | part | 5 · Composable | 6/6 | 53/53 | 53/53 | 53/53 | 53/53 | 1/1 | 16/16 |
@@ -178,6 +181,7 @@ Every proof also fixes what `min` and `max` optimize and which universal claims 
 | logic-quantifiers | part | 5 · Composable | 6/6 | 57/57 | 57/57 | 57/57 | 57/57 | 1/1 | 16/16 |
 | logic-induction | part | 5 · Composable | 6/6 | 63/63 | 63/63 | 63/63 | 63/63 | 1/1 | 24/24 |
 | logic-conjectures | part | 5 · Composable | 6/6 | 58/58 | 58/58 | 58/58 | 58/58 | 1/1 | 16/16 |
+| counter-runs | part | 5 · Composable | 6/6 | 87/87 | 87/87 | 87/87 | 87/87 | 1/1 | 30/30 |
 
 ¹ Distinct input forms generated over those specified. Changing integer values or the question does not add a form.
 
@@ -240,6 +244,7 @@ Levels 4 and 5 require separate [proof replays](../src/standard/grade.rs). The l
 | graph-colorings | 5/5 | 4/4 | 5/5 | 18/18 | 3/3 | 3/3 | 3/3 | 11/11 |
 | graph-paths | 5/5 | 4/4 | 6/6 | 22/22 | 3/3 | 3/3 | 3/3 | 12/12 |
 | graph-flows | 3/3 | 9/9 | 3/3 | 22/22 | 4/4 | 4/4 | 3/3 | 6/6 |
+| graph-walks | 7/7 | 7/7 | 15/15 | 15/15 | 9/9 | 11/11 | 3/3 | 10/10 |
 | ode | 3/3 | 20/20 | 24/24 | 15/15 | 10/10 | 14/14 | 6/6 | 14/14 |
 | pde | 5/5 | 15/15 | 25/25 | 13/13 | 18/18 | 11/11 | 6/6 | 15/15 |
 | groups | 3/3 | 6/6 | 10/10 | 11/11 | 3/3 | 7/7 | 3/3 | 10/10 |
@@ -255,6 +260,7 @@ Levels 4 and 5 require separate [proof replays](../src/standard/grade.rs). The l
 | logic-quantifiers | 5/5 | 6/6 | 11/11 | 11/11 | 5/5 | 7/7 | 3/3 | 9/9 |
 | logic-induction | 5/5 | 9/9 | 13/13 | 13/13 | 6/6 | 6/6 | 3/3 | 8/8 |
 | logic-conjectures | 3/3 | 9/9 | 9/9 | 12/12 | 5/5 | 5/5 | 3/3 | 12/12 |
+| counter-runs | 8/8 | 8/8 | 14/14 | 16/16 | 8/8 | 9/9 | 8/8 | 16/16 |
 
 ## Workload
 
@@ -710,5 +716,17 @@ Probes count toward operational results. Declined probes expose limits outside t
 | rational-ratios | composition | A second alternative in another unknown restores the observed value a = 0 only when the first one does | 8/8 | — |
 | rational-ratios | scale | Solve a+b = n and (a-b)/(a+b) = 0 for both signs of 10³⁰ | 12/12 | — |
 | rational-ratios | composition | The alternative rates u/n = 2 or u/n = n stated with an observed unknown keep the results of the one-unknown form | 24/24 | — |
+| graph-walks | core | Walks of n moves between two nodes and around a loop. None, one or several costs, with a negative and a fractional one | 24/24 | — |
+| graph-walks | boundary | A walk of no moves costs nothing if it may end where it starts, and does not exist otherwise | 8/8 | — |
+| graph-walks | boundary | Two equal moves are two choices. The first and the last of eight walks have the same cost, and walk number eight does not exist | 10/10 | — |
+| graph-walks | boundary | An undefined cost of one move leaves every result undefined, even that of walks that avoid it | 8/8 | — |
+| graph-walks | composition | A cheap loop competes with a direct way. Which walk is the cheapest and which the dearest depends on the price n of the loop | 15/15 | — |
+| graph-walks | scale | Of 2^64 routes with 64 moves, find the extreme costs and the cost and the last moves of route number n | 12/12 | — |
+| counter-runs | core | The least reserves from which some run around a loop never ends. The loop gains, keeps or loses one unit | 24/24 | — |
+| counter-runs | boundary | A step that takes five units before it gives nine needs five to start with | 10/10 | — |
+| counter-runs | boundary | Without a step, or with a way out only, every run ends and there is no least reserve | 15/15 | — |
+| counter-runs | composition | Two ways lead to a loop that needs three units and keeps them. One takes four, the other needs n once and gives three back | 15/15 | — |
+| counter-runs | composition | One circuit through three nodes needs ten units, none or four, depending on where it starts. With one unit less given back, every run ends | 15/15 | — |
+| counter-runs | scale | Ten nodes and twenty steps with amounts of up to thirty digits. One unit less at the start and every run ends | 8/8 | — |
 
 Generated by `cargo run --locked --features measure -- measure --write`. CI replays the workload and checks this table on every pull request and on main.

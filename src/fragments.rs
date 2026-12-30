@@ -193,6 +193,17 @@ pub(crate) const FAMILIES: &[Family] = &[
     family!(quantified, Quantified, None),
     family!(induction, Induction, None),
     family!(conjectures, Conjecture, None),
+    family!(
+        walks,
+        [Form {
+            // Lean goes down the whole list of moves.
+            options: "set_option maxRecDepth 8192\nattribute [local irreducible] Walks.solve Walks.reading\n",
+            ..form!(walks::WORDING, Walks)
+        }],
+        Some(walks::check_size),
+        walks::cost
+    ),
+    family!(runs, Runs, Some(runs::check_size), runs::cost),
 ];
 
 /// Measured: a check over a ring with a root of a degree-d polynomial adjoined
@@ -220,6 +231,16 @@ pub(crate) fn find(e: &V) -> Option<&'static Family> {
 /// The family with a name.
 pub(crate) fn named(tag: &str) -> Option<&'static Family> {
     FAMILIES.iter().find(|f| f.tag == tag)
+}
+
+/// One Lean run holds questions whose costs add up to at most this. Expensive checks then run in
+/// smaller groups, well inside the time limit of one process.
+pub(crate) const RUN: usize = 3 * limits::BATCH;
+
+/// The cost of a question, 1 if its check is an ordinary one. A question that costs more than a run
+/// holds runs alone.
+pub(crate) fn cost(p: &V) -> usize {
+    find(&p["where"]).map_or(1, |f| (f.cost)(&p["where"]).min(RUN))
 }
 
 /// The form of a question, if its family is registered.

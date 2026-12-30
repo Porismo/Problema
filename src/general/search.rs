@@ -129,6 +129,12 @@ pub(super) struct Search {
     results: RefCell<HashMap<String, Settled<Vec<Atom>>>>,
 }
 
+/// The work of a family. Lean calculates the results again each time.
+pub(super) fn weight(family: &V) -> usize {
+    let cost = fragments::find(family).map_or(1, |f| (f.cost)(family));
+    FAMILY.saturating_mul(cost)
+}
+
 /// The defined results of a family, each of them once.
 pub(super) fn results(family: &V) -> Result<Vec<Atom>> {
     fractions::check(family)?;
@@ -259,9 +265,7 @@ impl Search {
         let values: Option<Vec<_>> = values.collect();
         let values = values.context("a name has no value")?;
         let family = c.fill(&values);
-        // Lean calculates the results again each time.
-        let cost = fragments::find(&family).map_or(1, |f| (f.cost)(&family));
-        self.spend(FAMILY.saturating_mul(cost))?;
+        self.spend(weight(&family))?;
         let key = family.to_string();
         if let Some(xs) = self.results.borrow().get(&key) {
             return match xs {
@@ -850,6 +854,11 @@ fn collect_integers(v: &V, out: &mut Set<Z>) {
 }
 
 impl Question {
+    /// A search in which the families without names are calculated already.
+    fn search(&self, work: usize) -> Search {
+        Search::new(work.saturating_sub(self.fixed))
+    }
+
     fn object(&self, row: &Row) -> V {
         let mut out = j!({});
         for (name, i) in &self.names {
@@ -905,7 +914,7 @@ impl Question {
 
     /// All solutions that meet the other conditions, too.
     pub(super) fn all(&self, more: &[Clause]) -> Result<Vec<Row>> {
-        let search = Search::new(WORK);
+        let search = self.search(WORK);
         let mut rows = vec![];
         let open = self.visit(&search, more, None, true, &mut |_, row| {
             rows.push(row.clone());
@@ -926,7 +935,7 @@ impl Question {
             let trial = (size > 0).then(|| Trial::new(p, size));
             let left = self.trials.get();
             let work = if size > 0 { TRIAL.min(left) } else { WORK };
-            let search = Search::new(work);
+            let search = self.search(work);
             let mut rows = vec![];
             let open = self.visit(&search, more, trial.as_ref(), false, &mut |_, row| {
                 rows.push(row.clone());
@@ -937,7 +946,7 @@ impl Question {
             }
             if rows.len() == most {
                 // Lean tests only these rows.
-                self.work.set(0);
+                self.work.set(self.fixed);
                 return Ok(rows);
             }
             let why = match open {
@@ -960,7 +969,7 @@ impl Question {
     /// The best solution, if there is one. No other solution is better.
     fn best(&self, p: &V, cost: &[Expr], least: bool) -> Result<Option<Row>> {
         let price = |row: &Row| -> Result<Vec<Fraction>> {
-            let value = Search::new(WORK).cost(cost, &mut row.clone())?;
+            let value = self.search(WORK).cost(cost, &mut row.clone())?;
             value.context("a solution without a cost")
         };
         let mut error = None;
@@ -1069,7 +1078,7 @@ pub(crate) fn propose(p: &V, q: &Question) -> Result<V> {
     let mut best: Option<Vec<Fraction>> = None;
     let mut count = 0;
     let mut all = vec![];
-    let search = Search::new(WORK);
+    let search = q.search(WORK);
     let open = q.visit(&search, &[], None, true, &mut |search, row| {
         count += 1;
         if first.is_none() {
@@ -1122,7 +1131,7 @@ pub(crate) fn propose(p: &V, q: &Question) -> Result<V> {
 pub(super) fn samples(p: &V, q: &Question) -> Result<Vec<String>> {
     if q.open.iter().any(|(_, sample)| sample.get().is_none()) {
         let trial = Trial::new(p, 8);
-        _ = q.visit(&Search::new(WORK), &[], Some(&trial), false, &mut |_, _| {
+        _ = q.visit(&q.search(WORK), &[], Some(&trial), false, &mut |_, _| {
             Ok(false)
         });
     }
@@ -1151,16 +1160,10 @@ pub(super) fn rows(p: &V, rule: bool) -> Result<Vec<V>> {
         out.clear();
         let trial = Trial::new(&all, size);
         // A search that ends early still gives rows to look at.
-        let _ = q.visit(
-            &Search::new(TRIAL),
-            &[],
-            Some(&trial),
-            false,
-            &mut |_, row| {
-                out.push(q.object(row));
-                Ok(out.len() >= limits::STATES)
-            },
-        );
+        let _ = q.visit(&q.search(TRIAL), &[], Some(&trial), false, &mut |_, row| {
+            out.push(q.object(row));
+            Ok(out.len() >= limits::STATES)
+        });
         if q.plan.direct || out.len() >= limits::STATES {
             break;
         }
@@ -1172,7 +1175,7 @@ pub(super) fn rows(p: &V, rule: bool) -> Result<Vec<V>> {
 /// lists. A wrong answer stays as it is.
 pub(super) fn arrange<'a>(q: &Question, xs: &'a [V]) -> Result<Vec<&'a V>> {
     let mut place = HashMap::new();
-    let search = Search::new(WORK);
+    let search = q.search(WORK);
     q.visit(&search, &[], None, true, &mut |_, row| {
         place.insert(q.object(row).to_string(), place.len());
         Ok(false)
@@ -1200,7 +1203,7 @@ pub(super) struct Sight {
 }
 
 pub(super) fn sight(q: &Question, x: &V) -> Result<Sight> {
-    let search = Search::new(WORK);
+    let search = q.search(WORK);
     let mut row = vec![None; NAMES];
     for (name, i) in &q.names {
         row[*i] = Some(Atom::read(&x[name])?);

@@ -466,7 +466,7 @@ fn every_family_is_a_domain() -> Result<()> {
             found.insert(string(&e[0])?.to_owned(), family::expand(&f)?.remove(0));
         }
     }
-    assert_eq!(found.len(), 55);
+    assert_eq!(found.len(), 57);
     let mut cases = vec![];
     for old in found.values() {
         let e = &old["where"];
@@ -545,13 +545,25 @@ fn advice_for_narrow_forms() -> Result<()> {
 #[test]
 fn examples_and_their_answers() -> Result<()> {
     let half = j!(["div", 1, 2]);
+    // Half of the walks begin with each useful move of a node. So walk number 10^19 follows the
+    // binary digits of this number, and the digit 1 leads to the other node.
+    let mut node = 0;
+    let step = |i: u32| {
+        let digit = (10u64.pow(19) >> (63 - i)) & 1;
+        let position = 3 * node + digit;
+        node ^= digit;
+        j!({"i":i,"m":position})
+    };
+    let steps: Vec<_> = (0..64).map(step).collect();
     let wanted = [
         ("joint", j!({"g":42,"n":8})),
         ("nearest", j!({"x":half})),
         ("odd-sums", j!(true)),
         ("route", j!({"hour":6,"route":"north"})),
         ("half", j!({"x":["div",3,2]})),
+        ("reserve", j!({"load":5,"reserve":9})),
         ("euler", j!(["counterexample", {"n":40,"v":1681}])),
+        ("routing", j!(steps)),
         (
             "unit-fractions",
             j!([{"x":2,"y":3,"z":6},{"x":2,"y":4,"z":4},{"x":3,"y":3,"z":3}]),
@@ -960,7 +972,28 @@ fn refused_questions() -> Result<()> {
     let rings = |least: i64| j!({"x":{"range":[least,2]},"y":{"from":ring()}});
     let refusal = r#"at x = -1: in ["symmetry", ["necklaces", -1, 2]]: expected"#;
     assert_eq!(generate::propose(&ask(rings(0), j!(true)))?["answer"], 3);
+    // Lean calculates families without names too.
+    let walks = |k: i128| {
+        j!([
+            "walks",
+            ["moves", ["move", 0, 0, 3]],
+            ["ends", 0],
+            0,
+            k,
+            ["count"]
+        ])
+    };
+    let known = |n: i128| {
+        ask(
+            j!({"x":[["add", walks(32_766 - n), walks(32_766)]]}),
+            j!(true),
+        )
+    };
+    let mut sum = vec![j!("add")];
+    sum.extend((0..4).map(|n| walks(32_766 - n)));
+    generate::propose(&known(1))?;
     for (p, reason) in [
+        (ask(j!({"x":[sum]}), j!(true)), "without names"),
         (
             ask(one(), j!(["count", {"x":[1]}, true])),
             "$x is already a name here",

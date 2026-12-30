@@ -95,6 +95,13 @@ fn frozen_editions_and_current_denominator() -> Result<()> {
     let catalog = read("standard/catalog.json")?;
     let data = workload()?;
     let mut original = catalog.clone();
+    // Edition 24 added these two targets.
+    let domains = original["domains"].as_object_mut().unwrap();
+    domains["Graph theory"]
+        .as_object_mut()
+        .unwrap()
+        .remove("graph-walks");
+    domains.remove("Theory of computation");
     original["edition"] = j!(1);
     assert_eq!(
         digest(&original),
@@ -110,8 +117,8 @@ fn frozen_editions_and_current_denominator() -> Result<()> {
         .iter()
         .map(|s| indices(s).unwrap().len() * roles(s).unwrap().len())
         .sum();
-    assert_eq!(count, 4596);
-    assert_eq!(suites.len(), 448);
+    assert_eq!(count, 4760);
+    assert_eq!(suites.len(), 460);
     let report = published_results()?;
     let baseline: Vec<_> = suites[..72]
         .iter()
@@ -401,11 +408,27 @@ fn frozen_editions_and_current_denominator() -> Result<()> {
         tally(&previous),
         j!({"attempts":4167,"generated":4167,"proposed":4167,"certified":4167,"matched":4167,"refutations":870})
     );
+    original["edition"] = j!(23);
     assert_eq!(
-        (digest(&catalog), digest(&data)),
+        (digest(&original), digest(&j!(&suites[..448]))),
         (
             "34d42bba05d9d4911a1ed3ba103cdcb44551be9c0b59c53eb7216d5dcc51421c".into(),
             "e3924310062d5c7cff298a11a645b2c3ccf280e57a0bcced16145fcb7683b291".into()
+        )
+    );
+    let previous: Vec<_> = suites[..448]
+        .iter()
+        .map(|s| &report["benchmarks"][s["id"].as_str().unwrap()])
+        .collect();
+    assert_eq!(
+        tally(&previous),
+        j!({"attempts":4596,"generated":4596,"proposed":4596,"certified":4596,"matched":4596,"refutations":939})
+    );
+    assert_eq!(
+        (digest(&catalog), digest(&data)),
+        (
+            "412364ceb2dccd241ce7e2c2c0282c0b75b0078d94f971d785668db0e589e1d8".into(),
+            "486d96c438c5bf67b1bb4be207359ecc6793865413f8d8d26cf706001269e2b8".into()
         )
     );
     let s = &suites[0];
@@ -468,7 +491,7 @@ fn published_table_matches_workload_and_results() -> Result<()> {
         }
     }
     // One proof serves both families of differential equations.
-    assert_eq!((names.len(), pairs.len()), (138, 70));
+    assert_eq!((names.len(), pairs.len()), (142, 72));
     assert_eq!(obj(&proofs["axioms"])?.len(), names.len());
     let scopes = read("standard/scopes.json")?;
     let table = report::render(&catalog, &scopes, array(&data)?, &snapshot)?;
@@ -559,7 +582,7 @@ fn every_family_states_its_proof_and_its_gaps() -> Result<()> {
 #[test]
 fn cumulative_and_nonvacuous_grades() -> Result<()> {
     let snapshot = published_results()?;
-    assert_eq!(obj(&snapshot["levels"])?.len(), 66);
+    assert_eq!(obj(&snapshot["levels"])?.len(), 68);
     let tests = &snapshot["benchmarks"];
     assert_eq!(tests["roots"]["form"], tests["large-square"]["form"]);
     assert_ne!(tests["bounds"]["form"], tests["translated"]["form"]);
@@ -671,6 +694,8 @@ fn only_measured_families_advance() -> Result<()> {
         "analysis-measure",
         "logic-induction",
         "logic-conjectures",
+        "graph-walks",
+        "counter-runs",
     ];
     for name in added {
         levels[name] = j!(3);
@@ -679,7 +704,7 @@ fn only_measured_families_advance() -> Result<()> {
     for name in added {
         assert_eq!(levels[name], 5, "{name}");
     }
-    assert_eq!(obj(&evidence["axioms"])?.len(), 138);
+    assert_eq!(obj(&evidence["axioms"])?.len(), 142);
     let count = |family: &str| evidence["targets"][family].as_array().map(Vec::len);
     assert_eq!(
         [count("ode"), count("pde"), count("rings")],
@@ -843,6 +868,6 @@ fn nietslov_reads_every_question_and_agrees_on_answers() -> Result<()> {
     let solved: usize = totals.iter().map(|t| t.1).sum();
     println!("Nietslov reads {read} published questions and solves {solved}");
     // Raise this floor when a newer pinned Nietslov solves more.
-    ensure!(solved >= 3204, "Nietslov solves only {solved} questions");
+    ensure!(solved >= 3349, "Nietslov solves only {solved} questions");
     Ok(())
 }

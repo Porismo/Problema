@@ -2,9 +2,10 @@ import Problema.Reading
 import Problema.Quantified
 import Problema.Induction
 import Problema.Conjecture
+import Problema.Runs
 /-!
-The dictionary for first-order logic on finite domains, inductive definitions
-and Horn theories.
+The dictionary for first-order logic on finite domains, inductive definitions,
+Horn theories and processes with a reserve.
 -/
 
 noncomputable section
@@ -119,6 +120,24 @@ def conjectures : Items → Option Values
   | i![n, e!["theory" | rs] | qs] => do
     let n ← nat n
     some (Conjecture.reading n (← each (horn n) rs) (← each (conjecturesQuery n) qs))
+  | _ => none
+
+/-! ### Processes with a reserve -/
+
+/-- Two nodes, what the step takes and what it gives. -/
+def runsStep : Data → Option (Option Runs.Step)
+  | e!["step", a, b, t, g] => do some (Runs.step (← nat a) (← nat b) (← int t) (← int g))
+  | _ => none
+
+def runsQuery : Data → Option Runs.Query
+  | e!["endless", s, n] => do some (.endless (← nat s) (Runs.amount (← int n)))
+  | e!["least", s] => do some (.least (← nat s))
+  | _ => none
+
+/-- The steps and at least one query. -/
+def runs : Items → Option Values
+  | i![e!["steps" | ss], q | qs] => do
+    some (Runs.reading (← each runsStep ss) (← each runsQuery (.cons q qs)))
   | _ => none
 
 end Problema.Reading

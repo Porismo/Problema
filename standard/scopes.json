@@ -623,5 +623,26 @@
       "Negation and equality"
     ],
     "limit": "No procedure decides provability in an arbitrary theory (Church and Turing)"
+  },
+  "graph-walks": {
+    "proved": {
+      "Problema/Walks.lean": "Every finite list of moves with rational costs, all end nodes and every number of moves: how many walks there are, the least and the greatest cost, the first walk with each, and the cost and the moves of a numbered walk"
+    },
+    "claim": "Rational order on distinct defined results and an optional upper bound",
+    "missing": [
+      "Cheapest walks of any length, as in shortest path problems",
+      "Costs that depend on earlier moves"
+    ]
+  },
+  "counter-runs": {
+    "proved": {
+      "Problema/Runs.lean": "Every finite list of steps between nodes that take from one counter and add to it: whether some run from a node with a given reserve never ends, and the least such reserve"
+    },
+    "claim": "Rational order on distinct defined results and an optional upper bound",
+    "missing": [
+      "Several counters",
+      "Steps that need an empty counter"
+    ],
+    "limit": "No procedure decides whether a machine with two counters and tests for zero ever stops (Minsky)"
   }
 }

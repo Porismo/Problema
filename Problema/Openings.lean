@@ -292,7 +292,23 @@ def openings : List (Nat × Nat) := [
     query reports that coordinate of every nonzero coefficient. Identity is 1 when every \
     coefficient agrees and 0 otherwise. Functional is 1 when the two polynomials agree at every \
     point of a finite ring and 0 otherwise. Division is defined only in fields. Undefined scalars \
-    invalidate their expression.")]
+    invalidate their expression."),
+  (w!"walks", w!"Choose $x from the distinct defined results about the walks in a graph. Each move \
+    names its source, its target and its cost. After the end nodes come the start and the number \
+    of moves of a walk. A walk leads from the start to an end node, and each of its moves starts \
+    where the one before it ended. Its cost is the sum of their costs. Moves and walks are \
+    numbered from zero, and walks are in dictionary order of the numbers of their moves. Count \
+    gives the number of walks. Least and greatest give the extreme costs, cheapest and dearest the \
+    number of the first walk with such a cost. cost(r) gives the cost of walk r. step(r,i) gives \
+    the number in the list of the move that walk r makes after i moves. Every cost must be \
+    defined."),
+  (w!"runs", w!"Choose $x from the distinct defined results for the runs of a process with a \
+    reserve, which is a nonnegative integer. step(a,b,t,g) leads from node a to node b. It needs a \
+    reserve of at least t, takes t away and then adds g. A run takes one step after another and \
+    may choose any step that is possible. endless(s,n) is 1 if some run from node s with the \
+    reserve n never ends and 0 if every run ends. least(s) is the least reserve from which some \
+    run from node s never ends. It is undefined if there is none. A negative amount in a step \
+    makes every result undefined, and a negative reserve only its own.")]
 
 /-- The opening line of a regression on a list of predictors. -/
 def design : Nat := w!"Fit an affine function of the listed predictors by weighted least squares. \
