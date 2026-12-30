@@ -45,7 +45,7 @@ cd Problema
 cargo install --locked --path .
 ```
 
-The first certificate takes some minutes, because `problema` then builds its Lean library in your cache folder (about 150 MB). After that, every command starts at once. Installed this way, `problema` runs in any folder and does not need the checkout again.
+The first certificate takes some minutes, because `problema` then builds its Lean library in your cache folder (about 210 MB). After that, every command starts at once. Installed this way, `problema` runs in any folder and does not need the checkout again.
 
 To change Problema itself, [build it in the checkout](docs/guide.md#run).
 

@@ -152,7 +152,7 @@ order:
 3. In `problema/<hash>` in your cache folder. That is `$XDG_CACHE_HOME`, or else
    `~/Library/Caches` on macOS and `~/.cache` on Linux. The first certificate
    builds the library there, once for each version of it. This takes some minutes
-   and about 150 MB. You can delete these folders whenever `problema` is not
+   and about 210 MB. You can delete these folders whenever `problema` is not
    running.
 
 A library is refused if it has other sources, or if Lake says that its modules
