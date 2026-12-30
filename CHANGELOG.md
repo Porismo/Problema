@@ -31,6 +31,8 @@ What changed, newest first. Dates are those of the merge.
     time limit. Now the two kernels take 19 seconds for it together.
 - Finite questions with a table of ten to twelve columns are certified also if they
   have fewer than ten names. Until now Lean refused the proof.
+- If a question in the general language is not written right, the message shows how to
+  write it.
 
 - A question in the general language can use
   [the answer to any question of the dictionary](docs/guide.md#the-answer-to-any-question):

@@ -1932,6 +1932,59 @@ fn comparisons() -> Result<()> {
     Ok(())
 }
 
+/// A message about a question that is not written right shows how to write it.
+#[test]
+fn messages_show_the_form() {
+    let ask = |domains: V, rule: V| j!({"domains":domains,"where":rule,"ask":"count"});
+    let one = || j!({"x":{"range":[1,3]}});
+    let sets = |rule: V| ask(j!({"s":{"subset":[[1,2,3]]}}), rule);
+    let s = || j!(["var", "s"]);
+    let best = |cost: V| j!({"domains":{"d":["mon","tue"]},"where":true,"ask":"min","cost":cost});
+    let members = r#"["sum", {"x": {"in": set}}, true, ["var", "x"]]"#;
+    let values = r#"such as [false, true], {"range": [a, b]}"#;
+    let subset = r#"as in {"subset": [[1, 2, 3]]}"#;
+    let cost = "a cost is a number or a tuple of numbers";
+    for (p, form) in [
+        (
+            sets(j!(["contains", s(), 2])),
+            "implies, if, when, table, set, in",
+        ),
+        (sets(j!(["eq", ["max", s()], 3])), members),
+        (sets(j!(["forall", {"x":{"in":s()}}, true])), members),
+        (
+            sets(j!(["in", ["tuple", 1, 2], s()])),
+            r#"["in", a, b, set]"#,
+        ),
+        (sets(j!(["eq", s(), [1, 2]])), r#"["set", 1, 2]"#),
+        (sets(j!(["ne", s(), []])), r#"["set", 1, 2]"#),
+        (ask(one(), j!(["eq", "x", 1])), r#"["var", "x"]"#),
+        (ask(j!({"x":"real"}), j!(true)), values),
+        (ask(j!({"x":{"set":[1,2]}}), j!(true)), values),
+        (ask(j!({"s":{"subset":[1,2]}}), j!(true)), subset),
+        (ask(j!({"s":{"subset":["a","b"]}}), j!(true)), subset),
+        (ask(j!({"s":{"subset":{"range":[1,2]}}}), j!(true)), subset),
+        (best(j!(["var", "d"])), cost),
+        (best(j!(["tuple", 1, ["var", "d"]])), cost),
+        (
+            j!({"domains":one(),"where":true,"ask":"sum"}),
+            "asks for one, unique",
+        ),
+        (j!({"domains":one(),"where":true}), "asks for one, unique"),
+    ] {
+        let error = generate::propose(&p).expect_err(form);
+        assert!(format!("{error:#}").contains(form), "{error:#}");
+    }
+    // All operators in the message exist.
+    for tag in OPERATORS {
+        let known = |n: usize| {
+            let e = [vec![j!(tag)], vec![j!(1); n]].concat();
+            let read = Question::new(&ask(one(), V::Array(e)));
+            !read.is_err_and(|e| format!("{e:#}").contains("no operator"))
+        };
+        assert!((1..=3).any(known), "{tag}");
+    }
+}
+
 #[test]
 fn refused_questions() -> Result<()> {
     let ask = |domains: V, rule: V| j!({"domains":domains,"where":rule,"ask":"count"});

@@ -48,6 +48,49 @@ const SETS: [&str; 8] = [
     "difference",
 ];
 
+// How a question is written, for the messages about one that is not.
+const OPERATORS: [&str; 32] = [
+    "add",
+    "mul",
+    "sub",
+    "div",
+    "mod",
+    "pow",
+    "min",
+    "max",
+    "neg",
+    "abs",
+    "floor",
+    "eq",
+    "ne",
+    "distinct",
+    "le",
+    "lt",
+    "ge",
+    "gt",
+    "not",
+    "and",
+    "or",
+    "implies",
+    "if",
+    "when",
+    "table",
+    "set",
+    "in",
+    "size",
+    "subset",
+    "union",
+    "intersection",
+    "difference",
+];
+const QUESTIONS: &str = r#"["count", {names}, rule] is a question about other names, as with exists. sum, product, min, max, unique, prove and set take an expression too, as in ["sum", {"x": {"in": set}}, true, ["var", "x"]]"#;
+const EXPRESSION: &str =
+    r#"a list in an expression starts with an operator, as in ["add", 1, 2] or ["set", 1, 2]"#;
+const DOMAIN: &str = r#"expected a list of values, such as [false, true], {"range": [a, b]}, {"from": [family, …]}, {"in": set}, {"subset": [values, …]}, "integer" or "rational""#;
+const SUBSET: &str =
+    r#""subset" has the values for each part of its members, as in {"subset": [[1, 2, 3]]}"#;
+const TUPLE: &str = r#"a tuple is only a member of a set that is written out, or the cost of an optimum. ["in", a, b, set] asks for a tuple in a set, and ["set", {names}, rule, a, b] collects tuples"#;
+
 /// The types of the parts of a member. One is unknown if there are no values.
 type Columns = Vec<Option<Type>>;
 
@@ -516,13 +559,13 @@ impl Question {
 
     /// The question and the names that are not turned.
     fn read(p: &V, turned: Set<Key>, large: usize) -> Result<(Self, Set<Key>)> {
-        let ask = string(&p["ask"])?;
+        let ask = p["ask"].as_str().unwrap_or_default();
         let mut keys = vec!["domains", "where", "ask"];
         match ask {
             "one" | "unique" | "all" | "count" | "classify" => (),
             "min" | "max" => keys.push("cost"),
             "prove" => keys.push("claim"),
-            _ => bail!("unknown question"),
+            _ => bail!("a question asks for one, unique, all, count, classify, min, max or prove"),
         }
         fields(p, &keys)?;
         let mut reader = Reader {
@@ -543,7 +586,7 @@ impl Question {
                     _ => std::slice::from_ref(&p["cost"]),
                 };
                 let xs = numbers.iter().map(|e| reader.typed(e, Type::Number, 1));
-                Goal::Best(collect(xs)?)
+                Goal::Best(collect(xs).context("a cost is a number or a tuple of numbers")?)
             }
             "prove" => Goal::Prove(reader.typed(&p["claim"], Type::Truth, 1)?),
             _ => Goal::Find,
@@ -650,7 +693,10 @@ fn same(a: Option<Type>, b: Option<Type>) -> Result<Option<Type>> {
             Some(Set(Some(collect(columns)?)))
         }
         (a, b) => {
-            ensure!(a == b, "numbers, truth values, labels and sets do not mix");
+            ensure!(
+                a == b,
+                r#"numbers, truth values, labels and sets do not mix. "x" is a label, and ["var", "x"] the value of a name"#
+            );
             a
         }
     })
@@ -737,7 +783,7 @@ impl Reader {
             let v = Atom::of(e)?;
             return Ok((v.kind(), Expr::Atom(v)));
         }
-        let (tag, args) = op(e)?;
+        let (tag, args) = op(e).context(EXPRESSION)?;
         if let Some(q) = given::asked(e) {
             return self.answer(e, q);
         }
@@ -812,10 +858,12 @@ impl Reader {
             ("union" | "intersection", [_, _, ..]) | ("difference", [_, _]) => {
                 self.sets(args, depth)?
             }
-            ("tuple", _) => bail!(
-                "a tuple is only a member of a set that is written out, or the cost of an optimum"
+            ("tuple", _) => bail!(TUPLE),
+            _ => bail!(
+                "there is no operator {tag} with {} arguments. The operators are {} and the families of the dictionary. {QUESTIONS}",
+                args.len(),
+                OPERATORS.join(", ")
             ),
-            _ => bail!("there is no operator {tag} with {} arguments", args.len()),
         };
         Ok((kind, Expr::Apply(tag.to_owned(), xs)))
     }
@@ -928,7 +976,10 @@ impl Reader {
             {
                 (d, rule, body)
             }
-            _ => bail!("there is no question {tag} with {} parts", args.len()),
+            _ => bail!(
+                "there is no question {tag} with {} parts. {QUESTIONS}",
+                args.len()
+            ),
         };
         let names: Vec<_> = obj(domains)?.keys().map(String::as_str).collect();
         let (outside, around) = (self.scope.len(), self.around.len());
@@ -1051,7 +1102,9 @@ impl Reader {
         if has(d, "subset") {
             fields(d, &["subset"])?;
             let (mut columns, mut axes) = (vec![], vec![]);
-            for axis in array(&d["subset"])? {
+            for axis in array(&d["subset"]).context(SUBSET)? {
+                let endless = matches!(axis.as_str(), Some("integer" | "rational"));
+                ensure!(axis.is_array() || axis.is_object() || endless, SUBSET);
                 let (kind, values) = self.values(axis, depth + 1)?;
                 ensure!(
                     values.listed(),
@@ -1086,7 +1139,7 @@ impl Reader {
         let values = match d.as_str() {
             Some("integer") => Values::Integers,
             Some("rational") => Values::Rationals,
-            Some(_) => bail!("expected \"integer\" or \"rational\""),
+            Some(_) => bail!(DOMAIN),
             None if has(d, "from") => {
                 fields(d, &["from"])?;
                 let call = self.call(&d["from"])?;
@@ -1097,6 +1150,7 @@ impl Reader {
                 Values::From(call)
             }
             None => {
+                ensure!(has(d, "range"), DOMAIN);
                 fields(d, &["range"])?;
                 let [a, b] = array(&d["range"])? else {
                     bail!("expected inclusive endpoints")
