@@ -766,7 +766,7 @@ def primeRoot (p : Nat) (cs : List Int) : Option Number.Field :=
     let m : List (Fin p) := cs.map fun c => Lean.Grind.Ring.intCast.intCast c
     if h : Extension.finite (List.finRange p) m = true then
       some (Number.adjoin (Number.modulo p (Prime.of_test hp)) m
-        ((Extension.finite_iff (all := List.finRange p) List.mem_finRange m).mp h))
+        ((Extension.finite_iff (all := List.finRange p) every_below m).mp h))
     else none
   else none
 
@@ -834,7 +834,7 @@ def galoisRing (p : Nat) (cs : List Int) : Option Number.Ring :=
     let m : List (Fin p) := cs.map fun c => Lean.Grind.Ring.intCast.intCast c
     if h : Extension.finite (List.finRange p) m = true then
       some (Number.galois p (Prime.of_test hp) m
-        ((Extension.finite_iff (all := List.finRange p) List.mem_finRange m).mp h))
+        ((Extension.finite_iff (all := List.finRange p) every_below m).mp h))
     else none
   else none
 

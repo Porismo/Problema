@@ -236,6 +236,7 @@ inductive Query (n : Nat) where
 def flag (b : Bool) : Rat := if b then 1 else 0
 def labels (xs : List (Fin n)) : List (Option Rat) := xs.map fun i => some i.val
 
+attribute [-instance] Fin.instLinearOrderPackage in
 def Request.emit (u : Fin m) (f : Fin n → Fin m) (ok : Bool) : Request → List (Option Rat)
   | .homomorphism => [some (flag ok)]
   | .kernel => if ok then labels ((List.finRange n).filter fun x => f x == u) else []

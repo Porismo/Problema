@@ -502,6 +502,161 @@ judged r#"{"domains":{"x":"integer"},"where":true,"ask":"prove","claim":["gt",["
 judged r#"{"domains":{"x":"integer"},"where":true,"ask":"prove","claim":["le",["div",1,["var","x"]],1]}"#
   some [(w!"x", .int 1)], some (), [] is ⟨some true, some false, some false⟩
 
+/-! ### Sets and relations -/
+
+-- A set has each member once, in no order. Numbers are compared exactly.
+holds r#"["eq",["set",3,1,["var","x"],1],["set",1,2,3]]"#
+holds r#"["eq",["set",["div",2,4],["div",4,2]],["set",2,["div",1,2]]]"#
+fails r#"["eq",["set",1,2],["set",1,2,3]]"#
+holds r#"["ne",["set",1,2],["set",1,3]]"#
+holds r#"["ne",["set"],["set",1]]"#
+holds r#"["eq",["set"],["set"]]"#
+holds r#"["eq",["set","tan","red"],["set","red","tan"]]"#
+holds r#"["eq",["set",true,["lt",2,1]],["set",false,true]]"#
+holds r#"["distinct",["set"],["set",1],["set",2],["set",1,2]]"#
+fails r#"["distinct",["set",1,2],["set",2,1]]"#
+-- A set without a value for one of its members has no value.
+fails r#"["eq",["set",["div",1,0]],["set",["div",1,0]]]"#
+fails r#"["ne",["set",1,["div",1,0]],["set"]]"#
+-- Members are single values or tuples.
+holds r#"["in",2,["set",1,["var","x"]]]"#
+fails r#"["in",3,["set",1,2]]"#
+holds r#"["not",["in",3,["set",1,2]]]"#
+holds r#"["not",["in",3,["set"]]]"#
+holds r#"["in",1,"a",["set",["tuple",2,"b"],["tuple",1,"a"]]]"#
+fails r#"["in",1,"b",["set",["tuple",2,"b"],["tuple",1,"a"]]]"#
+holds r#"["eq",["set",["tuple",1,"a"],["tuple",["div",2,2],"a"]],["set",["tuple",1,"a"]]]"#
+fails r#"["in",["div",1,0],["set",1]]"#
+fails r#"["not",["in",["div",1,0],["set"]]]"#
+fails r#"["not",["in",1,["set",["div",1,0]]]]"#
+holds r#"["eq",["size",["set",1,1,2]],2]"#
+holds r#"["eq",["size",["set"]],0]"#
+fails r#"["ge",["size",["set",["div",1,0]]],0]"#
+holds r#"["subset",["set",1,3],["set",3,2,1]]"#
+holds r#"["subset",["set"],["set",1]]"#
+holds r#"["subset",["set"],["set"]]"#
+fails r#"["subset",["set",1,4],["set",3,2,1]]"#
+holds r#"["eq",["union",["set",1,5],["set",2,5],["set",0]],["set",0,1,2,5]]"#
+holds r#"["eq",["intersection",["set",1,5,7],["set",7,2,5],["set",0,5]],["set",5]]"#
+holds r#"["eq",["difference",["set",1,5,7],["set",7,2]],["set",1,5]]"#
+fails r#"["eq",["difference",["set",1],["set",["div",1,0]]],["set",1]]"#
+holds r#"["eq",["union",["set"],["set",["tuple",1,2]]],["set",["tuple",1,2]]]"#
+-- The set of the values at all solutions. All of them have to be defined.
+holds r#"["eq",["set",{"k":{"range":[-2,2]}},true,["mul",["var","k"],["var","k"]]],["set",0,1,4]]"#
+holds r#"["eq",["set",{"k":[]},true,["var","k"]],["set"]]"#
+holds r#"["eq",["set",{"k":[1,2]},true,["var","k"],["lt",["var","k"],["var","x"]]],["set",["tuple",2,false],["tuple",1,true]]]"#
+fails r#"["ne",["set",{"k":[0,1]},true,["div",1,["var","k"]]],["set"]]"#
+holds r#"["eq",["set",{"k":[0,1]},["ne",["var","k"],0],["div",1,["var","k"]]],["set",1]]"#
+fails r#"["ne",["set",{"k":[1,2]},true,["var","k"],["div",1,["sub",["var","k"],1]]],["set"]]"#
+-- All subsets are values of a name, also the empty one. A part without a value adds nothing.
+holds r#"["eq",["count",{"s":{"subset":[{"range":[1,3]}]}},true],8]"#
+holds r#"["eq",["count",{"s":{"subset":[[1,2],["a","b"]]}},true],16]"#
+holds r#"["eq",["count",{"s":{"subset":[[1,1,["div",1,0]]]}},true],2]"#
+holds r#"["eq",["set",{"s":{"subset":[[]]}},true,["size",["var","s"]]],["set",0]]"#
+holds r#"["eq",["unique",{"s":{"subset":[[]]}},true,["var","s"]],["set"]]"#
+holds r#"["eq",["set",{"s":{"subset":[[1,2],[]]}},true,["size",["var","s"]]],["set",0]]"#
+holds r#"["prove",{"s":{"subset":[[1,2],["a","b"]]}},["in",["var","x"],"a",["var","s"]],["ge",["size",["var","s"]],1]]"#
+holds r#"["eq",["unique",{"s":{"subset":[["b","a"]]}},["eq",["size",["var","s"]],2],["var","s"]],["set","a","b"]]"#
+holds r#"["eq",["count",{"d":{"subset":[{"from":["divisors",["gcd",12,18],["lcm",4,6]]}]}},true],4]"#
+-- The members of a set are values of a name. A set without a value has none.
+holds r#"["eq",["sum",{"k":{"in":["set",3,1,1]}},true,["var","k"]],4]"#
+holds r#"["eq",["count",{"k":{"in":["set"]}},true],0]"#
+holds r#"["eq",["count",{"k":{"in":["set",1,["div",1,0]]}},true],0]"#
+holds r#"["eq",["count",{"s":{"subset":[["a","b"]]},"k":{"in":["var","s"]}},true],4]"#
+-- Lists, choices and inner questions can give sets.
+holds r#"["eq",["count",{"s":[["set",1],["set"],["set",1,1]]},true],2]"#
+holds r#"["eq",["if",["in",1,["set",1]],["set",1],["set"]],["set",1]]"#
+fails r#"["eq",["when",false,["set"]],["set"]]"#
+
+-- The members of a set have one kind and equally many parts. There are no sets of sets.
+refused r#"["eq",["size",["set",1,"a"]],2]"#
+refused r#"["eq",["size",["set",1,["tuple",1,2]]],2]"#
+refused r#"["eq",["size",["set",["tuple",1]]],1]"#
+refused r#"["eq",["size",["set",["set",1]]],1]"#
+refused r#"["eq",["size",["set",["tuple",1,["set"]]]],1]"#
+refused r#"["in",3,["set","a"]]"#
+refused r#"["in",1,2,["set",1]]"#
+refused r#"["in",["tuple",1,2],["set",["tuple",1,2]]]"#
+refused r#"["in",["set"]]"#
+refused r#"["in",1,2]"#
+refused r#"["in",["set"],["set"]]"#
+refused r#"["eq",["set",1],["set","a"]]"#
+refused r#"["eq",["set",1],1]"#
+refused r#"["eq",["tuple",1,2],["tuple",1,2]]"#
+refused r#"["lt",["set"],["set",1]]"#
+refused r#"["eq",["size",3],1]"#
+refused r#"["eq",["size",["set"],["set"]],0]"#
+refused r#"["subset",["set"]]"#
+refused r#"["subset",["set",1],["set",true]]"#
+refused r#"["eq",["union",["set",1]],["set",1]]"#
+refused r#"["eq",["union",["set",1],["set",["tuple",1,2]]],["set",1]]"#
+refused r#"["eq",["difference",["set"],["set"],["set"]],["set"]]"#
+refused r#"["set",1]"#
+refused r#"["eq",["add",["set",1],1],1]"#
+refused r#"["table",[["set",1]],[[1]]]"#
+refused r#"["eq",["set",{"k":[1]},true,["set",["var","k"]]],["set"]]"#
+refused r#"["eq",["set",{"k":[1]},true,["tuple",["var","k"],1]],["set"]]"#
+refused r#"["eq",["set",{"k":[1]},true],["set"]]"#
+refused r#"["eq",["divisors",["gcd",["set",12],18]],6]"#
+refused r#"["exists",{"s":{"subset":[["a","b"]]}},["eq",["divisors",["gcd",["var","s"],18]],6]]"#
+refused r#"["exists",{"s":{"subset":["integer"]}},true]"#
+refused r#"["exists",{"s":{"subset":[]}},true]"#
+refused r#"["exists",{"s":{"subset":[[1,"a"]]}},true]"#
+refused r#"["exists",{"s":{"subset":[{"subset":[[1]]}]}},true]"#
+refused r#"["exists",{"k":{"in":["set",["tuple",1,2]]}},true]"#
+refused r#"["exists",{"k":{"in":["add",1,2]}},true]"#
+meaningless r#"{"s":{"subset":[[1,2]]}}"# "true" r#""ask":"min","cost":["var","s"]"#
+meaningless r#"{"s":{"subset":[[1,2]]}}"# "true" r#""ask":"min","cost":["tuple",["var","s"],1]"#
+sensible r#"{"s":{"subset":[[1,2]]}}"# "true" r#""ask":"min","cost":["tuple",["size",["var","s"]],1]"#
+meaningless r#"{"s":{"subset":[{"in":["var","s"]}]}}"# "true" r#""ask":"one""#
+
+-- A set is an answer in its one form: a member too many, too few or in another place is wrong.
+macro "largest " s:term " is " x:term : command =>
+  `(judged r#"{"domains":{"s":{"subset":[{"range":[1,4]}]}},"where":["prove",{"k":{"in":["var","s"]}},true,["not",["in",["add",["var","k"],1],["var","s"]]]],"ask":"max","cost":["tuple",["size",["var","s"]],["sum",{"k":{"in":["var","s"]}},true,["var","k"]]]}"#
+    none, some [(w!"s", $s)], [] is ⟨some false, some true, some $x⟩)
+largest .set [[.int 2], [.int 4]] is true
+largest .set [[.int 2]] is false
+largest .set [[.int 1], [.int 4]] is false
+largest .set [[.int 1], [.int 2], [.int 4]] is false
+largest .set [[.int 4], [.int 2]] is false
+largest .set [[.int 2], [.int 4], [.int 4]] is false
+largest .set [[.int 2, .int 4]] is false
+largest .set [[.int 2], [.int 5]] is false
+largest .set [[.ratio 2], [.int 4]] is false
+judged r#"{"domains":{"r":{"subset":[["b","a"],[1]]}},"where":["in","b",1,["var","r"]],"ask":"all"}"#
+  some [(w!"r", .set [[.word w!"b", .int 1]])],
+  some [[(w!"r", .set [[.word w!"b", .int 1]])], [(w!"r", .set [[.word w!"a", .int 1], [.word w!"b", .int 1]])]],
+  [] is ⟨some true, some true, some true⟩
+judged r#"{"domains":{"r":{"subset":[["b","a"],[1]]}},"where":["in","b",1,["var","r"]],"ask":"all"}"#
+  some [(w!"r", .set [[.word w!"a", .int 1]])], some [[(w!"r", .set [[.word w!"b", .int 1]])]],
+  [] is ⟨some false, some true, none⟩
+judged r#"{"domains":{"k":{"in":["var","r"]},"r":{"subset":[[2,1]]}},"where":["eq",["size",["var","r"]],2],"ask":"all"}"#
+  some [(w!"k", .int 3), (w!"r", .set [[.int 1], [.int 2]])],
+  some [[(w!"k", .int 1), (w!"r", .set [[.int 1], [.int 2]])], [(w!"k", .int 2), (w!"r", .set [[.int 1], [.int 2]])]],
+  [] is ⟨some false, some true, some true⟩
+-- Rows with sets in the hints: x² is the number of members.
+judged r#"{"domains":{"r":{"subset":[["b","a"]]},"x":"rational"},"where":["eq",["mul",["var","x"],["var","x"]],["size",["var","r"]]],"ask":"one"}"#
+  some [(w!"r", .set [[.word w!"b"]]), (w!"x", .int (-1))], some [(w!"r", .set []), (w!"x", .int 0)], [] is
+  ⟨some true, some true, some true⟩
+-- The transitive relations on two labels.
+counts r#"{"r":{"subset":[["a","b"],["a","b"]]}}"#
+  r#"["prove",{"x":["a","b"],"y":["a","b"],"z":["a","b"]},["and",["in",["var","x"],["var","y"],["var","r"]],["in",["var","y"],["var","z"],["var","r"]]],["in",["var","x"],["var","z"],["var","r"]]]"# 13
+-- A set is settled only if all its members are.
+unsettled r#"{"n":[1]}"# r#"["eq",["set",{"x":"integer"},["gt",["var","x"],["var","n"]],["var","x"]],["set"]]"#
+unsettled r#"{"n":[1]}"# r#"["in",["var","n"],["set",["var","n"],["count",{"x":"integer"},["gt",["var","x"],["var","n"]]]]]"#
+unsettled r#"{"s":{"subset":[[["count",{"x":"integer"},["gt",["var","x"],0]]]]}}"# "true"
+unsettled r#"{"s":{"in":["set",["count",{"x":"integer"},["gt",["var","x"],0]]]}}"# "true"
+counts r#"{"n":[1,2]}"#
+  r#"["eq",["set",{"x":"integer"},["le",["mul",["var","x"],["var","x"]],["var","n"]],["abs",["var","x"]]],["set",0,1]]"# 2
+-- A known set limits the parts of its members, and the empty set has none.
+counts r#"{"x":"rational"}"# r#"["and",["in",["var","x"],["set",5,2,["div",1,2]]],["eq",["floor",["var","x"]],["var","x"]]]"# 2
+counts r#"{"x":"integer","y":"integer"}"#
+  r#"["in",["mul",2,["var","x"]],["var","y"],["set",["tuple",-4,1],["tuple",3,1],["tuple",2,9]]]"# 2
+counts r#"{"x":"integer"}"# r#"["in",["var","x"],["set"]]"# 0
+counts r#"{"s":{"subset":[[1,2,3]]},"x":"integer"}"# r#"["in",["mul",["var","x"],["var","x"]],["var","s"]]"# 8
+unsettled r#"{"x":"integer"}"# r#"["not",["in",["var","x"],["set",1]]]"#
+unsettled r#"{"x":"integer"}"# r#"["in",["var","x"],"a",["set",["tuple",1,["if",["lt",["var","x"],1],"a","b"]]]]"#
+
 /-! ### Names that are searched in the other way -/
 
 /-- The search takes these ranges as integers with two conditions. -/
@@ -605,6 +760,21 @@ example : Posed
     "Choose a value for each name. A name takes each value once and leaves out what has no value. An expression has no value if a part that it needs has none. One part can decide \"and\", \"or\" or \"implies\". Then the other parts need no value. A condition without a value does not hold.\nA division by 0 has no value.\nLet $q range over the integers.\nRequire (($q * $q) = (4 / 9)).\nFind one solution."
     (sense squares_known) := by posed squares_known
 
+-- The same with sets.
+noncomputable def relation : Statement :=
+  question% "{\"domains\":{\"r\":{\"subset\":[[\"a\",\"b\"],[1,2]]},\"x\":{\"in\":[\"set\",{\"y\":[\"a\",\"b\"]},[\"in\",[\"var\",\"y\"],1,[\"var\",\"r\"]],[\"var\",\"y\"]]}},\"where\":[\"and\",[\"subset\",[\"set\",[\"tuple\",\"a\",2]],[\"var\",\"r\"]],[\"eq\",[\"size\",[\"difference\",[\"var\",\"r\"],[\"set\",{\"y\":[\"a\",\"b\"]},true,[\"var\",\"y\"],1]]],2]],\"ask\":\"all\"}"
+theorem relation_known : known ⟨[], [], []⟩ [] relation = true := by decide +kernel
+example : Posed
+    "{\"domains\":{\"r\":{\"subset\":[[\"a\",\"b\"],[1,2]]},\"x\":{\"in\":[\"set\",{\"y\":[\"a\",\"b\"]},[\"in\",[\"var\",\"y\"],1,[\"var\",\"r\"]],[\"var\",\"y\"]]}},\"where\":[\"and\",[\"subset\",[\"set\",[\"tuple\",\"a\",2]],[\"var\",\"r\"]],[\"eq\",[\"size\",[\"difference\",[\"var\",\"r\"],[\"set\",{\"y\":[\"a\",\"b\"]},true,[\"var\",\"y\"],1]]],2]],\"ask\":\"all\"}"
+    "Choose a value for each name. A name takes each value once and leaves out what has no value. An expression has no value if a part that it needs has none. One part can decide \"and\", \"or\" or \"implies\". Then the other parts need no value. A condition without a value does not hold.\nA set has each of its members once, in no particular order. It has no value if one of its members has none.\nin(e, s) is true if e is a member of s. With more parts before s, their tuple is the member.\nsize(s) is the number of members of s.\nsubset(s, t) is true if every member of s is a member of t.\ndifference(s, t) has the members of s that are no members of t.\nThe subsets of A are all sets with members from A, also the empty set. A x B stands for the tuples with one part from A and one from B.\nA name that ranges over the members of a set without a value has no values.\nLet $r range over the subsets of [\"a\", \"b\"] x [1, 2].\nLet $x range over the members of (the set of $y over $y in [\"a\", \"b\"] with in($y, 1, $r)).\nRequire (subset(set(tuple(\"a\", 2)), $r) and (size(difference($r, (the set of tuple($y, 1) over $y in [\"a\", \"b\"]))) = 2)).\nFind every solution."
+    (sense relation_known) := by posed relation_known
+/-- error: (kernel) application type mismatch -/
+#guard_msgs (substring := true) in
+example : Posed
+    "{\"domains\":{\"r\":{\"subset\":[[\"a\",\"b\"],[1,2]]},\"x\":{\"in\":[\"set\",{\"y\":[\"a\",\"b\"]},[\"in\",[\"var\",\"y\"],1,[\"var\",\"r\"]],[\"var\",\"y\"]]}},\"where\":[\"and\",[\"subset\",[\"set\",[\"tuple\",\"a\",2]],[\"var\",\"r\"]],[\"eq\",[\"size\",[\"difference\",[\"var\",\"r\"],[\"set\",{\"y\":[\"a\",\"b\"]},true,[\"var\",\"y\"],1]]],2]],\"ask\":\"all\"}"
+    "Choose a value for each name. A name takes each value once and leaves out what has no value. An expression has no value if a part that it needs has none. One part can decide \"and\", \"or\" or \"implies\". Then the other parts need no value. A condition without a value does not hold.\nA set has each of its members once, in no particular order. It has no value if one of its members has none.\nin(e, s) is true if e is a member of s. With more parts before s, their tuple is the member.\nsize(s) is the number of members of s.\nsubset(s, t) is true if every member of s is a member of t.\ndifference(s, t) has the members of s that are no members of t.\nThe subsets of A are all sets with members from A, also the empty set. A x B stands for the tuples with one part from A and one from B.\nA name that ranges over the members of a set without a value has no values.\nLet $r range over the subsets of [\"a\", \"b\"] x [1, 2].\nLet $x range over the members of (the set of $y over $y in [\"a\", \"b\"] with in($y, 1, $r)).\nRequire (subset($r, set(tuple(\"a\", 2))) and (size(difference($r, (the set of tuple($y, 1) over $y in [\"a\", \"b\"]))) = 2)).\nFind every solution."
+    (sense relation_known) := by posed relation_known
+
 -- A certificate cannot bring its own families, not even under a name of the library.
 noncomputable def forged : Solver := ⟨⟨w!"divisors", fun _ => none⟩, fun _ => none, rfl⟩
 noncomputable def Fake.divisors : Solver := forged
@@ -637,6 +807,21 @@ example : Answer.ofJson .one (.object (.cons w!"q" (e!["div" | .cons (.int 2) (.
 example : Answer.ofJson .count (.int (-1)) = none ∧ Answer.ofJson .count (.word w!"infinite") = none ∧
     Answer.ofJson (.prove (.bool true)) (.bool false) = none ∧ Answer.ofJson .classify (.word w!"many") = none :=
   ⟨rfl, rfl, rfl, rfl⟩
+
+-- A set has one text. Its members stand in increasing order, each of them once.
+example : Answered "{\"s\":[\"set\",[\"tuple\",\"b\",1],[\"tuple\",\"b\",[\"div\",3,2]]],\"t\":[\"set\"]}"
+    (r := .one) [(w!"s", .set [[.word w!"b", .int 1], [.word w!"b", .ratio (mkRat 3 2)]]), (w!"t", .set [])] := by
+  answered
+example : Value.ofJson e!["set", .int (-1), .int 2, .bool false, .bool true, .word w!"a", .word w!"ab", .word w!"b"] =
+    some (.set [[.int (-1)], [.int 2], [.bit false], [.bit true], [.word w!"a"], [.word w!"ab"], [.word w!"b"]]) := by
+  decide +kernel
+example : Value.ofJson e!["set", .int 2, .int 1] = none := by decide +kernel
+example : Value.ofJson e!["set", .int 1, .int 1] = none := by decide +kernel
+example : Value.ofJson e!["set", .word w!"b", .word w!"ab"] = none := by decide +kernel
+example : Value.ofJson e!["set", e!["tuple", .int 1]] = none := by decide +kernel
+example : Value.ofJson e!["set", e!["tuple"]] = none := by decide +kernel
+example : Value.ofJson e!["set", e!["set", .int 1]] = none := by decide +kernel
+example : Value.ofJson e!["tuple", .int 1, .int 2] = none := by decide +kernel
 
 open Lean Meta Elab Tactic in
 /-- Leave `a = b` to the kernel, which calculates both sides. -/

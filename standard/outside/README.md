@@ -9,7 +9,7 @@ a generator of school mathematics worded in English, from arithmetic and
 algebra to probability.
 
 **Of 1,420 questions, Problema can state 1,355 (95%) and certifies an answer
-to 1,296 (91%).** 1,295 of these answers equal the published one and none
+to 1,298 (91%).** 1,297 of these answers equal the published one and none
 differs from it. The remaining question has no single answer, which Problema
 proves. Every wording becomes one question, and every answer has one
 certificate.
@@ -20,8 +20,8 @@ certificate.
 | --- | ---: | ---: | ---: | ---: |
 | Asked | 1,120 | 300 | 1,420 | 100% |
 | Stated in Problema's language | 1,059 | 296 | 1,355 | 95.4% |
-| Certified by Lean and Nanoda | 1,016 | 280 | 1,296 | 91.3% |
-| Equal to the published answer | 1,015 | 280 | 1,295 | 91.2% |
+| Certified by Lean and Nanoda | 1,018 | 280 | 1,298 | 91.4% |
+| Equal to the published answer | 1,017 | 280 | 1,297 | 91.3% |
 | Different from it | 0 | 0 | 0 | 0% |
 | Proved to have no single answer | 1 | 0 | 1 | 0.1% |
 
@@ -37,7 +37,7 @@ Of the 71 modules, 61 are certified completely and three not at all. The
   were changed after a first look at these questions
   ([Corrections](#method)). So the numbers above are not those of a blind test.
 - **Second opinion.** Nietslov solves 467 of the certified questions on its own,
-  each with the same result, and leaves 18 open. The other 811 are stated in the
+  each with the same result, and leaves 18 open. The other 813 are stated in the
   general language, which the command `manifest` cannot translate for it. In the
   first run Nietslov solved 871 questions. Together the two runs have its
   agreement for 931.
@@ -51,13 +51,13 @@ Of the 71 modules, 61 are certified completely and three not at all. The
 
 ## What is missing
 
-124 questions have no certificate. 65 of them cannot be stated, and 59 exceed a
+122 questions have no certificate. 65 of them cannot be stated, and 57 exceed a
 limit.
 
 | Missing | Questions | Detail |
 | --- | ---: | --- |
 | Roots and factors of polynomials | 48 | 24 ask for a factorization. All of them split into linear factors, so the rational roots with their multiplicities would be enough, and 14 fit the present root search. The other 24 exceed that search: 22 need more than 256 trial divisors and 2 more than 1,024 evaluation terms. These 2 pass once the common factor of the coefficients is cancelled. |
-| Larger primes | 33 | The question asks whether a smaller number divides the given one, and Problema tries them one by one. That is enough for numbers up to about 9,000 and for larger ones with a small factor. The numbers here have up to 12 digits. |
+| Larger primes | 31 | The question asks whether a smaller number divides the given one, and Problema tries them one by one. That is enough to test numbers up to about 18,000, to list the prime factors of numbers up to about 9,000, and for larger ones with a small factor. The numbers here have up to 12 digits. |
 | Square roots | 20 | 11 divide by a root and 8 need a square factor taken out of one, which the [radicals form](../../docs/guide.md#exact-quadratic-radicals) does not do. The form would do for the last one, but the translator has no rule for it. |
 | Fractional powers of a variable | 20 | No form simplifies them. |
 | Larger expressions | 2 | Two products of polynomials have too many terms before like ones are collected. |
@@ -90,7 +90,7 @@ that the guide denied.
 | --- | --- |
 | Finite questions with ten to twelve variables never certified, although the guide promises twelve. | Fixed before the first run. |
 | No question could use the answer of another: 55 questions could not be stated, and 314 answers were joined by a script. | A question can stand inside another, and [`answer`](../../docs/guide.md#the-answer-to-any-question) takes the certified answer to any question of the dictionary. |
-| No form asked whether a number is prime or which primes divide it (80 questions). | A condition on named unknowns asks both. 47 of the 80 are certified. |
+| No form asked whether a number is prime or which primes divide it (80 questions). | A condition on named unknowns asks both. 49 of the 80 are certified. |
 | Derivatives in several variables (13 questions). | One question asks for the derivative with every product of powers of the other variables. |
 
 ## Method
@@ -134,8 +134,9 @@ that the guide denied.
   denominators, certified in the first run, had no answer. So their old rule
   came back, and the search now spends more work on an optimum before it gives
   up. It also goes through a long range only as far as it has to, which helps
-  with composite numbers. No rule was changed because of a published answer. A
-  run with a new seed is still to be done.
+  with composite numbers, and it may visit twice as many values as before. No rule
+  was changed because of a published answer. A run with a new seed is still to be
+  done.
 
 ### Unclear wording
 
@@ -172,9 +173,9 @@ published one, except for the refuted question in
 | `train/algebra__polynomial_roots_composed` | 9 | 9 | 10 factoring a polynomial, 1 computed exponent |
 | `train/arithmetic__simplify_surd` | 0 | 0 | 20 square roots |
 | `train/numbers__is_prime` | 20 | 12 | 8 search too long |
-| `train/numbers__is_prime_composed` | 20 | 16 | 4 search too long |
+| `train/numbers__is_prime_composed` | 20 | 17 | 3 search too long |
 | `train/numbers__list_prime_factors` | 20 | 2 | 18 search too long |
-| `train/numbers__list_prime_factors_composed` | 20 | 17 | 3 search too long |
+| `train/numbers__list_prime_factors_composed` | 20 | 18 | 2 search too long |
 | `train/polynomials__expand` | 20 | 18 | 2 polynomial expression too large |
 | `train/polynomials__simplify_power` | 0 | 0 | 20 fractional powers |
 | `extrapolate/algebra__polynomial_roots_big` | 16 | 0 | 8 root divisor search exceeds 256 trials, 8 root divisor search too large, 4 factoring a polynomial |

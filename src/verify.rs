@@ -400,16 +400,17 @@ pub(crate) fn batch(pairs: Vec<(V, V)>, options: Check<'_>) -> Result<Vec<Outcom
     release(&mut cases, options)
 }
 
+pub(crate) fn fits(b: &V) -> Result<()> {
+    let size = serde_json::to_vec(b)?.len();
+    ensure!(size <= limits::BYTES, "certificate too large");
+    Ok(())
+}
+
 pub(crate) fn release(cases: &mut [Case], options: Check<'_>) -> Result<Vec<Outcome>> {
     ensure!(
         !options.require_coverage || matches!(options.only, All | Coverage),
         "coverage check required"
     );
-    let fits = |b: &V| -> Result<()> {
-        let size = serde_json::to_vec(b)?.len();
-        ensure!(size <= limits::BYTES, "certificate too large");
-        Ok(())
-    };
     let mut source = replay::HEADER.to_owned();
     let mut names = vec![];
     for case in cases.iter() {

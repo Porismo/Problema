@@ -175,8 +175,16 @@ theorem ask_agree {w : Nat} {row : Env → Env → Prop} {fs : List Fun} {f : Fu
   split at h
   · obtain ⟨g, -, rfl⟩ := Option.map_eq_some_iff.mp h
     simp only [solutions_agree hr (hf _ (.head _))]
-  · obtain ⟨g, -, rfl⟩ := Option.map_eq_some_iff.mp h
-    simp only [solutions_agree hr (hf _ (.head _)), hf _ (.tail _ (.head _))]
+  · next rule e es =>
+    split at h
+    · cases h
+      have same (x : Env) : tuple (e :: es) (x ++ a) = tuple (e :: es) (x ++ b) := by
+        rw [tuple, tuple, values_agree _ fun g m => hf g (.tail _ m) x]
+      simp only [solutions_agree hr (hf _ (.head _)), same]
+    · split at h
+      · obtain ⟨g, -, rfl⟩ := Option.map_eq_some_iff.mp h
+        simp only [solutions_agree hr (hf _ (.head _)), hf _ (.tail _ (.head _))]
+      · contradiction
   · contradiction
 
 /-- The names in an operation. -/
@@ -276,6 +284,10 @@ theorem plain_agree {w : Nat} (x : Data) {xs : Items} {f : Fun}
         rcases List.mem_cons.mp hk with rfl | hk
         · exact one hg e.left
         · exact many hf e.right k hk
+      · obtain ⟨g, hg, h⟩ := Option.bind_eq_some_iff.mp h
+        obtain ⟨fs, hf, rfl⟩ := Option.map_eq_some_iff.mp h
+        simp only [values_agree (g :: fs) (List.forall_mem_cons.mpr
+          ⟨one hg e.left, many hf e.right⟩)]
       · obtain ⟨F, -, h⟩ := Option.bind_eq_some_iff.mp h
         obtain ⟨vs, hv, rfl⟩ := Option.map_eq_some_iff.mp h
         simp only [results_agree hv (mentioned.eq_2 _ _ ▸ e)]
@@ -288,6 +300,20 @@ theorem source_mentions {xs ys : Items} {F : Family} (h : source library xs = so
     cases e
     simp [mentioned, mentions]
   · contradiction
+
+theorem asked_axes {xs : Items} {Ds} (h : axes library xs = some Ds) : asked xs = none := by
+  unfold asked
+  split
+  · split
+    · next hw => subst hw; simp [axes, domain] at h
+    · rfl
+  · rfl
+
+theorem across_agree {a b : Env} : (Ds : List (Env → Value → Prop)) → (∀ D ∈ Ds, D a = D b) →
+    ∀ m, Across Ds a m ↔ Across Ds b m
+  | [], _, [] | [], _, _ :: _ | _ :: _, _, [] => Iff.rfl
+  | D :: Ds, h, x :: m => by
+    rw [Across, Across, h D (.head _), across_agree Ds (fun D hD => h D (.tail _ hD)) m]
 
 /-- A family gets the same arguments in every row if they are an object. -/
 theorem results_asked {xs ys : Items} {F : Family} {read} {f} (h : results read ys = some f)
@@ -330,7 +356,11 @@ theorem term_agree : (d : Data) → {f : Fun} → term library d = some f → {a
 
 theorem operation_agree (w : Nat) : (xs : Items) → {f : Fun} → operation library w xs = some f →
     {a b : Env} → Agree (mentionedBy w xs) a b → f a = f b
-  | .nil, _, h, _, _, _ => by rw [operation] at h; contradiction
+  | .nil, _, h, _, _, _ => by
+    rw [operation] at h
+    split at h
+    · cases h; rfl
+    · contradiction
   | .cons (.object ds) xs, f, h, a, b, e => by
     rw [operation.eq_def] at h
     dsimp only at h
@@ -406,7 +436,13 @@ theorem domain_agree : (d : Data) → {D : Env → Value → Prop} → domain li
         cases plain : asked xs with
         | none => simp only [results_agree hv (source_mentions hs ▸ e.left.entries plain)]
         | some fs => simp only [results_asked hv hs plain a b]
-      · contradiction
+      · split at h
+        · obtain ⟨Ds, hD, rfl⟩ := Option.map_eq_some_iff.mp h
+          simp only [across_agree Ds (axes_agree xs hD (e.left.entries (asked_axes hD)))]
+        · split at h
+          · obtain ⟨f, hf, rfl⟩ := Option.map_eq_some_iff.mp h
+            simp only [term_agree (.list xs) hf e.left]
+          · contradiction
   | .int _, _, h, _, _, _ => by simp [domain] at h
   | .bool _, _, h, _, _, _ => by simp [domain] at h
   | .object .nil, _, h, _, _, _ => by simp [domain] at h
@@ -415,6 +451,18 @@ theorem domain_agree : (d : Data) → {D : Env → Value → Prop} → domain li
   | .object (.cons _ (.bool _) _), _, h, _, _, _ => by simp [domain] at h
   | .object (.cons _ (.object _) _), _, h, _, _, _ => by simp [domain] at h
   | .object (.cons _ (.list _) (.cons _ _ _)), _, h, _, _, _ => by simp [domain] at h
+
+theorem axes_agree : (ds : Items) → {Ds : List (Env → Value → Prop)} → axes library ds = some Ds →
+    {a b : Env} → Agree (mentioned ds) a b → ∀ D ∈ Ds, D a = D b
+  | .nil, _, h, _, _, _, _, m => by rw [axes] at h; cases h; nomatch m
+  | .cons d ds, _, h, _, _, e, D, m => by
+    rw [axes] at h
+    obtain ⟨C, hC, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨Ds, hD, rfl⟩ := Option.map_eq_some_iff.mp h
+    rw [mentioned] at e
+    rcases List.mem_cons.mp m with rfl | m
+    · exact domain_agree d hC e.left
+    · exact axes_agree ds hD e.right D m
 
 theorem frame_agree : (ds : Fields) → {row : Env → Env → Prop} → frame library ds = some row →
     {a b : Env} → Agree (mentionedIn ds) a b → row a = row b

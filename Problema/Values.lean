@@ -97,11 +97,13 @@ theorem both_grows : Grows both := by
   · match b with
     | some (.bit false) => match c with
       | some (.bit true) | some (.bit false) | some (.int _) | some (.ratio _) | some (.word _)
-      | none => exact .inr rfl
-    | some (.bit true) | some (.int _) | some (.ratio _) | some (.word _) | none => exact .inl rfl
+      | some (.tuple _) | some (.set _) | none => exact .inr rfl
+    | some (.bit true) | some (.int _) | some (.ratio _) | some (.word _) | some (.tuple _)
+    | some (.set _) | none => exact .inl rfl
   · match a with
     | some (.bit false) => exact .inr rfl
-    | some (.bit true) | some (.int _) | some (.ratio _) | some (.word _) | none => exact .inl rfl
+    | some (.bit true) | some (.int _) | some (.ratio _) | some (.word _) | some (.tuple _)
+    | some (.set _) | none => exact .inl rfl
   · exact .inr rfl
 
 theorem either_grows : Grows either := by
@@ -111,11 +113,13 @@ theorem either_grows : Grows either := by
   · match b with
     | some (.bit true) => match c with
       | some (.bit true) | some (.bit false) | some (.int _) | some (.ratio _) | some (.word _)
-      | none => exact .inr rfl
-    | some (.bit false) | some (.int _) | some (.ratio _) | some (.word _) | none => exact .inl rfl
+      | some (.tuple _) | some (.set _) | none => exact .inr rfl
+    | some (.bit false) | some (.int _) | some (.ratio _) | some (.word _) | some (.tuple _)
+    | some (.set _) | none => exact .inl rfl
   · match a with
     | some (.bit true) => exact .inr rfl
-    | some (.bit false) | some (.int _) | some (.ratio _) | some (.word _) | none => exact .inl rfl
+    | some (.bit false) | some (.int _) | some (.ratio _) | some (.word _) | some (.tuple _)
+    | some (.set _) | none => exact .inl rfl
   · exact .inr rfl
 
 theorem implies_grows : Grows fun a b => either (a.bind opposite) b := fun h k =>
@@ -168,12 +172,17 @@ theorem values_steady {r : Env} : (L : List (Fun × Fun)) →
     · show (p.1 r).bind _ = (p.2 r).bind _
       rw [e p (.head _), ih.2 fun q m => e q (.tail _ m)]
 
-theorem checked_steady (f : List Value → Value) :
-    Steady fun fs => some fun r => (values fs r).map f := by
+/-- A value that needs all parts. -/
+theorem whole_steady {β : Type} (f : List Value → Option β) :
+    Steady fun fs => some fun r => (values fs r).bind f := by
   intro L g h
   cases h
-  exact ⟨_, rfl, fun r => ⟨fun e => ((values_steady L).1 e).map f,
-    fun e => congrArg _ ((values_steady L).2 e)⟩⟩
+  exact ⟨_, rfl, fun r => ⟨fun e => ((values_steady L).1 e).bind,
+    fun e => congrArg (·.bind f) ((values_steady L).2 e)⟩⟩
+
+theorem checked_steady (f : List Value → Value) :
+    Steady fun fs => some fun r => (values fs r).map f := by
+  simpa only [Option.map_eq_bind] using whole_steady (some ∘ f)
 
 theorem operators_steady {w : Nat} {op} (h : operators.lookup w = some op) : Steady op := by
   have all : ∀ p ∈ operators, Steady p.2 := by
@@ -260,7 +269,8 @@ theorem choose_right {c f g : Finding (Option Value)} {c' f' g' : Fun} (hc : c.R
   match b, h with
   | some (.bit true), h => exact hf.at h
   | some (.bit false), h => exact hg.at h
-  | some (.int _), h | some (.ratio _), h | some (.word _), h | none, h => exact Option.some.inj h
+  | some (.int _), h | some (.ratio _), h | some (.word _), h | some (.tuple _), h
+  | some (.set _), h | none, h => exact Option.some.inj h
 
 theorem apply_right {w : Nat} {op : List Fun → Option Fun} (ho : operators.lookup w = some op)
     (L : List (Finding (Option Value) × Fun)) (all : ∀ p ∈ L, p.1.Right p.2) {v}
@@ -517,8 +527,8 @@ theorem direct_right (hL : ∀ p ∈ L, p.1.Right p.2) (hM : ∀ p ∈ M, p.1.Ri
     exact this
   · nomatch h
 
-theorem observe_right {e : Finding (Option Value)} {f : Fun} (h : e.Right f) {ys : List Env}
-    {vs : List (Option Value)} (k : observe e ys = some vs) : vs = ys.map f := by
+theorem observe_right {α : Type} {e : Finding (Option α)} {f : Env → Option α} (h : e.Right f)
+    {ys : List Env} {vs : List (Option α)} (k : observe e ys = some vs) : vs = ys.map f := by
   unfold observe at k
   split at k
   · next all =>
@@ -533,6 +543,44 @@ theorem and_nothing {p : Prop} {C : Clause × (Env → Prop) → Prop} :
     (p ∧ ∀ q ∈ ([] : List (Clause × (Env → Prop))), C q) ↔ p :=
   ⟨And.left, fun h => ⟨h, List.forall_mem_nil _⟩⟩
 
+theorem assemble_right (hL : ∀ p ∈ L, p.1.Right p.2) (hM : ∀ p ∈ M, p.1.Right p.2)
+    (hE : ∀ p ∈ E, p.1.Right p.2)
+    (hr : ∀ y, rule y = some (.bit true) ↔ ∀ p ∈ M, p.2 y = some (.bit true))
+    (nd : ((L.map Prod.fst).map Unknown.name).Nodup) {v : Finding (Option Value)}
+    (h : assemble (L.map Prod.fst) (M.map Prod.fst) (E.map Prod.fst) = some v) :
+    v.Right fun r => the (Gathered (solutions (Row (ranges L)) rule r) fun x =>
+      tuple (E.map Prod.snd) (x ++ r)) := by
+  obtain ⟨e, he, rfl⟩ := Option.map_eq_some_iff.mp h
+  obtain ⟨f, hf, right⟩ := Finding.lift_right (whole_steady Members.parts)
+    (E.map fun p => (p.1.look.value, p.2)) (List.forall_mem_map.mpr fun p m => (hE p m).look.value)
+    (v := e) (by rw [List.map_map] at he ⊢; exact he)
+  have ef : f = tuple (E.map Prod.snd) := by
+    cases hf
+    rw [List.map_map, funext Members.parts_eq]
+    rfl
+  subst ef
+  have same (a b : Env) (k : ∀ n, a.lookup n = b.lookup n) :
+      tuple (E.map Prod.snd) a = tuple (E.map Prod.snd) b :=
+    congrArg (·.bind fun vs => vs.mapM Value.atom) (values_agree _
+      (List.forall_mem_map.mpr fun p m => (hE p m).depends a b fun n _ => k n))
+  have found {r : Env} {ys : List Env}
+      (listed : Listed ((L.map Prod.fst).map Unknown.name) (solutions (Row (ranges L)) rule r) r
+        ys) : the (Gathered (solutions (Row (ranges L)) rule r) fun x =>
+          tuple (E.map Prod.snd) (x ++ r)) = Members.gathered (ys.map (tuple (E.map Prod.snd))) :=
+    (Members.gathered_listed ⟨listed.once, listed.mem⟩).trans
+      (congrArg Members.gathered (listed.observe same))
+  split
+  · next find e hf =>
+    cases right
+    exact funext fun r => (found (direct_right hL hM hr nd hf r)).symm
+  · intro r a k
+    obtain ⟨ys, hy, k⟩ := Option.bind_eq_some_iff.mp k
+    obtain ⟨vs, hv, rfl⟩ := Option.map_eq_some_iff.mp k
+    have := seek_right hL hM hr (C := []) (List.forall_mem_nil _) nd r
+    simp only [and_nothing] at this
+    rw [observe_right right hv]
+    exact found (this.1 ys hy)
+
 theorem reckon_right (hL : ∀ p ∈ L, p.1.Right p.2) (hM : ∀ p ∈ M, p.1.Right p.2)
     (hE : ∀ p ∈ E, p.1.Right p.2)
     (hr : ∀ y, rule y = some (.bit true) ↔ ∀ p ∈ M, p.2 y = some (.bit true)) {w : Nat}
@@ -542,6 +590,15 @@ theorem reckon_right (hL : ∀ p ∈ L, p.1.Right p.2) (hM : ∀ p ∈ M, p.1.Ri
   unfold reckon at h
   split at h
   · next nd =>
+    split at h
+    · next hw =>
+      subst hw
+      split at h
+      · contradiction
+      · match E, hE, h with
+        | [], _, _ => contradiction
+        | p :: E, hE, h => exact ⟨_, rfl, assemble_right hL hM hE hr nd h⟩
+    · next hw =>
     have seeks (r : Env) := by
       have := seek_right hL hM hr (C := []) (List.forall_mem_nil _) nd r
       simp only [and_nothing] at this
@@ -571,7 +628,8 @@ theorem reckon_right (hL : ∀ p ∈ L, p.1.Right p.2) (hM : ∀ p ∈ M, p.1.Ri
       match E, hE, this with
       | [p], hE, this =>
         cases this
-        refine ⟨_, by rw [List.map_cons, List.map_nil, ask, hc]; rfl, (funext fun r => ?_ : _ = _)⟩
+        refine ⟨_, by rw [List.map_cons, List.map_nil, ask, ite_eq_right hw, hc]; rfl,
+          (funext fun r => ?_ : _ = _)⟩
         have listed := direct_right hL hM hr nd hf r
         exact ((eq _ _ _ ⟨listed.once, listed.mem⟩).trans
           (congrArg g (listed.observe (same (hE p (.head _)))))).symm
@@ -614,7 +672,8 @@ theorem reckon_right (hL : ∀ p ∈ L, p.1.Right p.2) (hM : ∀ p ∈ M, p.1.Ri
             h ⟨x, hx, ne⟩⟩
         · obtain ⟨g, hg, rfl⟩ := Option.map_eq_some_iff.mp h
           obtain ⟨c, hc, eq⟩ := observed hg
-          refine ⟨_, by rw [List.map_cons, List.map_nil, ask, hc]; rfl, fun r a k => ?_⟩
+          refine ⟨_, by rw [List.map_cons, List.map_nil, ask, ite_eq_right hw, hc]; rfl,
+            fun r a k => ?_⟩
           obtain ⟨ys, hy, k⟩ := Option.bind_eq_some_iff.mp k
           obtain ⟨vs, hv, rfl⟩ := Option.map_eq_some_iff.mp k
           have listed := (seeks r).1 ys hy
@@ -721,6 +780,77 @@ theorem guess_right {w : Nat} {op} (ho : operators.lookup w = some op) {xs : Ite
         simp only [Option.bind_some, k]
         exact Guess.bounders_fit e ho _ _ G f (all_right L hL) k hf
 
+/-- The values of some expressions and of a last one. -/
+theorem values_last {f : Fun} {r : Env} : (fs : List Fun) → {vs : List Value} →
+    values (fs ++ [f]) r = some vs → ∃ us v, vs = us ++ [v] ∧ values fs r = some us ∧ f r = some v
+  | [], vs, h => by
+    obtain ⟨v, hv, h⟩ := Option.bind_eq_some_iff.mp h
+    cases h
+    exact ⟨[], v, rfl, rfl, hv⟩
+  | k :: fs, vs, h => by
+    obtain ⟨u, hu, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨ws, hw, rfl⟩ := Option.map_eq_some_iff.mp h
+    obtain ⟨us, v, rfl, h, hv⟩ := values_last fs hw
+    exact ⟨u :: us, v, rfl, by rw [values, hu, h]; rfl, hv⟩
+
+/-- If `["in", x, …, S]` is true, the parts are a member of the value of `S`. -/
+theorem in_true {op} (h : Members.operators.lookup w!"in" = some op) {fs : List Fun} {f : Fun}
+    {y : Env} (yes : (values (fs ++ [f]) y).bind op = some (.bit true)) :
+    ∃ m s, values fs y = some (m.map Atom.value) ∧ f y = some (.set s) ∧ m ∈ s := by
+  obtain ⟨vs, hv, e⟩ := Option.bind_eq_some_iff.mp yes
+  obtain ⟨p, hp, same⟩ := Members.operators_right h
+  cases Option.some.inj hp
+  obtain ⟨m, s, rfl, hm⟩ := the_some ((same vs).trans e)
+  obtain ⟨us, v, e, hu, hs⟩ := values_last _ hv
+  obtain ⟨rfl, last⟩ := List.append_inj' e rfl
+  cases last
+  exact ⟨m, s, hu, hs, of_decide_eq_true (Value.bit.inj hm).symm⟩
+
+theorem cut_right {α β : Type} (f : α → β) : (x : α) → (l : List α) →
+    ∃ k y, x :: l = k ++ [y] ∧ cut (f x) (l.map f) = (k.map f, f y)
+  | x, [] => ⟨[], x, rfl, rfl⟩
+  | x, y :: l =>
+    have ⟨k, z, e, h⟩ := cut_right f y l
+    ⟨x :: k, z, congrArg _ e, by rw [List.map_cons, cut, h, List.map_cons]⟩
+
+theorem members_known : {e : Estimate} → {s : List Tuple} → members e = some s →
+    e = .known (some (.set s))
+  | .known (some (.set _)), _, h => by cases h; rfl
+
+theorem limits_right {w : Nat} {op} (h : Members.operators.lookup w = some op) :
+    {L : List (Look × Fun)} → (∀ p ∈ L, p.1.Right p.2) →
+    (limits w (L.map fun p => p.1.guess)).Sound fun r => (values (L.map Prod.snd) r).bind op
+  | [], _, _, _, _, _ => trivial
+  | p :: L, hL, g, r, y, c => by
+    rw [List.map_cons, limits]
+    split
+    · next hw =>
+      subst hw
+      -- The last part has the known value, and the others are the parts of a member.
+      obtain ⟨K, q, e, front⟩ := cut_right (fun p : Look × Fun => p.1.guess) p L
+      rw [e, front]
+      rw [e] at hL
+      have known : (q.1.guess g r).Sound (q.2 y) y := (hL q (by simp)).guess g r y c
+      have member {s} (hs : members (q.1.guess g r) = some s)
+          (yes : (values ((K ++ [q]).map Prod.snd) y).bind op = some (.bit true)) :
+          ∃ m ∈ s, values (K.map Prod.snd) y = some (m.map Atom.value) := by
+        rw [members_known hs] at known
+        rw [List.map_append] at yes
+        obtain ⟨m, t, hm, ht, mem⟩ := in_true h yes
+        cases (ht.symm.trans known : some (Value.set t) = some (.set s))
+        exact ⟨m, mem, hm⟩
+      split
+      · trivial
+      · next hs =>
+        exact ⟨fun yes => (nomatch member hs yes), fun _ => Claim.any_holds,
+          fun _ => Claim.any_holds⟩
+      · next hs =>
+        refine ⟨fun yes => ?_, fun _ => Claim.any_holds, fun _ => Claim.any_holds⟩
+        obtain ⟨m, mem, hm⟩ := member hs yes
+        exact Guess.among_holds c _ _ (all_right K fun p m => hL p (List.mem_append_left _ m)) _ _
+          (List.mem_map.mpr ⟨m, mem, rfl⟩) hm
+    · trivial
+
 /-! ### Families -/
 
 theorem supplied_right {read : Items → Option Reading.Values} {xs : Items}
@@ -768,17 +898,23 @@ theorem compute_simple {w : Nat} {x : Data} {xs : Items} (hx : ∀ ds, x ≠ .ob
         match (generalizing := false) x, xs with
         | .list es, .cons (.list rs) .nil =>
           (runs library es).bind fun fs => (rows rs).bind fun rs =>
-          (Finding.lift (fun fs => some (table fs rs)) (fs.map Look.value)).map fun v =>
+          (Finding.lift (fun fs => some (Members.table fs rs)) (fs.map Look.value)).map fun v =>
             .about (mentioned es) v (.table rs (fs.map Look.guess))
         | _, _ => none
       else
         match operators.lookup w with
         | some op => (run library x).bind fun f => (runs library xs).bind fun fs =>
-          (Finding.apply w op ((f :: fs).map Look.value)).map fun v =>
+          (Finding.apply w (Members.quick w op) ((f :: fs).map Look.value)).map fun v =>
             .about (mentioned (.cons x xs)) v
               (guess w (x :: elements xs) ((f :: fs).map Look.guess))
-        | none => (solver library w).bind fun f => (supplied f.run (.cons x xs)).map fun vs =>
-          .about (mentioned (.cons x xs)) (vs.map only) fun _ _ => .nothing := by
+        | none =>
+          match Members.operators.lookup w with
+          | some op => (run library x).bind fun f => (runs library xs).bind fun fs =>
+            (Finding.lift (fun fs => some fun r => (values fs r).bind op)
+              ((f :: fs).map Look.value)).map fun v =>
+                .about (mentioned (.cons x xs)) v (limits w ((f :: fs).map Look.guess))
+          | none => (solver library w).bind fun f => (supplied f.run (.cons x xs)).map fun vs =>
+            .about (mentioned (.cons x xs)) (vs.map only) fun _ _ => .nothing := by
   cases x with
   | object ds => exact absurd rfl (hx ds)
   | _ => rw [compute.eq_def]; rfl
@@ -792,9 +928,12 @@ theorem operation_simple {library : List Family} {w : Nat} {x : Data} {xs : Item
             table fs rs
         | _, _ => none
       else
-        match operators.lookup w with
-        | some op => (term library x).bind fun f => (terms library xs).bind fun fs => op (f :: fs)
-        | none => (family library w).bind fun f =>
+        match operators.lookup w, relations.lookup w with
+        | some op, _ => (term library x).bind fun f =>
+          (terms library xs).bind fun fs => op (f :: fs)
+        | none, some p => (term library x).bind fun f => (terms library xs).map fun fs r =>
+          (values (f :: fs) r).bind fun vs => the (p vs)
+        | none, none => (family library w).bind fun f =>
           (results f.read (.cons x xs)).map fun vs r => (vs r).bind only := by
   cases x with
   | object ds => exact absurd rfl (hx ds)
@@ -818,6 +957,7 @@ theorem simple_right {w : Nat} (x : Data) {xs : Items} {l : Look}
       obtain ⟨ls, hl, h⟩ := Option.bind_eq_some_iff.mp h
       obtain ⟨rs, hrs, h⟩ := Option.bind_eq_some_iff.mp h
       obtain ⟨v, hv, rfl⟩ := Option.map_eq_some_iff.mp h
+      rw [Members.table_eq] at hv
       obtain ⟨L, rfl, ht, hL⟩ := row _ rfl hl
       obtain ⟨f, hf, right⟩ := Finding.lift_right (op := fun fs => some (table fs rs))
         (checked_steady _) (L.map fun p => (p.1.value, p.2))
@@ -838,6 +978,7 @@ theorem simple_right {w : Nat} (x : Data) {xs : Items} {l : Look}
       ⟨f, e, Look.about_right right sound (mentionedBy_plain hx ▸ operation_agree w _ e)⟩
     split at h
     · next op ho =>
+      rw [Members.quick_eq ho] at h
       obtain ⟨l, hl, h⟩ := Option.bind_eq_some_iff.mp h
       obtain ⟨ls, hls, h⟩ := Option.bind_eq_some_iff.mp h
       obtain ⟨v, hv, rfl⟩ := Option.map_eq_some_iff.mp h
@@ -859,16 +1000,40 @@ theorem simple_right {w : Nat} (x : Data) {xs : Items} {l : Look}
         rw [← List.map_cons (f := Prod.fst) (a := (l, f)), List.map_map]
         exact this
     · next ho =>
-      obtain ⟨F, hF, h⟩ := Option.bind_eq_some_iff.mp h
-      obtain ⟨vs, hv, rfl⟩ := Option.map_eq_some_iff.mp h
-      obtain ⟨g, hg, k⟩ := supplied_right hv
-      refine finish (f := fun r => (g r).bind only) ?_ (Finding.right_of fun r v e => ?_)
-        (nothing_sound _)
-      · rw [operation_simple hx, ite_eq_right hw]
-        simp only [ho, family_solver, hF, Option.map_some, Option.bind_some, F.exact, hg]
-      · rw [Finding.at_map] at e
-        obtain ⟨us, hu, rfl⟩ := Option.map_eq_some_iff.mp e
-        rcases (k r us hu).1 with e' | ⟨e', rfl⟩ <;> rw [e'] <;> rfl
+      split at h
+      · next op hs =>
+        obtain ⟨l, hl, h⟩ := Option.bind_eq_some_iff.mp h
+        obtain ⟨ls, hls, h⟩ := Option.bind_eq_some_iff.mp h
+        obtain ⟨v, hv, rfl⟩ := Option.map_eq_some_iff.mp h
+        obtain ⟨f, hf, hr⟩ := one hl
+        obtain ⟨L, rfl, ht, hL⟩ := many hls
+        have hL : ∀ p ∈ (l, f) :: L, p.1.Right p.2 := List.forall_mem_cons.mpr ⟨hr, hL⟩
+        obtain ⟨p, hp, same⟩ := Members.operators_right hs
+        obtain ⟨g, hg, right⟩ := Finding.lift_right (whole_steady op)
+          (((l, f) :: L).map fun p => (p.1.value, p.2))
+          (List.forall_mem_map.mpr fun p m => (hL p m).value) (v := v)
+          (by rw [List.map_map]; rw [← List.map_cons (f := Prod.fst) (a := (l, f)),
+                List.map_map] at hv; exact hv)
+        rw [List.map_map] at hg
+        cases hg
+        refine finish ?_ right ?_
+        · rw [operation_simple hx, ite_eq_right hw]
+          simp only [ho, hp, hf, ht, same]
+          rfl
+        · rw [← List.map_cons (f := Prod.fst) (a := (l, f)), List.map_map]
+          exact limits_right hs hL
+      · next hs =>
+        obtain ⟨F, hF, h⟩ := Option.bind_eq_some_iff.mp h
+        obtain ⟨vs, hv, rfl⟩ := Option.map_eq_some_iff.mp h
+        obtain ⟨g, hg, k⟩ := supplied_right hv
+        refine finish (f := fun r => (g r).bind only) ?_ (Finding.right_of fun r v e => ?_)
+          (nothing_sound _)
+        · rw [operation_simple hx, ite_eq_right hw]
+          simp only [ho, Members.operators_none hs, family_solver, hF, Option.map_some,
+            Option.bind_some, F.exact, hg]
+        · rw [Finding.at_map] at e
+          obtain ⟨us, hu, rfl⟩ := Option.map_eq_some_iff.mp e
+          rcases (k r us hu).1 with e' | ⟨e', rfl⟩ <;> rw [e'] <;> rfl
 
 /-! ### Domains -/
 
@@ -983,6 +1148,25 @@ theorem listed_right {ns : List Nat} {D : Env → Value → Prop} {f : Finding (
   claim := nofun
   guess := fun F e g r y c ⟨v, hv, hd⟩ => hv ▸ known F e g r y c v hd
   endless := nofun }
+
+theorem Finding.all_at {α : Type} (f : Finding α) (fs : List (Finding α)) (r : Env) :
+    (all (f :: fs)).at r = (f.at r).bind fun v => ((all fs).at r).map fun vs => v :: vs := by
+  rw [all.eq_def]
+  dsimp only
+  cases f <;> cases all fs <;> rfl
+
+/-- Several domains with lists of values, side by side with these lists. -/
+theorem Finding.all_right {r : Env} : (L : List (Finding (List Value) × (Env → Value → Prop))) →
+    (∀ p ∈ L, ∀ r us, p.1.at r = some us → ∀ v, v ∈ us ↔ p.2 r v) → {vss : List (List Value)} →
+    (Finding.all (L.map Prod.fst)).at r = some vss → vss.length = (L.map Prod.snd).length ∧
+      ∀ p ∈ vss.zip (L.map Prod.snd), ∀ v, v ∈ p.1 ↔ p.2 r v
+  | [], _, _, h => by cases h; exact ⟨rfl, nofun⟩
+  | (f, D) :: L, hL, _, h => by
+    rw [List.map_cons, all_at] at h
+    obtain ⟨us, hu, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨vss, hv, rfl⟩ := Option.map_eq_some_iff.mp h
+    have ⟨len, mem⟩ := all_right L (fun p m => hL p (.tail _ m)) hv
+    exact ⟨congrArg Nat.succ len, List.forall_mem_cons.mpr ⟨hL _ (.head _) r us hu, mem⟩⟩
 
 theorem Estimate.atMost_holds {a b : Estimate} {v w : Option Value} {y : Env} (h : a.Sound v y)
     (k : b.Sound w y) {p q : Rat} (hv : v.bind Value.rational = some p)
@@ -1104,14 +1288,14 @@ theorem from_right {ns : List Nat} {vs : Finding (List Value)} {g : Env → Opti
       ∀ v ∈ us, ∃ q, v = .number q)
     (numbers : ∀ r us, g r = some us → ∀ v ∈ us, ∃ q, v = .number q)
     (depends : ∀ {r s}, Agree ns r s → g r = g s) :
-    Pool.Right { values := some (vs.map once), start := some .everything } ns
+    Pool.Right { values := some (vs.map Members.apart), start := some .everything } ns
       fun r v => ∃ us, g r = some us ∧ v ∈ us := Pool.right_of rfl fun _ => {
   depends a b k := by rw [depends k]
   listed := by
     rintro _ ⟨⟩ r us e
     rw [Finding.at_map] at e
     obtain ⟨us, hu, rfl⟩ := Option.map_eq_some_iff.mp e
-    refine ⟨nodup_once _, fun v => mem_once.trans ?_⟩
+    refine ⟨Members.apart_nodup _, fun v => Members.mem_apart.trans ?_⟩
     rcases (h r us hu).1 with k | ⟨k, rfl⟩ <;> simp [k]
   start := by
     rintro _ ⟨⟩ r v ⟨us, hu, m⟩
@@ -1164,7 +1348,7 @@ theorem unknown_right : {xs : Items} → {l : Look} → Look.unknown xs = some l
 /-- The values of some expressions in a row, if all of them are settled. -/
 theorem gather_right {L : List (Look × Fun)} (hL : ∀ p ∈ L, p.1.Right p.2) {r : Env}
     {vs : List Value} (h : gather ((L.map Prod.fst).map Look.value) r = some vs) :
-    vs = once ((L.map Prod.snd).filterMap fun f => f r) := by
+    vs = Members.apart ((L.map Prod.snd).filterMap fun f => f r) := by
   unfold gather at h
   split at h
   · next settled =>
@@ -1175,7 +1359,7 @@ theorem gather_right {L : List (Look × Fun)} (hL : ∀ p ∈ L, p.1.Right p.2) 
           (List.mem_map_of_mem (List.mem_map_of_mem m)))
         rw [hv, (hL p m).value.at hv]
         rfl
-    refine congrArg once ?_
+    refine congrArg Members.apart ?_
     simpa [List.filterMap_map, Function.comp_def] using congrArg (List.filterMap id) this
   · nomatch h
 
@@ -1213,7 +1397,13 @@ theorem run_right : (d : Data) → {l : Look} → run library d = some l →
 
 theorem compute_right (w : Nat) : (xs : Items) → {l : Look} → compute library w xs = some l →
     ∃ f, operation (families library) w xs = some f ∧ l.Right f
-  | .nil, _, h => by rw [compute] at h; contradiction
+  | .nil, _, h => by
+    rw [compute] at h
+    split at h
+    · next hw =>
+      cases h
+      exact ⟨_, by rw [operation.eq_def]; exact ite_eq_left hw, Look.constant_right _⟩
+    · contradiction
   | .cons (.object fs) .nil, l, h => by
     rw [compute] at h
     split at h
@@ -1358,7 +1548,7 @@ theorem pool_right : (d : Data) → {p : Pool} → pool library d = some p →
     rotate_left
     · match L, hL, hF, hv with
       | [(l, f)], hL, rfl, ⟨_, .head _, e⟩ => exact e ▸ (hL _ (.head _)).guess g r y c
-    have : vs = once ((L.map Prod.snd).filterMap fun f => f r) := by
+    have : vs = Members.apart ((L.map Prod.snd).filterMap fun f => f r) := by
       split at h
       · next fs hs =>
         cases h
@@ -1369,7 +1559,7 @@ theorem pool_right : (d : Data) → {p : Pool} → pool library d = some p →
         rfl
       · exact gather_right hL h
     subst this
-    exact ⟨nodup_once _, fun v => mem_once.trans List.mem_filterMap⟩
+    exact ⟨Members.apart_nodup _, fun v => Members.mem_apart.trans List.mem_filterMap⟩
   | .object (.cons n (.list xs) .nil), _, h => by
     rw [pool] at h
     split at h
@@ -1400,7 +1590,34 @@ theorem pool_right : (d : Data) → {p : Pool} → pool library d = some p →
         cases plain : asked xs with
         | none => exact results_agree hg (source_mentions hs ▸ k.left.entries plain)
         | some fs => exact results_asked hg hs plain _ _
-      · contradiction
+      · next hm =>
+        split at h
+        · next hs =>
+          obtain ⟨vs, hv, rfl⟩ := Option.map_eq_some_iff.mp h
+          obtain ⟨L, rfl, ha, hL⟩ := pools_right xs hv
+          have e : domain (families library) (.object (.cons n (.list xs) .nil)) = some fun r v =>
+              ∃ ms, v = .set ms ∧ Ordered ms ∧ ∀ m ∈ ms, Across (L.map Prod.snd) r m := by
+            rw [domain, ite_eq_right hn, ite_eq_right hm, ite_eq_left hs, ha]; rfl
+          refine ⟨_, e, listed_right (domain_agree _ e) (fun r us k => ?_) nofun⟩
+          rw [Finding.at_map] at k
+          obtain ⟨vss, hk, rfl⟩ := Option.map_eq_some_iff.mp k
+          have ⟨len, mem⟩ := Finding.all_right L hL hk
+          exact Members.subsets_right len mem
+        · next hs =>
+          split at h
+          · next hi =>
+            obtain ⟨l, hl, rfl⟩ := Option.map_eq_some_iff.mp h
+            obtain ⟨f, hf, right⟩ := run_right (.list xs) hl
+            have e : domain (families library) (.object (.cons n (.list xs) .nil)) = some fun r v =>
+                ∃ ms a, f r = some (.set ms) ∧ [a] ∈ ms ∧ v = a.value := by
+              rw [domain, ite_eq_right hn, ite_eq_right hm, ite_eq_right hs, ite_eq_left hi, hf]
+              rfl
+            refine ⟨_, e, listed_right (domain_agree _ e) (fun r us k => ?_) nofun⟩
+            rw [Finding.at_map] at k
+            obtain ⟨u, hu, rfl⟩ := Option.map_eq_some_iff.mp k
+            rw [right.value.at hu]
+            exact Members.singles_right u
+          · contradiction
   | .int _, _, h => by simp [pool] at h
   | .bool _, _, h => by simp [pool] at h
   | .object .nil, _, h => by simp [pool] at h
@@ -1409,6 +1626,24 @@ theorem pool_right : (d : Data) → {p : Pool} → pool library d = some p →
   | .object (.cons _ (.bool _) _), _, h => by simp [pool] at h
   | .object (.cons _ (.object _) _), _, h => by simp [pool] at h
   | .object (.cons _ (.list _) (.cons _ _ _)), _, h => by simp [pool] at h
+
+theorem pools_right : (ds : Items) → {vs : List (Finding (List Value))} →
+    pools library ds = some vs →
+    ∃ L : List (Finding (List Value) × (Env → Value → Prop)), vs = L.map Prod.fst ∧
+      axes (families library) ds = some (L.map Prod.snd) ∧
+        ∀ p ∈ L, ∀ r us, p.1.at r = some us → ∀ v, v ∈ us ↔ p.2 r v
+  | .nil, _, h => by
+    rw [pools] at h; cases h; exact ⟨[], rfl, by rw [axes]; rfl, List.forall_mem_nil _⟩
+  | .cons d ds, _, h => by
+    rw [pools] at h
+    obtain ⟨p, hp, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨vs, hv, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨ls, hls, rfl⟩ := Option.map_eq_some_iff.mp h
+    obtain ⟨D, hD, right⟩ := pool_right d hp
+    obtain ⟨L, rfl, ha, hL⟩ := pools_right ds hls
+    exact ⟨(vs, D) :: L, rfl, by rw [axes, hD, ha]; rfl, List.forall_mem_cons.mpr
+      ⟨fun r us k => (((right 0).plain (congrArg Option.isSome hv)).listed vs.at
+        (congrArg (Option.map _) hv) r us k).2, hL⟩⟩
 
 theorem unknowns_right : (ds : Fields) → {us : List Unknown} → unknowns library ds = some us →
     ∃ L : List (Unknown × (Env → Value → Prop)), us = L.map Prod.fst ∧

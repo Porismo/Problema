@@ -6,8 +6,9 @@ use language::INFIX;
 /// What holds for every question.
 const FIRST: &str = "Choose a value for each name. A name takes each value once and leaves out what has no value. An expression has no value if a part that it needs has none. One part can decide \"and\", \"or\" or \"implies\". Then the other parts need no value. A condition without a value does not hold.";
 /// What a reader has to know about an operator. `least` stands for a question
-/// about a least or a greatest value, and `range` for the values `a..b`.
-const NOTES: [(&str, &str); 7] = [
+/// about a least or a greatest value, `range` for the values `a..b`, `subsets`
+/// and `members` for all subsets of something and the members of a set.
+const NOTES: [(&str, &str); 14] = [
     ("div", "A division by 0 has no value."),
     (
         "mod",
@@ -26,6 +27,31 @@ const NOTES: [(&str, &str); 7] = [
         "A least or a greatest value leaves out what has no value.",
     ),
     (
+        "set",
+        "A set has each of its members once, in no particular order. It has no value if one of its members has none.",
+    ),
+    (
+        "in",
+        "in(e, s) is true if e is a member of s. With more parts before s, their tuple is the member.",
+    ),
+    ("size", "size(s) is the number of members of s."),
+    (
+        "subset",
+        "subset(s, t) is true if every member of s is a member of t.",
+    ),
+    (
+        "difference",
+        "difference(s, t) has the members of s that are no members of t.",
+    ),
+    (
+        "subsets",
+        "The subsets of A are all sets with members from A, also the empty set. A x B stands for the tuples with one part from A and one from B.",
+    ),
+    (
+        "members",
+        "A name that ranges over the members of a set without a value has no values.",
+    ),
+    (
         "range",
         "a..b stands for the integers from a to b. It is empty if a or b has no value.",
     ),
@@ -35,7 +61,7 @@ const NOTES: [(&str, &str); 7] = [
     ),
 ];
 const RESULTS: &str = "As a value, a family is its only result. Without exactly one result it has no value. If one of its arguments does not suit it, a family has no results at all.";
-const LAWS: [(&str, &str); 8] = [
+const LAWS: [(&str, &str); 9] = [
     ("count", "the number of "),
     ("exists", "there is "),
     ("prove", "every "),
@@ -44,6 +70,7 @@ const LAWS: [(&str, &str); 8] = [
     ("min", "the least value of "),
     ("max", "the greatest value of "),
     ("unique", "the value of "),
+    ("set", "the set of "),
 ];
 
 pub(crate) fn begins(text: &str) -> bool {
@@ -94,10 +121,13 @@ fn expr(e: &V) -> Result<String> {
             given(rule)?,
             expr(e)?
         ),
-        (_, [d, rule, e]) if d.is_object() => format!(
+        (_, [d, rule, es @ ..]) if d.is_object() => format!(
             "({}{}{}{}{})",
             law(tag)?,
-            expr(e)?,
+            match es {
+                [e] => expr(e)?,
+                _ => format!("tuple({})", list(es, ", ")?),
+            },
             over(tag),
             names(d)?,
             given(rule)?
@@ -124,6 +154,11 @@ fn values(d: &V) -> Result<String> {
         V::String(s) if s == "integer" => "the integers".into(),
         V::String(s) if s == "rational" => "the rational numbers".into(),
         _ if has(d, "from") => format!("the results of {}", expr(&d["from"])?),
+        _ if has(d, "in") => format!("the members of {}", expr(&d["in"])?),
+        _ if has(d, "subset") => {
+            let axes = array(&d["subset"])?.iter().map(values);
+            format!("the subsets of {}", collect(axes)?.join(" x "))
+        }
         _ => list(array(&d["range"])?, "..")?,
     })
 }
@@ -142,8 +177,10 @@ fn operators<'a>(e: &'a V, out: &mut Set<&'a str>) {
         Ok(("var", _)) | Err(_) => (),
         Ok((tag, _)) if given::asked(e).is_some() => _ = out.insert(tag),
         Ok((tag, [d, rest @ ..])) if d.is_object() => {
-            if matches!(tag, "min" | "max") {
-                out.insert("least");
+            match tag {
+                "min" | "max" => _ = out.insert("least"),
+                "set" => _ = out.insert(tag),
+                _ => (),
             }
             d.as_object()
                 .unwrap()
@@ -165,6 +202,14 @@ fn operators<'a>(e: &'a V, out: &mut Set<&'a str>) {
 }
 
 fn domain_operators<'a>(d: &'a V, out: &mut Set<&'a str>) {
+    if let Some(axes) = d["subset"].as_array() {
+        out.insert("subsets");
+        return axes.iter().for_each(|d| domain_operators(d, out));
+    }
+    if has(d, "in") {
+        out.insert("members");
+        return operators(&d["in"], out);
+    }
     if has(d, "range") {
         out.insert("range");
     }
@@ -179,7 +224,8 @@ fn calls<'a>(e: &'a V, out: &mut Vec<&'a V>) {
         Ok(("var", _)) | Err(_) => (),
         Ok(_) if given::asked(e).is_some() => out.push(e),
         Ok((_, [d, rest @ ..])) if d.is_object() => {
-            domain_calls(d.as_object().unwrap().values(), out);
+            let domains = d.as_object().unwrap().values();
+            domains.for_each(|d| domain_calls(d, out));
             rest.iter().for_each(|x| calls(x, out));
         }
         Ok(("table", [cols, _])) => cols
@@ -192,18 +238,21 @@ fn calls<'a>(e: &'a V, out: &mut Vec<&'a V>) {
     }
 }
 
-fn domain_calls<'a>(domains: impl Iterator<Item = &'a V>, out: &mut Vec<&'a V>) {
-    for d in domains {
-        match d {
-            V::Array(xs) => xs.iter().for_each(|x| calls(x, out)),
-            _ if has(d, "from") => out.push(&d["from"]),
-            V::Object(o) => o
-                .values()
-                .filter_map(V::as_array)
-                .flatten()
-                .for_each(|x| calls(x, out)),
-            _ => (),
+fn domain_calls<'a>(d: &'a V, out: &mut Vec<&'a V>) {
+    match d {
+        V::Array(xs) => xs.iter().for_each(|x| calls(x, out)),
+        _ if has(d, "from") => out.push(&d["from"]),
+        _ if has(d, "in") => calls(&d["in"], out),
+        _ if has(d, "subset") => {
+            let axes = d["subset"].as_array().into_iter().flatten();
+            axes.for_each(|d| domain_calls(d, out));
         }
+        V::Object(o) => o
+            .values()
+            .filter_map(V::as_array)
+            .flatten()
+            .for_each(|x| calls(x, out)),
+        _ => (),
     }
 }
 
@@ -243,7 +292,9 @@ pub(crate) fn write(p: &V) -> Result<String> {
             .map(|(_, note)| (*note).to_owned()),
     );
     let mut used = vec![];
-    domain_calls(domains.iter().map(|n| &p["domains"][*n]), &mut used);
+    domains
+        .iter()
+        .for_each(|n| domain_calls(&p["domains"][*n], &mut used));
     calls(&p["where"], &mut used);
     if has(p, "cost") {
         costs(&p["cost"]).iter().for_each(|x| calls(x, &mut used));
@@ -430,9 +481,11 @@ impl<'a> Text<'a> {
 
     fn inner(&mut self, tag: &str, depth: usize) -> Result<V> {
         let plain = tag == "prove" || COUNTING.contains(&tag);
-        let mut body = None;
+        let mut body = vec![];
         if !plain {
-            body = Some(self.expr(depth + 1)?);
+            let e = self.expr(depth + 1)?;
+            // The tuple of several expressions.
+            body = costs(&e).to_vec();
             self.need(over(tag))?;
         }
         let mut domains = j!({});
@@ -453,7 +506,7 @@ impl<'a> Text<'a> {
         };
         if tag == "prove" {
             self.need(" satisfies ")?;
-            body = Some(self.expr(depth + 1)?);
+            body = vec![self.expr(depth + 1)?];
         }
         self.need(")")?;
         let mut xs = vec![j!(tag), domains, rule];
@@ -470,6 +523,17 @@ impl<'a> Text<'a> {
         }
         if self.eat("the results of ") {
             return Ok(j!({"from": self.expr(depth)?}));
+        }
+        if self.eat("the members of ") {
+            return Ok(j!({"in": self.expr(depth)?}));
+        }
+        if self.eat("the subsets of ") {
+            ensure!(depth <= DEPTH, "wording too deep");
+            let mut axes = vec![self.values(depth + 1)?];
+            while self.eat(" x ") {
+                axes.push(self.values(depth + 1)?);
+            }
+            return Ok(j!({"subset": axes}));
         }
         if self.eat("[") {
             return Ok(V::Array(self.items(", ", "]", |t| t.expr(depth))?));

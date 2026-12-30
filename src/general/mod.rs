@@ -33,21 +33,46 @@ const LARGE: usize = 64;
 const HUGE: usize = 4096;
 
 /// Questions in brackets: without and with an expression for each solution.
+/// `set` has one or more of them.
 const COUNTING: [&str; 2] = ["count", "exists"];
 const OBSERVING: [&str; 6] = ["sum", "product", "min", "max", "unique", "prove"];
+/// Operators on sets.
+const SETS: [&str; 8] = [
+    "tuple",
+    "set",
+    "in",
+    "size",
+    "subset",
+    "union",
+    "intersection",
+    "difference",
+];
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+/// The types of the parts of a member. One is unknown if there are no values.
+type Columns = Vec<Option<Type>>;
+
+#[derive(Clone, PartialEq, Eq, Debug)]
 enum Type {
     Number,
     Truth,
     Label,
+    /// The empty set has no columns when it is written out. It fits every set.
+    Set(Option<Columns>),
 }
 
+/// The parts of a member of a set. A single value is a tuple of one.
+type Tuple = Vec<Atom>;
+
+/// A value. The order of single values is the one in `General.Atom.place`:
+/// numbers by size, then `false` and `true`, then labels.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub(crate) enum Atom {
     Number(Fraction),
     Truth(bool),
     Label(String),
+    /// Only a member of a set that is written out.
+    Tuple(Tuple),
+    Set(Arc<Set<Tuple>>),
 }
 
 impl Atom {
@@ -69,6 +94,25 @@ impl Atom {
 
     /// Read a value of an answer. It has the only form that `json` writes.
     fn read(v: &V) -> Result<Self> {
+        let Ok(("set", members)) = op(v) else {
+            return Self::single(v);
+        };
+        let members = members.iter().map(|m| match op(m) {
+            Ok(("tuple", parts)) => {
+                ensure!(parts.len() > 1, "a tuple has two or more parts");
+                collect(parts.iter().map(Self::single))
+            }
+            _ => Ok(vec![Self::single(m)?]),
+        });
+        let members = collect(members)?;
+        ensure!(
+            members.is_sorted_by(|a, b| a < b),
+            "a set has each member once, in increasing order"
+        );
+        Ok(Self::set(members))
+    }
+
+    fn single(v: &V) -> Result<Self> {
         if !v.is_array() {
             return Ok(match v {
                 V::Number(_) => Atom::Number(Fraction(int(v)?, Z::one())),
@@ -83,21 +127,47 @@ impl Atom {
         Ok(Atom::Number(q))
     }
 
+    fn set(members: impl IntoIterator<Item = Tuple>) -> Self {
+        Atom::Set(Arc::new(members.into_iter().collect()))
+    }
+
+    /// The value as a member of a set.
+    fn member(self) -> Tuple {
+        match self {
+            Atom::Tuple(parts) => parts,
+            v => vec![v],
+        }
+    }
+
     /// The value as it is written in a question.
     fn json(&self) -> V {
+        let list = |tag: &str, xs: &mut dyn Iterator<Item = V>| {
+            V::Array(std::iter::once(j!(tag)).chain(xs).collect())
+        };
+        let tuple = |parts: &[Atom]| list("tuple", &mut parts.iter().map(Atom::json));
         match self {
             Atom::Number(q) if q.1.is_one() => value(&q.0),
             Atom::Number(q) => j!(["div", value(&q.0), value(&q.1)]),
             Atom::Truth(b) => j!(b),
             Atom::Label(s) => j!(s),
+            Atom::Tuple(parts) => tuple(parts),
+            Atom::Set(members) => list(
+                "set",
+                &mut members.iter().map(|m| match m.as_slice() {
+                    [x] => x.json(),
+                    parts => tuple(parts),
+                }),
+            ),
         }
     }
 
-    fn kind(&self) -> Type {
+    /// The type of a literal value.
+    fn kind(&self) -> Option<Type> {
         match self {
-            Atom::Number(_) => Type::Number,
-            Atom::Truth(_) => Type::Truth,
-            Atom::Label(_) => Type::Label,
+            Atom::Number(_) => Some(Type::Number),
+            Atom::Truth(_) => Some(Type::Truth),
+            Atom::Label(_) => Some(Type::Label),
+            Atom::Tuple(_) | Atom::Set(_) => None,
         }
     }
 }
@@ -112,8 +182,8 @@ enum Expr {
     Result(Call),
     /// The answer to a question of the dictionary.
     Answer(Call),
-    /// A question about other names.
-    Ask(String, Plan, Option<Box<Expr>>),
+    /// A question about other names, and the expressions for each solution.
+    Ask(String, Plan, Vec<Expr>),
 }
 
 /// The places of some names in a row, as bits.
@@ -129,11 +199,10 @@ impl Expr {
             Expr::Table(xs, _) | Expr::Apply(_, xs) => all(xs),
             Expr::Result(call) | Expr::Answer(call) => call.places(),
             Expr::Ask(_, plan, body) => {
-                let body = body.as_ref().map_or(0, |e| e.places());
                 let items = plan.items.iter().map(|i| i.needs);
                 items
                     .chain(plan.parts.iter().map(|p| p.places))
-                    .fold(body, |a, b| a | b)
+                    .fold(all(body), |a, b| a | b)
             }
         }
     }
@@ -146,7 +215,7 @@ impl Expr {
             Expr::Result(call) => call.names.is_empty(),
             // Only a certificate settles it.
             Expr::Answer(_) => false,
-            Expr::Ask(_, plan, body) => plan.direct && body.as_ref().is_none_or(|e| e.sure()),
+            Expr::Ask(_, plan, body) => plan.direct && body.iter().all(Expr::sure),
         }
     }
 
@@ -159,7 +228,7 @@ impl Expr {
             Expr::Ask(_, plan, body) => {
                 plan.items.iter().any(|i| i.values.asks())
                     || plan.parts.iter().any(|p| p.asks)
-                    || body.as_ref().is_some_and(|e| e.asks())
+                    || body.iter().any(Expr::asks)
             }
         }
     }
@@ -209,6 +278,10 @@ enum Values {
     List(Vec<Expr>),
     Range(Box<Expr>, Box<Expr>),
     From(Call),
+    /// All sets of tuples with one value from each axis.
+    Subset(Vec<Values>),
+    /// The members of a set of single values.
+    In(Box<Expr>),
     Integers,
     Rationals,
 }
@@ -222,7 +295,7 @@ impl Values {
     /// An interval for the values, if they are numbers.
     fn start(&self) -> Option<interval::Interval> {
         let whole = match self {
-            Values::List(_) => return None,
+            Values::List(_) | Values::Subset(_) | Values::In(_) => return None,
             Values::Range(..) | Values::Integers => true,
             Values::From(_) | Values::Rationals => false,
         };
@@ -238,6 +311,8 @@ impl Values {
             Values::List(xs) => xs.iter().all(Expr::sure),
             Values::Range(a, b) => a.sure() && b.sure(),
             Values::From(call) => call.names.is_empty(),
+            Values::Subset(axes) => axes.iter().all(Values::sure),
+            Values::In(e) => e.sure(),
             Values::Integers | Values::Rationals => false,
         }
     }
@@ -247,6 +322,8 @@ impl Values {
         match self {
             Values::List(xs) => xs.iter().any(Expr::asks),
             Values::Range(a, b) => a.asks() || b.asks(),
+            Values::Subset(axes) => axes.iter().any(Values::asks),
+            Values::In(e) => e.asks(),
             Values::From(_) | Values::Integers | Values::Rationals => false,
         }
     }
@@ -268,6 +345,10 @@ impl Values {
         match self {
             Values::List(xs) => xs.iter().filter_map(constant).collect(),
             Values::Range(a, b) => [a, b].into_iter().filter_map(|e| constant(e)).collect(),
+            Values::In(e) => match e.as_ref() {
+                Expr::Apply(tag, xs) if tag == "set" => xs.iter().filter_map(constant).collect(),
+                _ => vec![],
+            },
             _ => vec![],
         }
     }
@@ -404,15 +485,11 @@ pub(crate) struct Question {
 }
 
 impl Question {
-    /// The part of a batch that the last search fills.
+    /// The part of a batch that the last search fills. A long one fills it alone.
     pub fn size(&self) -> usize {
         let chosen = self.chosen.get().and_then(Option::as_deref);
-        chosen
-            .unwrap_or(self)
-            .work
-            .get()
-            .div_ceil(search::WORK / limits::STATES)
-            .max(1)
+        let work = chosen.unwrap_or(self).work.get();
+        work.div_ceil(16).clamp(1, limits::STATES)
     }
 
     pub fn new(p: &V) -> Result<Self> {
@@ -558,12 +635,25 @@ struct Reader {
     large: usize,
 }
 
+/// What two expressions have in common, like `General.Kind.join`.
 fn same(a: Option<Type>, b: Option<Type>) -> Result<Option<Type>> {
-    ensure!(
-        a.is_none() || b.is_none() || a == b,
-        "numbers, truth values and labels do not mix"
-    );
-    Ok(a.or(b))
+    use Type::Set;
+    Ok(match (a, b) {
+        (None, t) | (t, None) => t,
+        (Some(Set(None)), Some(Set(t))) | (Some(Set(t)), Some(Set(None))) => Some(Set(t)),
+        (Some(Set(Some(a))), Some(Set(Some(b)))) => {
+            ensure!(
+                a.len() == b.len(),
+                "the members of a set have equally many parts"
+            );
+            let columns = a.into_iter().zip(b).map(|(a, b)| same(a, b));
+            Some(Set(Some(collect(columns)?)))
+        }
+        (a, b) => {
+            ensure!(a == b, "numbers, truth values, labels and sets do not mix");
+            a
+        }
+    })
 }
 
 impl Reader {
@@ -573,20 +663,68 @@ impl Reader {
             Type::Number => "a number",
             Type::Truth => "a condition",
             Type::Label => "a label",
+            Type::Set(_) => "a set",
         };
-        ensure!(found.is_none_or(|t| t == wanted), "expected {word}");
+        ensure!(same(found, Some(wanted)).is_ok(), "expected {word}");
         Ok(e)
     }
 
+    /// Expressions with a common type.
     fn all(&mut self, xs: &[V], depth: usize) -> Result<(Option<Type>, Vec<Expr>)> {
         let mut kind = None;
         let xs = xs.iter().map(|x| {
             let (t, x) = self.expr(x, depth)?;
-            kind = same(kind, t)?;
+            kind = same(kind.take(), t)?;
             Ok(x)
         });
         let xs = collect(xs)?;
         Ok((kind, xs))
+    }
+
+    /// Sets with common columns.
+    fn sets(&mut self, xs: &[V], depth: usize) -> Result<(Option<Type>, Vec<Expr>)> {
+        let (kind, xs) = self.all(xs, depth + 1)?;
+        ensure!(matches!(kind, None | Some(Type::Set(_))), "expected a set");
+        Ok((same(kind, Some(Type::Set(None)))?, xs))
+    }
+
+    /// The parts of a member of a set.
+    fn parts(&mut self, xs: &[V], depth: usize) -> Result<(Option<Type>, Vec<Expr>)> {
+        let mut columns = vec![];
+        let xs = xs.iter().map(|x| {
+            let (t, x) = self.expr(x, depth)?;
+            ensure!(
+                !matches!(t, Some(Type::Set(_))),
+                "the members of a set are no sets"
+            );
+            columns.push(t);
+            Ok(x)
+        });
+        let xs = collect(xs)?;
+        Ok((Some(Type::Set(Some(columns))), xs))
+    }
+
+    /// A set that is written out.
+    fn members(&mut self, xs: &[V], depth: usize) -> Result<(Option<Type>, Expr)> {
+        let mut kind = Some(Type::Set(None));
+        let xs = xs.iter().map(|x| {
+            let (t, x) = match op(x) {
+                Ok(("tuple", parts)) => {
+                    self.nodes += 1;
+                    ensure!(parts.len() > 1, "a tuple has two or more parts");
+                    let (t, parts) = self.parts(parts, depth + 2)?;
+                    (t, Expr::Apply("tuple".into(), parts))
+                }
+                _ => {
+                    let (t, mut one) = self.parts(std::slice::from_ref(x), depth + 1)?;
+                    (t, one.remove(0))
+                }
+            };
+            kind = same(kind.take(), t)?;
+            Ok(x)
+        });
+        let xs = collect(xs)?;
+        Ok((kind, Expr::Apply("set".into(), xs)))
     }
 
     fn expr(&mut self, e: &V, depth: usize) -> Result<(Option<Type>, Expr)> {
@@ -597,7 +735,7 @@ impl Reader {
         );
         if !e.is_array() {
             let v = Atom::of(e)?;
-            return Ok((Some(v.kind()), Expr::Atom(v)));
+            return Ok((v.kind(), Expr::Atom(v)));
         }
         let (tag, args) = op(e)?;
         if let Some(q) = given::asked(e) {
@@ -608,10 +746,13 @@ impl Reader {
         }
         if let ("var", [name]) = (tag, args) {
             let known = self.known(string(name)?)?;
-            return Ok((known.kind, Expr::Name(known.place)));
+            return Ok((known.kind.clone(), Expr::Name(known.place)));
         }
         if tag == "table" {
             return self.table(args, depth);
+        }
+        if tag == "set" {
+            return self.members(args, depth);
         }
         if fractions::known(tag) {
             let call = self.call(e)?;
@@ -658,13 +799,29 @@ impl Reader {
                 let (t, a) = self.expr(a, depth + 1)?;
                 (t, vec![c, a])
             }
+            ("in", [parts @ .., s]) if !parts.is_empty() => {
+                let (member, mut xs) = self.parts(parts, depth + 1)?;
+                let (t, s) = self.expr(s, depth + 1)?;
+                ensure!(matches!(t, None | Some(Type::Set(_))), "expected a set");
+                same(member, t)?;
+                xs.push(s);
+                (Some(Type::Truth), xs)
+            }
+            ("size", [_]) => (Some(Type::Number), self.sets(args, depth)?.1),
+            ("subset", [_, _]) => (Some(Type::Truth), self.sets(args, depth)?.1),
+            ("union" | "intersection", [_, _, ..]) | ("difference", [_, _]) => {
+                self.sets(args, depth)?
+            }
+            ("tuple", _) => bail!(
+                "a tuple is only a member of a set that is written out, or the cost of an optimum"
+            ),
             _ => bail!("there is no operator {tag} with {} arguments", args.len()),
         };
         Ok((kind, Expr::Apply(tag.to_owned(), xs)))
     }
 
     fn each(&mut self, xs: &[V], wanted: Type, depth: usize) -> Result<Vec<Expr>> {
-        collect(xs.iter().map(|x| self.typed(x, wanted, depth + 1)))
+        collect(xs.iter().map(|x| self.typed(x, wanted.clone(), depth + 1)))
     }
 
     fn known(&self, name: &str) -> Result<&Known> {
@@ -686,7 +843,7 @@ impl Reader {
             let row = collect(array(row)?.iter().map(Atom::of))?;
             ensure!(row.len() == cols.len(), "a row of another length");
             for (x, (t, _)) in row.iter().zip(&cols) {
-                same(Some(x.kind()), *t)?;
+                same(x.kind(), t.clone())?;
             }
             self.nodes += row.len();
             allowed.push(row);
@@ -715,7 +872,7 @@ impl Reader {
         let names = names.into_iter().map(|n| {
             let known = self.known(n)?;
             ensure!(
-                known.kind.is_none_or(|t| t == Type::Number),
+                matches!(known.kind, None | Some(Type::Number)),
                 "{} takes numbers, and ${n} is no number",
                 op(e)?.0
             );
@@ -764,33 +921,33 @@ impl Reader {
 
     fn inner(&mut self, tag: &str, args: &[V], depth: usize) -> Result<(Option<Type>, Expr)> {
         let (domains, rule, body) = match args {
-            [d, rule] if COUNTING.contains(&tag) => (d, rule, None),
-            [d, rule, body] if OBSERVING.contains(&tag) => (d, rule, Some(body)),
+            [d, rule] if COUNTING.contains(&tag) => (d, rule, &[][..]),
+            [d, rule, body @ ..]
+                if body.len() == 1 && OBSERVING.contains(&tag)
+                    || !body.is_empty() && tag == "set" =>
+            {
+                (d, rule, body)
+            }
             _ => bail!("there is no question {tag} with {} parts", args.len()),
         };
         let names: Vec<_> = obj(domains)?.keys().map(String::as_str).collect();
         let (outside, around) = (self.scope.len(), self.around.len());
         ensure!(!names.is_empty(), "expected a name");
         let plan = self.plan(&names, domains, rule, depth + 1)?;
-        let (kind, body) = match body {
-            None if tag == "count" => (Some(Type::Number), None),
-            None => (Some(Type::Truth), None),
-            Some(e) if tag == "unique" => {
-                let (t, e) = self.expr(e, depth + 1)?;
-                (t, Some(e))
-            }
-            Some(e) => {
-                let t = if tag == "prove" {
-                    Type::Truth
-                } else {
-                    Type::Number
+        let (kind, body) = match tag {
+            "set" => self.parts(body, depth + 1)?,
+            "unique" => self.all(body, depth + 1)?,
+            _ => {
+                let kind = match tag {
+                    "exists" | "prove" => Type::Truth,
+                    _ => Type::Number,
                 };
-                (Some(t), Some(self.typed(e, t, depth + 1)?))
+                (Some(kind.clone()), self.each(body, kind, depth)?)
             }
         };
         self.scope.truncate(outside);
         self.around.truncate(around);
-        Ok((kind, Expr::Ask(tag.to_owned(), plan, body.map(Box::new))))
+        Ok((kind, Expr::Ask(tag.to_owned(), plan, body)))
     }
 
     /// Read the values of the names, first those that depend on none of the
@@ -891,6 +1048,41 @@ impl Reader {
             let (kind, xs) = self.all(xs, depth + 1)?;
             return Ok((kind, Values::List(xs)));
         }
+        if has(d, "subset") {
+            fields(d, &["subset"])?;
+            let (mut columns, mut axes) = (vec![], vec![]);
+            for axis in array(&d["subset"])? {
+                let (kind, values) = self.values(axis, depth + 1)?;
+                ensure!(
+                    values.listed(),
+                    "the members of a set need a list of values, and {axis} has no end"
+                );
+                ensure!(
+                    !matches!(kind, Some(Type::Set(_))),
+                    "the members of a set are no sets"
+                );
+                columns.push(kind);
+                axes.push(values);
+            }
+            ensure!(!axes.is_empty(), "expected the values of the members");
+            return Ok((Some(Type::Set(Some(columns))), Values::Subset(axes)));
+        }
+        if has(d, "in") {
+            fields(d, &["in"])?;
+            let (kind, s) = self.expr(&d["in"], depth + 1)?;
+            let kind = match kind {
+                None | Some(Type::Set(None)) => None,
+                Some(Type::Set(Some(mut columns))) => {
+                    ensure!(
+                        columns.len() == 1,
+                        "a name takes single values, and the members of this set are tuples"
+                    );
+                    columns.remove(0)
+                }
+                _ => bail!("expected a set"),
+            };
+            return Ok((kind, Values::In(Box::new(s))));
+        }
         let values = match d.as_str() {
             Some("integer") => Values::Integers,
             Some("rational") => Values::Rationals,
@@ -929,7 +1121,8 @@ pub(crate) fn wanted(p: &V) -> bool {
             // A column can be a label.
             Ok(("table", [cols, _])) => array(cols).is_ok_and(|cols| cols.iter().any(new)),
             Ok((tag, args)) => {
-                matches!(tag, "div" | "pow" | "neg" | "floor" | "when" | "tuple")
+                matches!(tag, "div" | "pow" | "neg" | "floor" | "when")
+                    || SETS.contains(&tag)
                     || fractions::known(tag)
                     || args.iter().any(|x| inside(x) || new(x))
             }

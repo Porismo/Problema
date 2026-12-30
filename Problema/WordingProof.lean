@@ -422,14 +422,14 @@ theorem low_bytes (n : Nat) {w : Nat} (hw : w < 256 ^ n) (h : w &&& 128 * ones n
   | succ n ih =>
     have hm := Nat.mod_lt w (by decide : 0 < 256)
     rw [ones_mul, byte_split w, land_byte _ _ hm (by decide)] at h
-    obtain ⟨h1, h2⟩ := split_byte (d := 0) (Nat.lt_of_le_of_lt Nat.and_le_left hm) (by decide) h
+    obtain ⟨h1, h2⟩ := split_byte (d := 0) (Nat.and_lt_two_pow (n := 8) _ (by decide)) (by decide) h
     rw [Word.bytes_eq]
     split
     · simp
     · intro c hc
       rcases List.mem_cons.1 hc with rfl | hc
       · exact low_byte hm h1
-      · exact ih (Nat.div_lt_of_lt_mul (Nat.pow_succ' ▸ hw)) h2 c hc
+      · exact ih ((Nat.div_lt_iff_lt_mul (by decide)).mpr hw) h2 c hc
 
 /-- No byte of `w` is a line break. -/
 theorem line_bytes (n : Nat) {w : Nat} (hw : w < 256 ^ n) (hl : w &&& 128 * ones n = 0)
@@ -442,12 +442,13 @@ theorem line_bytes (n : Nat) {w : Nat} (hw : w < 256 ^ n) (hl : w &&& 128 * ones
   | succ n ih =>
     have hm := Nat.mod_lt w (by decide : 0 < 256)
     rw [ones_mul, byte_split w, land_byte _ _ hm (by decide)] at hl
-    obtain ⟨h1, h2⟩ := split_byte (d := 0) (Nat.lt_of_le_of_lt Nat.and_le_left hm) (by decide) hl
+    obtain ⟨h1, h2⟩ :=
+      split_byte (d := 0) (Nat.and_lt_two_pow (n := 8) _ (by decide)) (by decide) hl
     have h1 := low_byte hm h1
     have hx : (w % 256 ^^^ 10) < 128 := Nat.xor_lt_two_pow (n := 7) h1 (by decide)
     rw [ones_mul 128, ones_mul 127, ones_mul 10, byte_split w, xor_byte _ _ hm (by decide),
       Nat.add_add_add_comm, ← Nat.mul_add, land_byte _ _ (by omega) (by decide)] at h
-    obtain ⟨h3, h4⟩ := split_byte (Nat.lt_of_le_of_lt Nat.and_le_right (by decide)) (by decide) h
+    obtain ⟨h3, h4⟩ := split_byte (Nat.and_lt_two_pow (n := 8) _ (by decide)) (by decide) h
     rw [Word.bytes_eq]
     split
     · simp
@@ -456,7 +457,7 @@ theorem line_bytes (n : Nat) {w : Nat} (hw : w < 256 ^ n) (hl : w &&& 128 * ones
       · intro e
         rw [e] at h3
         cases h3
-      · exact ih (Nat.div_lt_of_lt_mul (Nat.pow_succ' ▸ hw)) h2 h4 c hc
+      · exact ih ((Nat.div_lt_iff_lt_mul (by decide)).mpr hw) h2 h4 c hc
 theorem oneLine_bytes {w : Nat} (h : oneLine w = true) :
     ∀ c ∈ Word.bytes w, c ≠ 10 ∧ c < 128 := by
   simp only [oneLine, ones_eq, Bool.and_eq_true] at h

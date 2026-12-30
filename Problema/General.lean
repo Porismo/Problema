@@ -12,13 +12,27 @@ calculates, and proves that it finds these values.
 
 namespace Problema.General
 
-/-- An exact number, a truth value or a label. `ratio` is only for numbers that are
-not integers, so that every number has one form. -/
+/-- A number, a truth value or a label, as a part of a tuple. -/
+inductive Atom where
+  | int (i : Int)
+  | ratio (q : Rat)
+  | bit (b : Bool)
+  | word (w : Nat)
+  deriving DecidableEq
+
+/-- The parts of a tuple. -/
+abbrev Tuple := List Atom
+
+/-- An exact number, a truth value, a label or a finite set. `ratio` is only for numbers that are
+not integers, so that every number has one form. The members of a set are tuples. A single value
+stands there as a tuple of one. `tuple` is only a member of a set that is written out. -/
 inductive Value where
   | int (i : Int)
   | ratio (q : Rat)
   | bit (b : Bool)
   | word (w : Nat)
+  | tuple (parts : Tuple)
+  | set (members : List Tuple)
   deriving DecidableEq
 
 namespace Value
@@ -30,7 +44,27 @@ def rational : Value → Option Rat
   | .ratio q => some q
   | _ => none
 
+/-- A single value as a part of a tuple. -/
+def atom : Value → Option Atom
+  | .int i => some (.int i)
+  | .ratio q => some (.ratio q)
+  | .bit b => some (.bit b)
+  | .word w => some (.word w)
+  | _ => none
+
+/-- A value as a member of a set. -/
+def member : Value → Option Tuple
+  | .tuple ps => some ps
+  | v => v.atom.map fun a => [a]
+
 end Value
+
+/-- A part of a tuple as a value. -/
+def Atom.value : Atom → Value
+  | .int i => .int i
+  | .ratio q => .ratio q
+  | .bit b => .bit b
+  | .word w => .word w
 
 /-- The values of the names. -/
 abbrev Env := List (Nat × Value)
@@ -188,12 +222,13 @@ structure Family where
   word : Nat
   read : Items → Option Reading.Values
 
-/-- A value as it is written in a question. -/
-def Value.data : Value → Data
-  | .int i => .int i
-  | .ratio q => e!["div", .int q.num, .int q.den]
-  | .bit b => .bool b
-  | .word w => .word w
+/-- A single value as it is written in a question. -/
+def Value.data : Value → Option Data
+  | .int i => some (.int i)
+  | .ratio q => some e!["div", .int q.num, .int q.den]
+  | .bit b => some (.bool b)
+  | .word w => some (.word w)
+  | _ => none
 
 /-- The name in `["var", name]`. -/
 def name : Items → Option Nat
@@ -205,7 +240,7 @@ mutual
 def fill (r : Env) : Data → Option Data
   | .list xs =>
     match name xs with
-    | some n => (r.lookup n).map Value.data
+    | some n => (r.lookup n).bind Value.data
     | none => (fills r xs).map .list
   | d => some d
 def fills (r : Env) : Items → Option Items
@@ -294,6 +329,40 @@ open Classical in
 noncomputable def the (p : Value → Prop) : Option Value :=
   if h : ∃ v, p v ∧ ∀ w, p w → w = v then some h.choose else none
 
+/-! ### Sets -/
+
+/-- The place of a value among others, as numbers that are compared from the first one on. Numbers
+come first, by size, then `false` and `true`, then labels letter by letter. (The last number of an
+integer and a fraction differs, so that no two values have the same place.) -/
+def Atom.place : Atom → List Rat
+  | .int i => [0, i, 0]
+  | .ratio q => [0, q, 1]
+  | .bit b => [1, if b then 1 else 0]
+  | .word w => 2 :: (Word.bytes w).map Nat.cast
+
+/-- The tuples stand in increasing order, each of them once. They are compared from their first
+part on. -/
+def Ordered (ms : List Tuple) : Prop :=
+  ms.Pairwise fun a b => a.map Atom.place < b.map Atom.place
+
+/-- `v` is the set of all tuples with the property `p`. No other list has the same members in this
+order. So a set is one value. -/
+def Collects (p : Tuple → Prop) (v : Value) : Prop :=
+  ∃ ms, v = .set ms ∧ Ordered ms ∧ ∀ m, m ∈ ms ↔ p m
+
+/-- Operators on sets. Each of them says when `v` is its value, for the values `vs` of its parts. -/
+def relations : List (Nat × (List Value → Value → Prop)) := [
+  (w!"tuple", fun vs v => ∃ m, vs = m.map Atom.value ∧ v = .tuple m),
+  (w!"set", fun vs v => ∃ ms : List Tuple, vs.map Value.member = ms.map some ∧
+    Collects (· ∈ ms) v),
+  (w!"in", fun vs v => ∃ m s, vs = m.map Atom.value ++ [.set s] ∧ v = .bit (decide (m ∈ s))),
+  (w!"size", fun vs v => ∃ s, vs = [.set s] ∧ v = .int s.length),
+  (w!"subset", fun vs v => ∃ s t, vs = [.set s, .set t] ∧ v = .bit (decide (∀ m ∈ s, m ∈ t))),
+  (w!"union", fun vs v => ∃ ss, vs = List.map .set ss ∧ Collects (fun m => ∃ s ∈ ss, m ∈ s) v),
+  (w!"intersection", fun vs v => ∃ s ss, vs = .set s :: List.map .set ss ∧
+    Collects (fun m => m ∈ s ∧ ∀ t ∈ ss, m ∈ t) v),
+  (w!"difference", fun vs v => ∃ s t, vs = [.set s, .set t] ∧ Collects (fun m => m ∈ s ∧ m ∉ t) v)]
+
 /-! ### Answers
 
 A question of the dictionary is a value too, if its answer is one number, a truth value or a
@@ -371,16 +440,36 @@ noncomputable def observing : List (Nat × ((Env → Prop) → Fun → Option Va
 def solutions (row : Env → Env → Prop) (rule : Fun) (r x : Env) : Prop :=
   row (x ++ r) x ∧ rule (x ++ r) = some (.bit true)
 
-/-- The answer to a question inside an expression: a rule, or a rule and an expression. -/
+/-- The values of some expressions as a tuple. -/
+def tuple (es : List Fun) (r : Env) : Option Tuple :=
+  (values es r).bind fun vs => vs.mapM Value.atom
+
+/-- `v` is the set of the tuples `e` at the solutions `s`. All of them have to be defined. -/
+def Gathered (s : Env → Prop) (e : Env → Option Tuple) (v : Value) : Prop :=
+  (∀ x, s x → e x ≠ none) ∧ Collects (fun m => ∃ x, s x ∧ e x = some m) v
+
+/-- The answer to a question inside an expression: a rule, or a rule and an expression. A set has
+one or more expressions, which form its members. -/
 noncomputable def ask (w : Nat) (row : Env → Env → Prop) : List Fun → Option Fun
   | [rule] => (counting.lookup w).map fun f r => f (solutions row rule r)
-  | [rule, e] => (observing.lookup w).map fun f r => f (solutions row rule r) fun x => e (x ++ r)
-  | _ => none
+  | rule :: e :: es =>
+    if w = w!"set" then
+      some fun r => the (Gathered (solutions row rule r) fun x => tuple (e :: es) (x ++ r))
+    else if es.isEmpty then
+      (observing.lookup w).map fun f r => f (solutions row rule r) fun x => e (x ++ r)
+    else none
+  | [] => none
 
 /-- The integers from one number up to another. -/
 def Between (a b : Option Value) (v : Value) : Prop :=
   ∃ (i : Int) (l h : Rat), v = .int i ∧ a.bind Value.rational = some l ∧
     b.bind Value.rational = some h ∧ l ≤ i ∧ i ≤ h
+
+/-- The tuple has one value from each of the domains. -/
+def Across : List (Env → Value → Prop) → Env → Tuple → Prop
+  | [], _, [] => True
+  | D :: Ds, r, a :: m => D r a.value ∧ Across Ds r m
+  | _, _, _ => False
 
 /-- The value of a name. -/
 def unknown : Items → Option Fun
@@ -412,7 +501,7 @@ noncomputable def term : Data → Option Fun
 
 /-- A question about other unknowns, a table, an operator or a family. -/
 noncomputable def operation (w : Nat) : Items → Option Fun
-  | .nil => none
+  | .nil => if w = w!"set" then some fun _ => some (.set []) else none
   | .cons (.object ds) xs =>
     if w = w!"answer" then match xs with
       | .nil => some (reply ds)
@@ -425,9 +514,11 @@ noncomputable def operation (w : Nat) : Items → Option Fun
           table fs rs
       | _, _ => none
     else
-      match operators.lookup w with
-      | some op => (term x).bind fun f => (terms xs).bind fun fs => op (f :: fs)
-      | none => (family library w).bind fun f =>
+      match operators.lookup w, relations.lookup w with
+      | some op, _ => (term x).bind fun f => (terms xs).bind fun fs => op (f :: fs)
+      | none, some p => (term x).bind fun f => (terms xs).map fun fs r =>
+        (values (f :: fs) r).bind fun vs => the (p vs)
+      | none, none => (family library w).bind fun f =>
         (results f.read (.cons x xs)).map fun vs r => (vs r).bind only
 
 noncomputable def terms : Items → Option (List Fun)
@@ -449,8 +540,17 @@ noncomputable def domain : Data → Option (Env → Value → Prop)
     else if n = w!"from" then
       (source library xs).bind fun (f, ys) =>
         (results f.read ys).map fun vs r v => ∃ us, vs r = some us ∧ v ∈ us
+    else if n = w!"subset" then
+      (axes xs).map fun Ds r v => ∃ ms, v = .set ms ∧ Ordered ms ∧ ∀ m ∈ ms, Across Ds r m
+    else if n = w!"in" then
+      (term (.list xs)).map fun f r v => ∃ ms a, f r = some (.set ms) ∧ [a] ∈ ms ∧ v = a.value
     else none
   | _ => none
+
+/-- Several domains. -/
+noncomputable def axes : Items → Option (List (Env → Value → Prop))
+  | .nil => some []
+  | .cons d ds => (domain d).bind fun D => (axes ds).map fun Ds => D :: Ds
 
 /-- Every unknown has a value in its domain. The domains see all names in `r`. -/
 noncomputable def frame : Fields → Option (Env → Env → Prop)
@@ -482,15 +582,58 @@ def printable (w : Nat) : Bool :=
   | c :: cs => !Nat.beq c 36 && (c :: cs).all (fun c => Nat.ble 32 c && Nat.ble c 126) &&
     Nat.ble cs.length 31
 
-/-- What an expression calculates. `nothing` fits everywhere. It is the kind of a name that has
-no values. -/
-inductive Kind where
+/-- What a part of a tuple is. `nothing` fits everywhere. -/
+inductive Column where
   | number | truth | label | nothing
   deriving DecidableEq
 
-def Kind.join : Kind → Kind → Option Kind
+def Column.join : Column → Column → Option Column
   | .nothing, k | k, .nothing => some k
   | j, k => if j = k then some j else none
+
+/-- The common columns of two sets, which have equally many. -/
+def Column.joins : List Column → List Column → Option (List Column)
+  | [], [] => some []
+  | j :: js, k :: ks => (j.join k).bind fun k => (joins js ks).map fun ks => k :: ks
+  | _, _ => none
+
+/-- What an expression calculates. `nothing` fits everywhere. It is the kind of a name that has
+no values. A set has the kinds of its columns. The set without members is written without any, and
+fits every set. -/
+inductive Kind where
+  | number | truth | label | nothing
+  | tuple (parts : List Column)
+  | set (columns : Option (List Column))
+  deriving DecidableEq
+
+/-- What two expressions have in common. A tuple only stands in a set, where `Kind.member` takes
+it. -/
+def Kind.join : Kind → Kind → Option Kind
+  | .tuple _, _ | _, .tuple _ => none
+  | .nothing, k | k, .nothing => some k
+  | .set none, .set k | .set k, .set none => some (.set k)
+  | .set (some j), .set (some k) => (Column.joins j k).map fun k => .set (some k)
+  | j, k => if j = k then some j else none
+
+/-- A single value as a part of a tuple. -/
+def Kind.column : Kind → Option Column
+  | .number => some .number
+  | .truth => some .truth
+  | .label => some .label
+  | .nothing => some .nothing
+  | _ => none
+
+/-- A part of a tuple as a single value. -/
+def Column.kind : Column → Kind
+  | .number => .number
+  | .truth => .truth
+  | .label => .label
+  | .nothing => .nothing
+
+/-- The kind of a set with a member of the kind `k`. -/
+def Kind.member : Kind → Option Kind
+  | .tuple cs => some (.set (some cs))
+  | k => k.column.map fun c => .set (some [c])
 
 /-- The common kind of several expressions and of the place where they stand. -/
 def Kind.all : Kind → List Kind → Option Kind
@@ -503,6 +646,7 @@ def Value.kind : Value → Option Kind
   | .int _ | .ratio _ => some .number
   | .bit _ => some .truth
   | .word w => if printable w then some .label else none
+  | _ => none
 
 /-- The kind of the parts of an operator, and of its value. -/
 def signatures : List (Nat × Kind × Kind) := [
@@ -523,15 +667,31 @@ def produced (w : Nat) : List Kind → Option Kind
     else (signatures.lookup w).bind fun (part, value) => (part.all (c :: ks)).map fun _ => value
   | [] => none
 
-/-- The kind of the answer to an inner question, from the kinds of its rule and its expression. -/
+/-- The kind of the value of an operator on sets, from the kinds of its parts. -/
+def related (w : Nat) (ks : List Kind) : Option Kind :=
+  if w = w!"tuple" then if ks.length < 2 then none else (ks.mapM Kind.column).map .tuple
+  else if w = w!"set" then (ks.mapM Kind.member).bind (Kind.all (.set none))
+  else if w = w!"in" then
+    match ks.getLast?, ks.dropLast.mapM Kind.column with
+    | some s, some (c :: cs) => (Kind.join (.set (some (c :: cs))) s).map fun _ => .truth
+    | _, _ => none
+  else if w = w!"size" then
+    if ks.length = 1 then (Kind.all (.set none) ks).map fun _ => .number else none
+  else if w = w!"subset" then
+    if ks.length = 2 then (Kind.all (.set none) ks).map fun _ => .truth else none
+  else if w = w!"difference" then if ks.length = 2 then Kind.all (.set none) ks else none
+  else if ks.length < 2 then none else Kind.all (.set none) ks
+
+/-- The kind of the answer to an inner question, from the kinds of its rule and its expressions. -/
 def answered (w : Nat) : List Kind → Option Kind
   | [rule] => (Kind.join .truth rule).bind fun _ =>
     if w = w!"count" then some .number else if w = w!"exists" then some .truth else none
-  | [rule, e] => (Kind.join .truth rule).bind fun _ =>
-    if w = w!"unique" then some e
+  | rule :: e :: es => (Kind.join .truth rule).bind fun _ =>
+    if w = w!"set" then ((e :: es).mapM Kind.column).map fun cs => .set (some cs)
+    else if w = w!"unique" then Kind.join .nothing e
     else if w = w!"prove" then Kind.join .truth e
     else Kind.join .number e
-  | _ => none
+  | [] => none
 
 /-- The kind of the answer to a question of the dictionary. -/
 def replied (fs : Fields) : Option Kind :=
@@ -604,7 +764,7 @@ termination_by structural d => d
 /-- The kind of an operation. The arguments of a family are for the family to read, and the names
 in them are numbers. -/
 def kindOf (w : Nat) : Items → Scope → Option Kind
-  | .nil, _ => none
+  | .nil, _ => if w = w!"set" then some (.set none) else none
   | .cons (.object ds) xs, s =>
     if w = w!"answer" then match xs with
       | .nil => if (pointersIn ds).all fun n => Kind.number.is (s.known.lookup n) then replied ds
@@ -619,6 +779,8 @@ def kindOf (w : Nat) : Items → Scope → Option Kind
       | _, _ => none
     else if (operators.lookup w).isSome then
       (kind x s).bind fun k => (kinds xs s).bind fun ks => produced w (k :: ks)
+    else if (relations.lookup w).isSome then
+      (kind x s).bind fun k => (kinds xs s).bind fun ks => related w (k :: ks)
     else if (mentioned (.cons x xs)).all fun n => Kind.number.is
       (s.known.lookup n) then some .number
     else none
@@ -633,9 +795,24 @@ def valued : Data → Scope → Option Kind
   | .list xs, s => (kinds xs s).bind (Kind.all .nothing)
   | .object (.cons n (.list xs) .nil), s =>
     if n = w!"range" then (kinds xs s).bind (Kind.all .number)
+    else if n = w!"subset" then (sides xs s).bind fun
+      | [] => none
+      | cs => some (.set (some cs))
+    else if n = w!"in" then (kind (.list xs) s).bind fun
+      | .set (some [c]) => some c.kind
+      | .set none | .nothing => some .nothing
+      | _ => none
     else if (mentioned xs).all fun n => Kind.number.is (s.known.lookup n) then some .number
     else none
   | _, _ => none
+
+/-- The columns of the sets in `{"subset": …}`. Each axis has finitely many values, so it is not
+`"integer"` or `"rational"`. -/
+def sides : Items → Scope → Option (List Column)
+  | .nil, _ => some []
+  | .cons (.word _) _, _ => none
+  | .cons d ds, s =>
+    ((valued d s).bind Kind.column).bind fun c => (sides ds s).map fun cs => c :: cs
 
 def entries : Fields → List Entry
   | .nil => []
@@ -679,7 +856,7 @@ def calls : Data → List Data
   | .list (.cons (.word f) xs) =>
     if f = w!"var" then []
     else if f = w!"table" then callsAt xs
-    else if (operators.lookup f).isSome then callsOf xs
+    else if (operators.lookup f).isSome || (relations.lookup f).isSome then callsOf xs
     else [.list (.cons (.word f) xs)]
   | _ => []
 def callsAt : Items → List Data
@@ -690,10 +867,19 @@ def callsOf : Items → List Data
   | .cons x xs => calls x ++ callsOf xs
 def callsIn : Fields → List Data
   | .nil => []
-  | .cons _ (.list xs) ds => callsOf xs ++ callsIn ds
-  | .cons _ (.object (.cons n (.list xs) .nil)) ds =>
-    (if n = w!"from" then [.list xs] else callsOf xs) ++ callsIn ds
-  | .cons _ _ ds => callsIn ds
+  | .cons _ d ds => callsFor d ++ callsIn ds
+/-- The same in a domain. -/
+def callsFor : Data → List Data
+  | .list xs => callsOf xs
+  | .object (.cons n (.list xs) .nil) =>
+    if n = w!"from" then [.list xs]
+    else if n = w!"subset" then callsAcross xs
+    else if n = w!"in" then calls (.list xs)
+    else callsOf xs
+  | _ => []
+def callsAcross : Items → List Data
+  | .nil => []
+  | .cons d ds => callsFor d ++ callsAcross ds
 end
 
 /-- All families and questions of the dictionary in a question. -/

@@ -88,6 +88,8 @@ def interpolation (e : Nat) (ts vs : List Int) : List (Elimination.Row Rat) :=
   (ts.zip vs).map fun (t, y) =>
     ⟨(List.range e).map fun k => ((t : Rat))^k, (y : Rat) - (t : Rat)^e⟩
 
+-- Integers are compared by their decidable equality, without the order that comes with it.
+attribute [-instance] Int.instLinearOrderPackage in
 /-- Kronecker: no monic integer factor of degree e has the possible values at ts. -/
 def kronecker (m : List Int) (e : Nat) (ts : List Int) : Bool :=
   ts.length == e && ts.all (fun t => value (m ++ [1]) t != 0) &&
@@ -169,6 +171,7 @@ private theorem zip_map (ts : List Int) (f : Int → Int) (h : Int → List Int)
     · obtain ⟨s, hs, rfl⟩ := ih p hp
       exact ⟨s, by simp [hs], rfl⟩
 
+attribute [-instance] Int.instLinearOrderPackage in
 /-- Accepted evidence proves the polynomial irreducible over the rationals. -/
 theorem certify_sound (m : List Int) (ev : List Evidence) (h : certify m ev = true) :
     Irreducible (m.map (Hom.integers Rat).map) := by
@@ -190,7 +193,7 @@ theorem certify_sound (m : List Int) (ev : List Evidence) (h : certify m ev = tr
       simp only [Evidence.refutes, clear] at refute
       have d := (Hom.integers (Fin (n+1))).divides wd
       rw [List.map_append, List.map_singleton, (Hom.integers (Fin (n+1))).one] at d
-      have := (every_iff List.mem_finRange _ _).mp refute (w.map (Hom.integers (Fin (n+1))).map)
+      have := (every_iff every_below _ _).mp refute (w.map (Hom.integers (Fin (n+1))).map)
         (by rw [List.length_map, wl])
       simp only [Bool.not_eq_true', decide_eq_false_iff_not] at this
       exact this d
@@ -221,7 +224,7 @@ theorem certify_sound (m : List Int) (ev : List Evidence) (h : certify m ev = tr
     have assigned : Elimination.Assigned g.length (interpolation g.length ts vs) [] g := by
       intro i hi
       have := (Elimination.free_iff _ _ _).mp hi
-      have := frees _ (List.mem_of_getElem? this)
+      have := frees _ (mem_at this)
       contradiction
     have := ((Elimination.parametrization _ _ 1 [] g).mp ⟨fits, assigned⟩).2
     exact nd (this ▸ hd)

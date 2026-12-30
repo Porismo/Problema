@@ -53,7 +53,7 @@ def integers : Ring :=
 /-- The residues modulo n, without division. -/
 def residues (n : Nat) [NeZero n] : Ring :=
   ⟨Fin n, inferInstance, inferInstance, [], fun _ _ => none, some (List.finRange n),
-    fun l h a => by cases h; exact List.mem_finRange a⟩
+    fun l h a => by cases h; exact every_below a⟩
 
 /-- A field as a ring: x / y for y ≠ 0. -/
 def Field.ring (K : Field) (elements : Option (List K.carrier))
@@ -66,13 +66,13 @@ def Field.infinite (K : Field) : Ring := K.ring none fun _ h => by cases h
 
 /-- The integers modulo a prime, as a ring. -/
 def prime (p : Nat) (h : Prime p) : Ring :=
-  (modulo p h).ring (some (List.finRange p)) fun l e a => by cases e; exact List.mem_finRange a
+  (modulo p h).ring (some (List.finRange p)) fun l e a => by cases e; exact every_below a
 
 /-- A finite field with p^d elements, as a ring. -/
 def galois (p : Nat) (h : Prime p) (m : List (modulo p h).carrier)
     (irreducible : Extension.Irreducible m) : Ring :=
   (adjoin (modulo p h) m irreducible).ring (some (every (List.finRange p) m))
-    fun l e v => by cases e; exact every_complete List.mem_finRange m v
+    fun l e v => by cases e; exact every_complete every_below m v
 
 /-- Integers in a ring. -/
 def Ring.ints (R : Ring) (cs : List Int) : List R.carrier :=

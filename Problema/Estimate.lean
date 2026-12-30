@@ -34,7 +34,8 @@ noncomputable def settled (v : Option Value) : Estimate :=
   v.rec (known none) fun v => v.rec (fun i => integer i fun i => known (some (.int i)))
     (fun q => integer q.num fun n => natural q.den fun d => known (some (.ratio (mkRat n d))))
     (fun b => if% b then known (some (.bit true)) else known (some (.bit false)))
-    fun w => known (some (.word w))
+    (fun w => known (some (.word w))) (fun m => known (some (.tuple m)))
+    fun ms => known (some (.set ms))
 
 /-- Use the estimate of a number. `none` stands for a known expression without a value. -/
 noncomputable def withNumber (a : Estimate) (f : Number → Claim → Estimate) : Estimate :=
@@ -47,7 +48,7 @@ noncomputable def withTruth (a : Estimate) (f : Claim → Claim → Claim → Es
   a.rec (fun v => v.rec (f .never .never .any) fun v => v.rec (fun _ => f .never .never .any)
       (fun _ => f .never .never .any)
       (fun b => if% b then f .any .never .never else f .never .any .never)
-      fun _ => f .never .never .any)
+      (fun _ => f .never .never .any) (fun _ => f .never .never .any) fun _ => f .never .never .any)
     (fun _ _ => f .never .never .any) f (f .any .any .any)
 
 /-- What follows if the expression is true. -/
@@ -90,7 +91,7 @@ noncomputable def pow (a b : Estimate) : Estimate :=
   b.rec (fun v => v.rec (known none) fun v => v.rec
       (fun i => i.rec (fun n => raised n a)
         fun n => divide (known (some (.int 1))) (raised (Nat.succ n) a))
-      (fun _ => nothing) (fun _ => nothing) fun _ => nothing)
+      (fun _ => nothing) (fun _ => nothing) (fun _ => nothing) (fun _ => nothing) fun _ => nothing)
     (fun _ _ => nothing) (fun _ _ _ => nothing) nothing
 
 noncomputable def opposite (a : Estimate) : Estimate := a.withTruth fun y n u => truth n y u
@@ -105,7 +106,8 @@ noncomputable def either (a b : Estimate) : Estimate :=
 noncomputable def given (c : Claim) (a : Estimate) : Estimate :=
   a.rec (fun v => v.rec nothing fun v => (Num.of v).rec
       (v.rec (fun _ => nothing) (fun _ => nothing)
-        (fun b => if% b then truth c .never .never else truth .never c .never) fun _ => nothing)
+        (fun b => if% b then truth c .never .never else truth .never c .never) (fun _ => nothing)
+        (fun _ => nothing) fun _ => nothing)
       fun a => number (.given c (.constant a)) .never)
     (fun A u => number (A.given c) (c.and u)) (fun y n u => truth (c.and y) (c.and n) (c.and u))
     nothing
@@ -122,7 +124,8 @@ noncomputable def union (c : Claim) (a b : Estimate) : Estimate :=
 noncomputable def select (c a b : Estimate) : Estimate :=
   let mixed := c.withTruth fun y n u => union u (given y a) (given n b)
   c.rec (fun v => v.rec (known none) fun v => v.rec (fun _ => known none) (fun _ => known none)
-      (fun c => if% c then a else b) fun _ => known none)
+      (fun c => if% c then a else b) (fun _ => known none) (fun _ => known none)
+      fun _ => known none)
     (fun _ _ => mixed) (fun _ _ _ => mixed) mixed
 
 noncomputable def guard (c a : Estimate) : Estimate :=
@@ -1192,6 +1195,6 @@ theorem Estimate.settled_eq (v : Option Value) : settled v = known v := by
       show integer q.num (fun n => natural q.den fun d => known (some (.ratio (mkRat n d)))) = _
       rw [integer_eq, natural_eq, Rat.mkRat_self]
     | bit b => cases b <;> rfl
-    | word w => rfl
+    | _ => rfl
 
 end Problema.General.Bounds

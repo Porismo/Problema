@@ -76,9 +76,21 @@ Change `ask` in a problem file to request `one`, `unique`, `all`, `count`, `min`
 | Prove the family for every integer parameter | `problema family examples/split.json --symbolic` |
 | Find where two questions differ | `problema compare examples/sum.json examples/diagonal.json` |
 
-One question can combine numbers, conditions, labels, 57 families of mathematical results and other questions. [The general language](docs/guide.md#the-general-language) has examples.
+One question can combine numbers, conditions, labels, finite sets, 57 families of mathematical results and other questions. [This one](examples/general/sum-free.json) asks for the largest set of numbers up to 10 in which no sum $x+y$ of members is a member.
 
-The guide has [a worked example for each of 74 tasks](docs/guide.md#find-a-task), from finite sums to differential equations.
+```json
+{
+  "domains": {"s": {"subset": [{"range": [1, 10]}]}},
+  "where": ["prove", {"x": {"in": ["var", "s"]}, "y": {"in": ["var", "s"]}}, true,
+    ["not", ["in", ["add", ["var", "x"], ["var", "y"]], ["var", "s"]]]],
+  "ask": "max",
+  "cost": ["size", ["var", "s"]]
+}
+```
+
+The answer is `{"s": ["set", 1, 3, 5, 7, 9]}`, with a proof that no larger set will do. [The general language](docs/guide.md#the-general-language) has more examples.
+
+The guide has [a worked example for each of 75 tasks](docs/guide.md#find-a-task), from finite sums to differential equations.
 
 **Full documentation:** [Guide](docs/guide.md) · [Reference](docs/reference.md) · [All pages](docs/README.md)
 

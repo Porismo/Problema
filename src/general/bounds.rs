@@ -757,6 +757,11 @@ impl Estimate {
             ("implies", [a, b]) => a.opposite().either(b),
             ("if", [c, a, b]) => c.select(a, b),
             ("when", [c, a]) => c.guard(a),
+            // The parts of a member are a row of a table with all members.
+            ("in", [parts @ .., Self::Known(Some(Atom::Set(s)))]) => match s.len() {
+                0 => Self::truth(never(), any(), any()),
+                _ => Self::table(parts, &s.iter().cloned().collect::<Vec<_>>()),
+            },
             _ => Self::Nothing,
         }
     }

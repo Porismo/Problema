@@ -206,7 +206,8 @@ theorem inverse_correct {p : Nat} (hp : Prime p) (a : Fin p) (ne : a.val ≠ 0) 
   change ((a.val * ((bezout p a.val p).1 % p).toNat % p : Nat) : Int) = 1
   rw [Int.natCast_emod, Int.natCast_mul, Int.toNat_of_nonneg (Int.emod_nonneg _ pos),
     Int.mul_emod, Int.emod_emod, ← Int.mul_emod]
-  have : (a.val : Int) * (bezout p a.val p).1 = 1 + (p : Int) * (-(bezout p a.val p).2) := by grind
+  have : (a.val : Int) * (bezout p a.val p).1 = 1 + (p : Int) * (-(bezout p a.val p).2) := by
+    rw [Int.mul_neg]; omega
   rw [this, Int.add_mul_emod_self_left]
   exact Int.emod_eq_of_lt (by decide) (by have := hp.1; omega)
 

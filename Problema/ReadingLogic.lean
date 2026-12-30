@@ -76,6 +76,7 @@ def inductionRule (n : Nat) : Data → Option (Induction.Rule (Fin n))
     some ⟨← place n x, ← places n w!"premises" b, g.any fun y => decide (0 < y)⟩
   | _ => none
 
+attribute [-instance] Fin.instLinearOrderPackage in
 /-- A list of atoms, or the atoms with a positive value. -/
 def predicate (n : Nat) : Data → Option (Fin n → Bool)
   | e!["atoms" | xs] => do let xs ← each (place n) xs; some fun i => xs.contains i

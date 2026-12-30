@@ -157,8 +157,9 @@ reads the text of the answer only for a question in the
 
 [`General.meaning`](../Problema/General.lean) says what any question with named
 unknowns means. It uses no algorithm. A row gives each name a value, which is a
-rational number, a truth value or a label. Every number has one form, so two
-values are equal only if they are the same.
+rational number, a truth value, a label or a finite set of tuples of these. Every
+number and every set has one form, so two values are equal only if they are the
+same.
 
 An expression has a value in a row, or it has none. Constants and
 `["var", name]` are combined by these operators.
@@ -176,6 +177,10 @@ An expression has a value in a row, or it has none. Constants and
 | `not`, `and`, `or`, `implies` | of truth values. A part that decides the value is enough, even if another part has none |
 | `if`, `when` | the part that the condition selects. The other part needs no value |
 | `table` | whether some values are a row of a table |
+| `set` | the set of its parts. Each part is a single value or `["tuple", a, b, …]` |
+| `in` | whether a value, or the tuple of several values, is a member of the last part |
+| `size`, `subset` | the number of members, and whether all members of the first set are in the second |
+| `union`, `intersection`, `difference` | of two sets. The first two also take more |
 
 Any other operation has no value if one of its parts has none. A condition
 without a value does not hold.
@@ -186,11 +191,12 @@ Three more things are values, so they can stand in expressions too.
   solutions, and `["exists", domains, rule]` says whether there is one. With an
   expression as a last part, `sum`, `product`, `min` and `max` combine its values
   at the solutions, `unique` is its value at the only solution, and `prove` says
-  whether it is true at all of them. A sum or a product needs a value at every
-  solution. A minimum or a maximum leaves out the solutions without one. An empty
-  sum is 0, an empty product is 1, and an empty minimum has no value. The rule,
-  the expression and the domains can use the names around the question. A new name
-  must differ from them.
+  whether it is true at all of them. With one or more expressions, `set` is the set
+  of the tuples of their values at the solutions. A sum, a product or a set needs a
+  value at every solution. A minimum or a maximum leaves out the solutions without
+  one. An empty sum is 0, an empty product is 1, and an empty minimum has no value.
+  The rule, the expressions and the domains can use the names around the question. A
+  new name must differ from them.
 - **A family**, such as `["divisors", ["gcd", 12, ["var", "n"]]]`. Its value is its
   only distinct defined result. With no result or several it has no value. The
   arguments of a family are the numbers of its own language and names that stand
@@ -210,11 +216,27 @@ Three more things are values, so they can stand in expressions too.
 
 A domain is a set of values: `{"range": [a, b]}` with the integers from `a` to
 `b`, a list of expressions, `{"from": [family, …]}` with the defined results of a
-family, `"integer"` or `"rational"`. Its parts are expressions, which can use the
-other names in any order. A part of a list that has no value adds nothing, and a
-range without one of its ends is empty. A question can also have no names, as in
+family, `{"in": S}` with the single values in a set, `"integer"` or `"rational"`.
+`{"subset": [axis, …]}` has all finite sets of tuples with one value from each axis.
+An axis is one of the other domains, but not `"integer"` or `"rational"`. The parts
+of a domain are expressions, which can use the other names in any order. A part of a
+list that has no value adds nothing, a range without one of its ends is empty, and so
+are the members of a set without a value. A question can also have no names, as in
 `"domains": {}`. It has one empty row. A question inside another has at least one
 name.
+
+**Sets.** The members of a set stand in one order, each of them once: first the
+numbers by size, then false and true, then the labels letter by letter. Tuples are
+compared from their first part on. `Collects` says of a set that its members are
+exactly the tuples with some property. This is how `General.meaning` defines every
+operator that gives a set. `Collects.unique` proves that there is at most one such
+set, so sets with the same members are one value, and `eq` compares them. The
+meaning contains no sorting. [`Members.lean`](../Problema/Members.lean) has the
+algorithms, which sort and merge lists, and `Members.operators_right` proves that
+each of them gives the value that the meaning defines. `Members.quick_eq` and
+`Members.table_eq` say the same about the fast ways to compare values and rows.
+`Members.subsets_right` proves that the search takes every subset, and each of them
+once.
 
 A question asks for `one`, `unique`, `all`, `count`, `classify`, `min`, `max` or
 `prove`, as before. A cost is a number or `["tuple", a, b, …]` with two or more
@@ -224,11 +246,14 @@ takes no part.
 A question has a meaning only if it is well-formed. This excludes questions that
 would mean something else than they seem to say.
 
-- Every expression has one kind: number, truth value or label. An operator gets
-  parts of the right kind, and the values of a domain have one kind. A rule and a
+- Every expression has one kind: number, truth value, label or set. The kind of a
+  set also says what each part of its members is. So its members have equally many
+  parts, and none of them is a set. The empty set suits every kind of set. An operator
+  gets parts of the right kind, and the values of a domain have one kind. A rule and a
   claim are truth values, and a cost is a number. The theorems in
   [`Kinds.lean`](../Problema/Kinds.lean) prove that no expression ever has a value of
-  another kind.
+  another kind, and `equal_sets` that two values of names are equal if they are sets
+  with the same members.
 - A name has 1 to 32 ASCII letters, digits or `_`, and no digit at first. A label
   has 1 to 32 printable ASCII characters. A label with `$` at first would be a
   parameter of the dictionary, so it is refused here.
@@ -259,7 +284,8 @@ each name that waits, and makes it smaller in three steps.
    parts, and this is passed down to the names through all operators. For
    $x^2+y^2=25$, both names lie between −5 and 5. For $xy=12$ they lie between
    −12 and 12. A name whose domain is one expression stands for this expression,
-   unless that is large.
+   unless that is large. A number in a known set or in a row of a table lies between
+   the least and the greatest number there.
 2. If a name still has no end on one side, the search assumes that the name is
    far beyond the other end. If the conditions contradict this, it looks for the
    nearest distance 1, 2, 4, … at which they still do. This gives $1/x+1/y+1/z=1$
@@ -295,14 +321,15 @@ calculation does not settle it. Three things are not settled: a question about
 names without limits, a family that cannot read its arguments in that row, and
 an answer to a question of the dictionary without a certificate. They never
 count as "no value" or "no solutions". An expression with such a part is not
-settled either, except where the other parts decide: a false part decides `and`,
-a true part decides `or`, one part can decide `implies`, and `if` and `when`
-need only the part that the condition selects. In the same way, one false
-condition excludes a row, whatever other conditions are not settled there. A name
-whose own values are not settled in a row waits for the others, because these can
-still exclude the row. So a question can leave out the values that a family or a
-question cannot read, in whatever order its names come. `run_correct` proves that
-every settled value is the one that `General.meaning` gives the expression.
+settled either. So a set is settled only if all its members are. The exception is
+where the other parts decide: a false part decides `and`, a true part decides `or`,
+one part can decide `implies`, and `if` and `when` need only the part that the
+condition selects. In the same way, one false condition excludes a row, whatever
+other conditions are not settled there. A name whose own values are not settled in a
+row waits for the others, because these can still exclude the row. So a question can
+leave out the values that a family or a question cannot read, in whatever order its
+names come. `run_correct` proves that every settled value is the one that
+`General.meaning` gives the expression.
 
 **Optima and claims.** A minimum is right if no solution costs less. The search
 uses this as one more condition, so its limits can be enough: the least $m\ge 1$
@@ -509,6 +536,9 @@ a way to discover it.
 ## 4. Executable fragments
 
 ### Finite sets and relations
+
+This is the form with `"sets"`. In [the general language](#the-general-language) a set
+is a value.
 
 For each pair of finite dimensions $(m,n)$ a [grid](../Problema/Sets.lean)
 is a function $\mathrm{Fin}(m)\to\mathrm{Fin}(n)\to\mathrm{Bool}$.

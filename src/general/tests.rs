@@ -3,6 +3,7 @@ use super::*;
 use crate::tests::reject_lean;
 use generate::candidate;
 use verify::{Case, Judgment, prepare_model};
+mod sets;
 
 fn example(name: &str) -> V {
     read(format!("examples/general/{name}.json")).unwrap()
@@ -41,8 +42,17 @@ struct Random {
     /// The names that have a value here, with their types.
     scope: Vec<(String, Type)>,
     names: usize,
+    /// Without families, and all names have lists of values.
+    plain: bool,
     /// Whether some ranges are long.
     far: bool,
+}
+
+use Type::{Label, Number, Truth};
+
+/// A set with these columns.
+fn sets(columns: &[Type]) -> Type {
+    Type::Set(Some(columns.iter().cloned().map(Some).collect()))
 }
 
 impl Random {
@@ -51,6 +61,7 @@ impl Random {
             state: seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 1,
             scope: vec![],
             names: 0,
+            plain: false,
             far: false,
         };
         (0..4).for_each(|_| _ = r.below(2));
@@ -70,8 +81,19 @@ impl Random {
         xs[self.below(xs.len())]
     }
 
-    fn name(&mut self, kind: Type) -> Option<V> {
-        let known = self.scope.iter().filter(|(_, t)| *t == kind);
+    /// The type of some sets.
+    fn sets(&mut self) -> Type {
+        match self.below(6) {
+            0 | 1 => sets(&[Number]),
+            2 => sets(&[Label]),
+            3 => sets(&[Truth]),
+            4 => sets(&[Label, Number]),
+            _ => sets(&[Number, Number]),
+        }
+    }
+
+    fn name(&mut self, kind: &Type) -> Option<V> {
+        let known = self.scope.iter().filter(|(_, t)| t == kind);
         let known: Vec<_> = known.map(|(n, _)| j!(["var", n])).collect();
         (!known.is_empty()).then(|| self.pick(&known))
     }
@@ -83,19 +105,91 @@ impl Random {
         format!("{first}{}", self.names)
     }
 
-    fn constant(&mut self, kind: Type) -> V {
+    fn constant(&mut self, kind: &Type) -> V {
         match kind {
-            Type::Number => match self.below(9) {
+            Number => match self.below(9) {
                 0 => j!(["div", 1, 2]),
                 1 => j!(["div", -4, 6]),
                 n => j!(n as i64 - 4),
             },
-            Type::Truth => j!(self.below(2) == 0),
-            Type::Label => j!(self.word(&["red", "true", "a\"b\\", "$x. Let 1..2"])),
+            Truth => j!(self.below(2) == 0),
+            Label => j!(self.word(&["red", "true", "a\"b\\", "$x. Let 1..2"])),
+            Type::Set(columns) => {
+                let n = self.below(4);
+                self.written(columns.as_ref().unwrap(), n, 0)
+            }
         }
     }
 
-    fn leaf(&mut self, kind: Type) -> V {
+    /// A set that is written out.
+    fn written(&mut self, columns: &Columns, n: usize, depth: usize) -> V {
+        let mut out = vec![j!("set")];
+        for _ in 0..n {
+            let parts = columns.iter().flatten().map(|t| self.expr(t, depth));
+            let mut parts: Vec<_> = parts.collect();
+            out.push(match parts.len() {
+                1 => parts.remove(0),
+                _ => {
+                    parts.insert(0, j!("tuple"));
+                    V::Array(parts)
+                }
+            });
+        }
+        V::Array(out)
+    }
+
+    /// An expression whose value is a set.
+    fn set(&mut self, kind: &Type, depth: usize) -> V {
+        let Type::Set(Some(columns)) = kind else {
+            unreachable!("a set with columns")
+        };
+        match self.below(9) {
+            0..=2 => {
+                let n = self.below(4);
+                self.written(columns, n, depth.min(1))
+            }
+            3 | 4 => {
+                let tag = self.word(&["union", "intersection"]);
+                let mut xs = vec![j!(tag), self.expr(kind, depth), self.expr(kind, depth)];
+                if self.below(3) == 0 {
+                    xs.push(self.expr(kind, depth));
+                }
+                V::Array(xs)
+            }
+            5 => j!(["difference", self.expr(kind, depth), self.expr(kind, depth)]),
+            6 | 7 => self.inner("set", kind, depth),
+            _ => self.leaf(kind),
+        }
+    }
+
+    /// A condition about sets.
+    fn compared(&mut self, depth: usize) -> V {
+        let kind = self.sets();
+        let Type::Set(Some(columns)) = &kind else {
+            unreachable!("a set with columns")
+        };
+        match self.below(5) {
+            0 | 1 => {
+                let mut xs = vec![j!("in")];
+                xs.extend(columns.iter().flatten().map(|t| self.expr(t, depth.min(1))));
+                xs.push(self.expr(&kind, depth));
+                V::Array(xs)
+            }
+            2 => j!(["subset", self.expr(&kind, depth), self.expr(&kind, depth)]),
+            3 => {
+                let tag = self.word(&["eq", "ne"]);
+                j!([tag, self.expr(&kind, depth), self.expr(&kind, depth)])
+            }
+            _ => j!([
+                "distinct",
+                self.leaf(&kind),
+                self.expr(&kind, depth),
+                self.leaf(&kind)
+            ]),
+        }
+    }
+
+    fn leaf(&mut self, kind: &Type) -> V {
         if self.below(3) > 0
             && let Some(x) = self.name(kind)
         {
@@ -107,7 +201,7 @@ impl Random {
     /// An argument of a family is a number or a name.
     fn family(&mut self) -> V {
         let arg = |r: &mut Self| {
-            r.name(Type::Number)
+            r.name(&Number)
                 .filter(|_| r.below(3) > 0)
                 .unwrap_or_else(|| j!(r.below(30)))
         };
@@ -120,23 +214,23 @@ impl Random {
         }
     }
 
-    fn expr(&mut self, kind: Type, depth: usize) -> V {
+    fn expr(&mut self, kind: &Type, depth: usize) -> V {
         if depth == 0 || self.below(5) == 0 {
             return self.leaf(kind);
         }
         let d = depth - 1;
         match self.below(12) {
             0 => {
-                let c = self.expr(Type::Truth, d);
+                let c = self.expr(&Truth, d);
                 return j!(["if", c, self.expr(kind, d), self.expr(kind, d)]);
             }
-            1 => return j!(["when", self.expr(Type::Truth, d), self.expr(kind, d)]),
+            1 => return j!(["when", self.expr(&Truth, d), self.expr(kind, d)]),
             2 => return self.inner("unique", kind, d),
             _ => (),
         }
-        let any = [Type::Number, Type::Truth, Type::Label][self.below(3)];
+        let any = &[Number, Truth, Label][self.below(3)];
         match kind {
-            Type::Number => match self.below(12) {
+            Number => match self.below(14) {
                 0..=2 => {
                     let tag = self.word(&["add", "mul"]);
                     let mut xs = vec![j!(tag), self.expr(kind, d), self.expr(kind, d)];
@@ -151,17 +245,21 @@ impl Random {
                 }
                 5 => j!([self.word(&["neg", "abs", "floor"]), self.expr(kind, d)]),
                 6 => j!(["pow", self.leaf(kind), self.below(6) as i64 - 2]),
-                7 => self.family(),
+                7 if !self.plain => self.family(),
                 8 => {
                     let tag = self.word(&["sum", "product", "min", "max"]);
                     self.inner(tag, kind, d)
                 }
+                9 | 10 => {
+                    let kind = self.sets();
+                    j!(["size", self.expr(&kind, d)])
+                }
                 _ => self.inner("count", kind, d),
             },
-            Type::Truth => match self.below(12) {
+            Truth => match self.below(15) {
                 0..=2 => {
                     let tag = self.word(&["le", "lt", "ge", "gt"]);
-                    j!([tag, self.expr(Type::Number, d), self.expr(Type::Number, d)])
+                    j!([tag, self.expr(&Number, d), self.expr(&Number, d)])
                 }
                 3 => j!([
                     self.word(&["eq", "ne"]),
@@ -186,7 +284,7 @@ impl Random {
                         .map(|_| {
                             // Rows hold integers, truth values and labels.
                             let n = self.below(5) as i64 - 1;
-                            let x = if any == Type::Number {
+                            let x = if *any == Number {
                                 j!(n)
                             } else {
                                 self.constant(any)
@@ -194,23 +292,21 @@ impl Random {
                             j!([x, self.below(2) == 0])
                         })
                         .collect();
-                    j!([
-                        "table",
-                        [self.expr(any, d), self.expr(Type::Truth, d)],
-                        rows
-                    ])
+                    j!(["table", [self.expr(any, d), self.expr(&Truth, d)], rows])
                 }
                 10 => self.inner("exists", kind, d),
+                11..=13 => self.compared(d),
                 _ => self.inner("prove", kind, d),
             },
-            Type::Label => self.leaf(kind),
+            Label => self.leaf(kind),
+            Type::Set(_) => self.set(kind, d),
         }
     }
 
     /// A condition that often limits a name without an end.
     fn limit(&mut self, name: &str) -> V {
         let x = j!(["var", name]);
-        let (a, b) = (self.leaf(Type::Number), self.leaf(Type::Number));
+        let (a, b) = (self.leaf(&Number), self.leaf(&Number));
         match self.below(10) {
             0 => j!(["le", ["abs", x], a]),
             1 => j!(["eq", ["mul", x, x], a]),
@@ -236,7 +332,7 @@ impl Random {
         let rest = if self.below(3) == 0 {
             j!(true)
         } else {
-            self.expr(Type::Truth, depth)
+            self.expr(&Truth, depth)
         };
         if parts.len() == 1 {
             return rest;
@@ -246,13 +342,15 @@ impl Random {
         V::Array(parts)
     }
 
-    fn inner(&mut self, tag: &str, kind: Type, depth: usize) -> V {
+    fn inner(&mut self, tag: &str, kind: &Type, depth: usize) -> V {
         let outside = self.scope.len();
         let n = 1 + self.below(2);
         let domains = self.domains(n, depth);
         let rule = self.rule(&domains, depth);
         let mut xs = vec![j!(tag), domains, rule];
-        if OBSERVING.contains(&tag) {
+        if let ("set", Type::Set(Some(columns))) = (tag, kind) {
+            xs.extend(columns.iter().flatten().map(|t| self.expr(t, depth)));
+        } else if OBSERVING.contains(&tag) {
             xs.push(self.expr(kind, depth));
         }
         self.scope.truncate(outside);
@@ -262,42 +360,13 @@ impl Random {
     fn domains(&mut self, n: usize, depth: usize) -> V {
         let mut out = vec![];
         for _ in 0..n {
-            let kind = [Type::Number, Type::Number, Type::Truth, Type::Label][self.below(4)];
-            let d = match (kind, self.below(5)) {
-                (Type::Number, 0) => j!(self.word(&["integer", "integer", "rational"])),
-                (Type::Number, 1 | 2) => {
-                    let (a, b) = (self.expr(kind, depth.min(1)), self.below(5) as i64);
-                    let b = if self.below(2) == 0 {
-                        j!(["add", a, b])
-                    } else {
-                        j!(b)
-                    };
-                    if !self.far || self.below(3) == 0 {
-                        j!({"range": [a, b]})
-                    } else {
-                        let far = [100, 10_000, 1_000_000_000_000i64][self.below(3)];
-                        match self.below(3) {
-                            0 => j!({"range": [a, ["add", b, far]]}),
-                            1 => j!({"range": [["sub", a, far], b]}),
-                            _ => j!({"range": [-far, far]}),
-                        }
-                    }
-                }
-                (Type::Number, 3) => j!({"from": self.family()}),
-                _ => {
-                    let mut xs: Vec<V> = vec![];
-                    for _ in 0..self.below(4) {
-                        let x = self.expr(kind, depth.min(1));
-                        if !xs.contains(&x) {
-                            xs.push(x);
-                        }
-                    }
-                    if xs.is_empty() {
-                        xs.push(self.constant(kind));
-                    }
-                    V::Array(xs)
-                }
+            let kind = match self.below(5) {
+                0 | 1 => Number,
+                2 => Truth,
+                3 => Label,
+                _ => self.sets(),
             };
+            let d = self.domain(&kind, depth);
             let name = self.fresh();
             out.push((name.clone(), d));
             self.scope.push((name, kind));
@@ -307,6 +376,57 @@ impl Random {
             out.reverse();
         }
         V::Object(out.into_iter().collect())
+    }
+
+    fn domain(&mut self, kind: &Type, depth: usize) -> V {
+        match (kind, self.below(6)) {
+            (Number, 0) if !self.plain => j!(self.word(&["integer", "integer", "rational"])),
+            (Number, 1 | 2) => {
+                let (a, b) = (self.expr(kind, depth.min(1)), self.below(5) as i64);
+                let b = if self.below(2) == 0 {
+                    j!(["add", a, b])
+                } else {
+                    j!(b)
+                };
+                if !self.far || self.below(3) == 0 {
+                    return j!({"range": [a, b]});
+                }
+                let far = [100, 10_000, 1_000_000_000_000i64][self.below(3)];
+                match self.below(3) {
+                    0 => j!({"range": [a, ["add", b, far]]}),
+                    1 => j!({"range": [["sub", a, far], b]}),
+                    _ => j!({"range": [-far, far]}),
+                }
+            }
+            (Number, 3) if !self.plain => j!({"from": self.family()}),
+            (Type::Set(Some(columns)), 0..=3) => {
+                let far = std::mem::take(&mut self.far);
+                let axes = columns.iter().flatten().map(|t| {
+                    // Sets of the values that a name has take part, too.
+                    let d = self.domain(t, 0);
+                    if d.is_string() { j!([1, 2]) } else { d }
+                });
+                let axes: Vec<_> = axes.collect();
+                self.far = far;
+                j!({"subset": axes})
+            }
+            (Number | Truth | Label, 4) => {
+                j!({"in": self.expr(&sets(std::slice::from_ref(kind)), depth.min(1))})
+            }
+            _ => {
+                let mut xs: Vec<V> = vec![];
+                for _ in 0..self.below(4) {
+                    let x = self.expr(kind, depth.min(1));
+                    if !xs.contains(&x) {
+                        xs.push(x);
+                    }
+                }
+                if xs.is_empty() {
+                    xs.push(self.constant(kind));
+                }
+                V::Array(xs)
+            }
+        }
     }
 
     fn question(&mut self) -> V {
@@ -321,14 +441,14 @@ impl Random {
         let mut p = j!({"domains": domains, "where": rule, "ask": ask});
         match ask {
             "min" | "max" => {
-                let cost = self.expr(Type::Number, 2);
+                let cost = self.expr(&Number, 2);
                 p["cost"] = if self.below(2) == 0 {
-                    j!(["tuple", cost, self.expr(Type::Number, 1)])
+                    j!(["tuple", cost, self.expr(&Number, 1)])
                 } else {
                     cost
                 };
             }
-            "prove" => p["claim"] = self.expr(Type::Truth, 2),
+            "prove" => p["claim"] = self.expr(&Truth, 2),
             _ => (),
         }
         p
@@ -340,7 +460,7 @@ impl Random {
     fn number(&mut self, depth: usize) -> V {
         let n = self.below(15) as i64 - 4;
         if depth == 0 {
-            let name = self.name(Type::Number);
+            let name = self.name(&Number);
             return name.filter(|_| self.below(3) > 0).unwrap_or(j!(n));
         }
         let d = depth - 1;
@@ -398,7 +518,7 @@ fn limits_leave_out_no_solution() -> Result<()> {
                 _ => j!("integer"),
             };
             domains.insert(*name, d);
-            random.scope.push(((*name).to_owned(), Type::Number));
+            random.scope.push(((*name).to_owned(), Number));
         }
         let ask = |rule: V| j!({"domains": domains, "where": rule, "ask": "all"});
         let given = given::Given::default();
@@ -638,6 +758,8 @@ fn advice_for_narrow_forms() -> Result<()> {
     let values = |n: i64| j!(["values", 3, n]);
     let choice = || j!(["eq", ["if", ["var", "a"], 1, 2], 1]);
     let both = j!(["exists", {"y":{"from":values(3)}}, ["eq", x(), ["var", "y"]]]);
+    let size = |name: &str| j!(["size", ["var", name]]);
+    let row = |x: &str, y: &str| j!(["in", ["var", x], ["var", y], ["var", "R"]]);
     let before = || j!(["sub", x(), 1]);
     let cases = [
         (
@@ -655,7 +777,47 @@ fn advice_for_narrow_forms() -> Result<()> {
             j!({"domains":{"a":[false,true]},"where":["var","a"],"ask":"prove","claim":choice()}),
             j!(true),
         ),
+        (
+            j!({"sets":{"universes":{"V":["a","b","c"]},"variables":[["A","V"]]},
+                "where":["eq",size("A"),2],"ask":"count"}),
+            j!({"domains":{"A":{"subset":[["a","b","c"]]}},"where":["eq",size("A"),2],"ask":"count"}),
+            j!(3),
+        ),
+        (
+            j!({"sets":{"universes":{"V":[1,2]},"variables":[["R","V","V"],["A","V"]]},
+                "where":["and",["subset",["compose",["var","R"],["var","R"]],["var","R"]],
+                    ["eq",["project",["var","R"]],["complement",["var","A"]]]],
+                "ask":"min","cost":["sub",size("R"),size("A")]}),
+            j!({"domains":{"R":{"subset":[[1,2],[1,2]]},"A":{"subset":[[1,2]]}},
+                "where":["and",
+                    ["subset",["set",{"x1":[1,2],"x2":[1,2],"x3":[1,2]},
+                        ["and",row("x1","x2"),row("x2","x3")],["var","x1"],["var","x3"]],["var","R"]],
+                    ["eq",["set",{"x4":[1,2],"x5":[1,2]},row("x4","x5"),["var","x4"]],
+                        ["difference",["set",{"x6":[1,2]},true,["var","x6"]],["var","A"]]]],
+                "ask":"min","cost":["sub",size("R"),size("A")]}),
+            j!({"A":["set",1,2],"R":["set"]}),
+        ),
+        (
+            j!({"sets":{"universes":{"V":["a","b","c"]},"variables":[["A","V"]]},
+                "where":["and",["le",size("A"),2],["in","a",["var","A"]]],"ask":"count"}),
+            j!({"domains":{"A":{"subset":[["a","b","c"]]}},
+                "where":["and",["le",size("A"),2],["in","a",["var","A"]]],"ask":"count"}),
+            j!(3),
+        ),
+        // A set of the general language.
+        (
+            j!({"sets":{"universes":{"V":[1,2,3]},"variables":[["A","V"]]},
+                "where":["eq",["var","A"],["set",{"y":{"range":[1,2]}},true,["var","y"]]],"ask":"all"}),
+            j!({"domains":{"A":{"subset":[[1,2,3]]}},
+                "where":["eq",["var","A"],["set",{"y":{"range":[1,2]}},true,["var","y"]]],"ask":"all"}),
+            j!([{"A":["set",1,2]}]),
+        ),
         // Here `le` has a factor for the unknown.
+        (
+            j!({"where":["and",values(9),["le",2,5]],"ask":"prove","claim":["not",["le",-1,-3]]}),
+            j!({"domains":{"x":{"from":values(9)}},"where":["le",["mul",2,x()],5],"ask":"prove","claim":["not",["le",["mul",-1,x()],-3]]}),
+            j!(true),
+        ),
         (
             j!({"where":["and",values(9),["le",2,5]],"ask":"prove-le","bound":2}),
             j!({"domains":{"x":{"from":values(9)}},"where":["le",["mul",2,x()],5],"ask":"prove","claim":["le",x(),2]}),
@@ -684,12 +846,239 @@ fn advice_for_narrow_forms() -> Result<()> {
         assert_eq!(generate::propose(&wide)?["answer"], answer);
     }
     // No form can ask these.
-    for p in [
+    let mut wrong = vec![
         j!({"where":["values",["dif",1,2]],"ask":"count"}),
         j!({"where":values(2),"ask":"min","cost":["red"]}),
-    ] {
+        j!({"integers":["x","x"],"where":["le",["mul",x(),x()],4],"ask":"count"}),
+        j!({"integers":["x"],"booleans":["y"],"where":["le",["mul",x(),x()],4],"ask":"count"}),
+    ];
+    // Here it is not clear what the question asks.
+    let slip = |universe: V, variables: V, rule: V, cost: V| {
+        j!({"sets":{"universes":{"U":["a","b","c"],"V":universe},"variables":variables},
+            "where":rule,"ask":"min","cost":cost})
+    };
+    let set = |name: &str| j!(["var", name]);
+    let few = || j!(["atmost", set("A"), 1]);
+    let both = || j!([["A", "U"], ["B", "V"]]);
+    let outside = |rule: V| {
+        slip(
+            j!(["a", "d"]),
+            j!([["A", "U"], ["R", "U", "V"]]),
+            rule,
+            size("A"),
+        )
+    };
+    wrong.extend([
+        slip(
+            j!(["a", "d"]),
+            j!([["A", "U"], ["A", "V"]]),
+            few(),
+            size("A"),
+        ),
+        slip(j!(["a", "a"]), j!([["A", "V"]]), few(), size("A")),
+        slip(j!(["a", "d"]), both(), few(), j!(["weights", 1])),
+        slip(
+            j!(["a", "d"]),
+            both(),
+            few(),
+            j!(["weights", ["cells", 1, 2], 0]),
+        ),
+        outside(j!(["member", set("A"), "d"])),
+        outside(j!(["ne", set("A"), ["set", "U", "d"]])),
+        outside(j!(["ne", set("A"), ["set", "U", "a", "a"]])),
+        outside(j!([
+            "ne",
+            set("R"),
+            ["relation", "U", "V", ["pair", "d", "a"]]
+        ])),
+        outside(j!(["ne", ["row", set("R"), "d"], ["empty", "V"]])),
+        outside(j!([
+            "ne",
+            ["complement", ["union", set("A"), ["row", set("R"), "a"]]],
+            ["set"]
+        ])),
+        slip(
+            j!(["a", "d"]),
+            j!([["A"]]),
+            j!(["ne", ["project", set("A")], ["set"]]),
+            size("A"),
+        ),
+    ]);
+    let row = || j!(["row", set("R"), "a"]);
+    let sets = [
+        j!(["compose", set("A"), set("R")]),
+        j!(["compose", set("R"), set("A")]),
+        // The two middle universes are different.
+        j!(["compose", set("R"), set("R")]),
+        j!(["product", set("A"), set("R")]),
+        j!(["project", set("A")]),
+        j!(["inverse", set("A")]),
+        j!(["row", set("A"), "a"]),
+        j!(["set", "u", "a"]),
+        j!(["union", set("A"), row()]),
+        j!(["intersection", set("A"), row()]),
+    ];
+    wrong.extend(sets.map(|s| outside(j!(["ne", s, ["set"]]))));
+    let rules = [
+        j!(["ne", set("A"), row()]),
+        j!(["subset", set("A"), row()]),
+        j!(["disjoint", set("A"), row()]),
+        j!(["iff", set("A"), set("A")]),
+        j!(["in", "d", set("A")]),
+    ];
+    wrong.extend(rules.map(outside));
+    // A condition without a name could be about the unknown.
+    let short = || j!(["le", 1, 5]);
+    let rules = [
+        j!(["ge", 1, 0]),
+        j!(["implies", short(), ["le", 1, 3]]),
+        j!(["if", short(), ["le", 1, 3], true]),
+        j!(["eq", short(), true]),
+        j!(["exists", {"y":[1, 2]}, ["and", ["eq", ["var", "y"], 1], short()]]),
+    ];
+    wrong.extend(rules.map(|rule| j!({"where":["and",["le",-1,0],["le",1,9],rule],"ask":"count"})));
+    wrong.push(j!({"where":values(3),"ask":"min","cost":["if",short(),1,2]}));
+    // The certificate would have too many answers.
+    wrong.push(
+        j!({"sets":{"universes":{"U":(0..12).collect::<Vec<_>>()},"variables":[["A","U"]]},
+        "where":["le",size("A"),12],"ask":"all"}),
+    );
+    // The general language would take too long.
+    let universe: Vec<_> = (0..14).collect();
+    wrong.push(
+        j!({"sets":{"universes":{"U":universe},"variables":[["A","U"]]},
+        "where":["eq",size("A"),2],"ask":"count"}),
+    );
+    for p in wrong {
         let error = format!("{:#}", generate::propose(&p).unwrap_err());
         assert!(!error.contains("instead"), "{error}");
+    }
+    Ok(())
+}
+
+/// The kernels compare the members of sets one by one.
+#[test]
+fn large_sets_are_refused() -> Result<()> {
+    let y = || j!(["var", "y"]);
+    let row = |parts: usize, last: V| {
+        let mut row = vec![j!(1); parts];
+        row.push(last);
+        row
+    };
+    let list = |xs: Vec<V>, more: &[V]| V::Array([&xs[..], more].concat());
+    let some = |last: i64, parts: usize| {
+        let begin = vec![j!("set"), j!({"y":{"range":[1,last]}}), j!(true)];
+        list(begin, &row(parts, y()))
+    };
+    let ask = |rule: V| j!({"domains":{"x":[1]},"where":rule,"ask":"count"});
+    let size = |s: V, n: i64| ask(j!(["eq", ["size", s], n]));
+    // 200 long tuples are not among 200 others.
+    let missing = |parts: usize| {
+        let mut test = vec![j!("in")];
+        test.extend(row(parts, j!(["var", "z"])));
+        test.push(j!(["var", "s"]));
+        ask(j!(["prove", {"s":[some(200, parts)],"z":{"range":[201,400]}}, true, ["not", test]]))
+    };
+    let subsets = |last: i64, rule: V| j!({"domains":{"s":{"subset":[{"range":[1,last]}]}},"where":rule,"ask":"count"});
+    let pair = || j!(["eq", ["size", ["var", "s"]], 2]);
+    for (p, answer) in [
+        (size(some(4096, 0), 4096), 1),
+        (missing(3), 1),
+        (subsets(13, pair()), 78),
+        (subsets(15, j!(true)), 1 << 15),
+    ] {
+        assert_eq!(generate::propose(&p)?["answer"], answer);
+    }
+    let limits = |from: V| {
+        let rule = j!([
+            "and",
+            ["in", ["var", "x"], ["var", "s"]],
+            ["lt", ["var", "x"], 0]
+        ]);
+        j!({"domains":{"s":[from],"x":"integer"},"where":rule,"ask":"count"})
+    };
+    for (p, reason) in [
+        (size(some(4097, 0), 4097), "from up to 4096 values"),
+        (limits(some(32700, 0)), "from up to 4096 values"),
+        (
+            size(j!(["union", some(4000, 0), some(97, 0)]), 4000),
+            "from up to 4096 values",
+        ),
+        (missing(100), "the search is too long"),
+        (subsets(14, pair()), "the search is too long"),
+        (subsets(16, j!(true)), "too many subsets"),
+    ] {
+        let error = format!("{:#}", generate::propose(&p).unwrap_err());
+        assert!(error.contains(reason), "{error}");
+    }
+    Ok(())
+}
+
+/// The larger of two similar questions takes too long, and only because Lean also
+/// compares values or puts them in order.
+#[test]
+fn comparisons_count_as_work() -> Result<()> {
+    let [s, w, x, y, z] = ["s", "w", "x", "y", "z"].map(|n| j!(["var", n]));
+    let numbers = |n: i64| j!(["set", {"y":{"range":[1,n]}}, true, y]);
+    let times = |n: i64, s: V, rule: V| j!({"domains":{"s":[s],"x":{"range":[1,n]}},"where":rule,"ask":"count"});
+    let list = |tag: &str, xs: Vec<V>| V::Array([vec![j!(tag)], xs].concat());
+    let many = |n: i64, f: &dyn Fn(i64) -> V| (0..n).map(f).collect::<Vec<_>>();
+    // The members of a set are the values of a name.
+    let member = |n| {
+        times(
+            n,
+            numbers(1000),
+            j!(["exists", {"z":{"in":s}}, ["ge", ["add", x, z], 0]]),
+        )
+    };
+    // Lean looks for the limits of the first parts in all members.
+    let limits = |n: i64| {
+        let pairs = j!(["set", {"y":{"range":[1,2]},"z":{"range":[1,1500]}}, true, y, z]);
+        let mut p = times(n, pairs, j!(["in", ["add", w, x], 1, s]));
+        p["domains"]["w"] = j!("integer");
+        p
+    };
+    // The last member comes first.
+    let mixed = |n: i64| {
+        let s = j!(["set", {"y":{"range":[1,1000]}}, true, ["sub", x, y]]);
+        times(n, j!(0), j!(["eq", ["size", s], 1000]))
+    };
+    // Sets that are the same up to the last member.
+    let sets = |n: i64| {
+        let one = |i| j!(["union", s, ["set", 1000 + i]]);
+        let mut p = times(1, numbers(100), j!(true));
+        p["domains"]["t"] = V::Array(many(n, &one));
+        p
+    };
+    // Rows that are the same up to the last part.
+    let table = |n: i64| {
+        let row = |last: V| V::Array([vec![j!(1); 20], vec![last]].concat());
+        let rows = V::Array(many(21, &|i| row(j!(-i))));
+        times(n, j!(0), j!(["not", ["table", row(x.clone()), rows]]))
+    };
+    let distinct = |n: i64| {
+        let value = |i: i64| j!(["add", x, i * 7919 % 10007]);
+        times(n, j!(0), list("distinct", many(60, &value)))
+    };
+    // One of the values is there twice.
+    let twice = |n: i64| {
+        let value = |i: i64| j!(["add", x, ["mul", i - 1, i - 1]]);
+        let rule = j!(["exists", {"z":many(60, &value)}, ["gt", z, 0]]);
+        times(n, j!(0), rule)
+    };
+    let cases = [
+        ("member", member(50), member(100)),
+        ("limits", limits(4), limits(12)),
+        ("mixed", mixed(8), mixed(14)),
+        ("sets", sets(60), sets(160)),
+        ("table", table(300), table(1500)),
+        ("distinct", distinct(200), distinct(500)),
+        ("twice", twice(20), twice(100)),
+    ];
+    for (name, few, more) in cases {
+        generate::propose(&few).context(name)?;
+        let error = format!("{:#}", generate::propose(&more).unwrap_err());
+        assert!(error.contains("the search is too long"), "{name}: {error}");
     }
     Ok(())
 }
@@ -723,6 +1112,9 @@ fn examples_and_their_answers() -> Result<()> {
         ("half", j!({"x":["div",3,2]})),
         ("stamps", j!({"n":7,"ways":0})),
         ("hand", j!({"chance":["div",3,5]})),
+        ("knapsack", j!({"bag":["set","food","lamp","rope","stove"]})),
+        ("transitive", j!(171)),
+        ("sum-free", j!({"s":["set",1,3,5,7,9]})),
         ("reserve", j!({"load":5,"reserve":9})),
         ("length", j!({"d":7})),
         ("changes", j!(changes)),
@@ -1475,7 +1867,7 @@ fn refused_questions() -> Result<()> {
         )
     };
     let mut sum = vec![j!("add")];
-    sum.extend((0..4).map(|n| walks(32_766 - n)));
+    sum.extend((0..8).map(|n| walks(32_766 - n)));
     generate::propose(&known(1))?;
     for (p, reason) in [
         (ask(j!({"x":[sum]}), j!(true)), "without names"),

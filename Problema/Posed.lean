@@ -54,8 +54,10 @@ theorem plain_within (within : Within small large) {w : Nat} (x : Data) (xs : It
         obtain ⟨g, hg, h⟩ := Option.bind_eq_some_iff.mp h
         obtain ⟨fs, hf, h⟩ := Option.bind_eq_some_iff.mp h
         rw [one hg, Option.bind_some, many hf]; exact h
-      · next ho =>
-        obtain ⟨F, hF, h⟩ := Option.bind_eq_some_iff.mp h
+      · obtain ⟨g, hg, h⟩ := Option.bind_eq_some_iff.mp h
+        obtain ⟨fs, hf, rfl⟩ := Option.map_eq_some_iff.mp h
+        rw [one hg, Option.bind_some, many hf]; rfl
+      · obtain ⟨F, hF, h⟩ := Option.bind_eq_some_iff.mp h
         rw [within _ _ hF]; exact h
 
 mutual
@@ -79,7 +81,7 @@ theorem term_within (within : Within small large) : (d : Data) → {f : Fun} →
 theorem operation_within (within : Within small large) (w : Nat) : (xs : Items) → {f : Fun} →
     operation small w xs = some f →
     operation large w xs = some f
-  | .nil, _, h => by rw [operation] at h; contradiction
+  | .nil, _, h => by rw [operation] at h ⊢; exact h
   | .cons (.object ds) xs, _, h => by
     rw [operation.eq_def] at h ⊢
     dsimp only at h ⊢
@@ -132,7 +134,21 @@ theorem domain_within (within : Within small large) : (d : Data) → {D : Env �
         rw [ite_eq_left hm]
         obtain ⟨F, hF, h⟩ := Option.bind_eq_some_iff.mp h
         rw [source_within within hF]; exact h
-      · contradiction
+      · next hm =>
+        rw [ite_eq_right hm]
+        split at h
+        · next hs =>
+          rw [ite_eq_left hs]
+          obtain ⟨Ds, hD, rfl⟩ := Option.map_eq_some_iff.mp h
+          rw [axes_within within xs hD]; rfl
+        · next hs =>
+          rw [ite_eq_right hs]
+          split at h
+          · next hi =>
+            rw [ite_eq_left hi]
+            obtain ⟨f, hf, rfl⟩ := Option.map_eq_some_iff.mp h
+            rw [term_within within (.list xs) hf]; rfl
+          · contradiction
   | .int _, _, h => by simp [domain] at h
   | .bool _, _, h => by simp [domain] at h
   | .object .nil, _, h => by simp [domain] at h
@@ -141,6 +157,15 @@ theorem domain_within (within : Within small large) : (d : Data) → {D : Env �
   | .object (.cons _ (.bool _) _), _, h => by simp [domain] at h
   | .object (.cons _ (.object _) _), _, h => by simp [domain] at h
   | .object (.cons _ (.list _) (.cons _ _ _)), _, h => by simp [domain] at h
+
+theorem axes_within (within : Within small large) : (ds : Items) →
+    {Ds : List (Env → Value → Prop)} → axes small ds = some Ds → axes large ds = some Ds
+  | .nil, _, h => by rw [axes] at h ⊢; exact h
+  | .cons d ds, _, h => by
+    rw [axes] at h ⊢
+    obtain ⟨D, hd, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨Ds, hs, rfl⟩ := Option.map_eq_some_iff.mp h
+    rw [domain_within within d hd, Option.bind_some, axes_within within ds hs]; rfl
 
 theorem frame_within (within : Within small large) : (ds : Fields) → {row : Env → Env → Prop} →
     frame small ds = some row →
@@ -342,7 +367,7 @@ noncomputable def Library.pick (places : List Nat) : List Family :=
 theorem Library.pick_all (places : List Nat) : ∀ F ∈ Library.pick places, F ∈ Library.all := by
   intro F h
   obtain ⟨i, -, h⟩ := List.mem_filterMap.mp h
-  exact List.mem_of_getElem? h
+  exact mem_at h
 
 /-- What a question means for some families of the library, it means for all of them. -/
 theorem topic_eq {library : List Family} (listed : ∀ F ∈ library, F ∈ Library.all) {q : Statement}
@@ -451,8 +476,8 @@ end
 
 /-! ### The text of an answer -/
 
-/-- A value in an answer. A fraction is in lowest terms, so each value has one form. -/
-def Value.ofJson : Data → Option Value
+/-- A single value in an answer. A fraction is in lowest terms, so each value has one form. -/
+def Atom.ofJson : Data → Option Atom
   | .int i => some (.int i)
   | .bool b => some (.bit b)
   | .word w => some (.word w)
@@ -460,18 +485,38 @@ def Value.ofJson : Data → Option Value
     if w = w!"div" && Nat.blt 1 d && Nat.beq (n.natAbs.gcd d) 1 then some (.ratio (mkRat n d)) else none
   | _ => none
 
+/-- Several single values. -/
+def Tuple.ofJson : Items → Option Tuple
+  | .nil => some []
+  | .cons d ds => (Atom.ofJson d).bind fun a => (ofJson ds).map fun m => a :: m
+
+/-- The members of a set in an answer. A tuple has two parts or more. -/
+def membersIn : Items → Option (List Tuple)
+  | .nil => some []
+  | .cons d ds =>
+    let member : Option Tuple := match d with
+      | e!["tuple" | xs] => (Tuple.ofJson xs).filter fun m : Tuple => Nat.blt 1 m.length
+      | d => (Atom.ofJson d).map fun a => [a]
+    member.bind fun m => (membersIn ds).map fun ms => m :: ms
+
+/-- A value in an answer. The members of a set stand in increasing order, each of them once. -/
+noncomputable def Value.ofJson : Data → Option Value
+  | e!["set" | ds] =>
+    (membersIn ds).bind fun ms => if Members.sorted ms then some (.set ms) else none
+  | d => (Atom.ofJson d).map Atom.value
+
 /-- A solution: the names with their values. -/
-def solution : Fields → Option Env
+noncomputable def solution : Fields → Option Env
   | .nil => some []
   | .cons n d fs => (Value.ofJson d).bind fun v => (solution fs).map fun r => (n, v) :: r
 
-def solutionsIn : Items → Option (List Env)
+noncomputable def solutionsIn : Items → Option (List Env)
   | .nil => some []
   | .cons (.object fs) xs => (solution fs).bind fun r => (solutionsIn xs).map fun rs => r :: rs
   | _ => none
 
 /-- Read an answer to a question with this request. -/
-def Answer.ofJson : (a : Request) → Data → Option (Answer a)
+noncomputable def Answer.ofJson : (a : Request) → Data → Option (Answer a)
   | .one, .object fs | .unique, .object fs | .min _, .object fs | .max _, .object fs => solution fs
   | .all, .list xs => solutionsIn xs
   | .count, .int (.ofNat n) => some (some n)

@@ -10,13 +10,15 @@ use std::rc::Rc;
 
 /// The work of one question, counted in values and expressions. Lean and
 /// Nanoda repeat this work in their kernels.
-pub(super) const WORK: usize = 1 << 16;
+pub(super) const WORK: usize = 1 << 17;
 /// The work of a search with candidates. Lean tests only the rows it finds.
 const TRIAL: usize = 1 << 18;
 /// The work of all these searches for one question.
 pub(super) const TRIALS: usize = 1 << 21;
 /// The work of an ordinary family.
 const FAMILY: usize = 1 << 6;
+/// The tuples from which `subset` forms sets. There are 2^n of these.
+pub(super) const BASE: usize = 15;
 /// The work of a search after which another way to search is worth a try.
 const MUCH: usize = 1 << 12;
 
@@ -196,6 +198,46 @@ pub(super) fn integers(lo: Z, hi: Z) -> impl Iterator<Item = Z> {
     std::iter::successors(Some(lo), |x| Some(x + 1)).take_while(move |x| *x <= hi)
 }
 
+/// The steps for a member. Lean compares up to four parts in one step.
+fn steps<'a>(members: impl IntoIterator<Item = &'a Tuple>) -> usize {
+    members.into_iter().next().map_or(0, Vec::len).div_ceil(4)
+}
+
+/// The work to put a list in order. Lean begins with the parts that are in
+/// order, and puts two together each time.
+fn order<T: Ord>(xs: &[T]) -> usize {
+    let cuts = xs.windows(2).filter(|w| w[0] >= w[1]).count();
+    let rounds = (cuts + 1).next_power_of_two().ilog2() as usize;
+    xs.len() * (2 + rounds) / 2
+}
+
+/// The number of steps to compare two lists. It ends at the first difference.
+fn common<T: PartialEq>(a: impl IntoIterator<Item = T>, b: impl IntoIterator<Item = T>) -> usize {
+    a.into_iter().zip(b).take_while(|(x, y)| x == y).count()
+}
+
+/// The work for the members that Lean looks at or compares for an operator on
+/// sets.
+fn effort(tag: &str, xs: &[Atom]) -> usize {
+    let size = |x: &Atom| match x {
+        Atom::Set(s) => s.len(),
+        _ => 0,
+    };
+    let sizes = xs.iter().map(size);
+    let members = match (tag, xs) {
+        ("in" | "size" | "eq" | "ne", _) => sizes.max().unwrap_or(0),
+        ("subset" | "intersection" | "difference", [s, rest @ ..]) => {
+            size(s) * rest.iter().map(size).sum::<usize>()
+        }
+        _ => 0,
+    };
+    let steps = xs.iter().map(|x| match x {
+        Atom::Set(s) => steps(s.as_ref()),
+        _ => 0,
+    });
+    members * steps.max().unwrap_or(0)
+}
+
 /// The values that a name can have. Lean writes down only the part of a range
 /// that it looks at.
 enum List {
@@ -215,6 +257,23 @@ impl List {
         }
     }
 
+    fn len(&self) -> usize {
+        match self {
+            List::All(xs) => xs.len(),
+            List::Range(lo, hi) if hi < lo => 0,
+            List::Range(lo, hi) => usize::try_from(hi - lo + 1).unwrap_or(usize::MAX),
+        }
+    }
+
+    fn all(&self) -> Vec<Atom> {
+        match self {
+            List::All(xs) => xs.clone(),
+            List::Range(lo, hi) => integers(lo.clone(), hi.clone())
+                .map(Atom::integer)
+                .collect(),
+        }
+    }
+
     fn has(&self, v: &Atom) -> bool {
         match (self, v) {
             (List::All(xs), v) => xs.contains(v),
@@ -225,8 +284,20 @@ impl List {
 }
 
 fn apply(tag: &str, xs: &[Atom]) -> Result<Option<Atom>> {
-    use Atom::{Number as N, Truth as T};
+    use Atom::{Number as N, Set as S, Truth as T};
     let q = match (tag, xs) {
+        ("tuple", _) => return Ok(Some(Atom::Tuple(xs.to_vec()))),
+        ("in", [parts @ .., S(s)]) => return Ok(Some(T(s.contains(parts)))),
+        ("size", [S(s)]) => return Ok(Some(Atom::integer(s.len()))),
+        ("subset", [S(s), S(t)]) => return Ok(Some(T(s.is_subset(t)))),
+        ("intersection" | "difference", [S(first), rest @ ..]) => {
+            let mut all = first.as_ref().clone();
+            for x in rest {
+                let S(s) = x else { bail!("expected a set") };
+                all.retain(|m| s.contains(m) == (tag == "intersection"));
+            }
+            return Ok(Some(S(Arc::new(all))));
+        }
         ("eq", [a, b]) => return Ok(Some(T(a == b))),
         ("ne", [a, b]) => return Ok(Some(T(a != b))),
         ("distinct", _) => {
@@ -319,8 +390,62 @@ impl<'a> Search<'a> {
         Ok(())
     }
 
-    /// Calculations with large numbers take more work.
+    /// The set of the members in a list.
+    fn set(&self, members: Vec<Tuple>) -> Result<Option<Atom>> {
+        let most = limits::STATES;
+        ensure!(
+            members.len() <= most,
+            "a set can be made from up to {most} values"
+        );
+        self.spend(order(&members) * steps(&members))?;
+        Ok(Some(Atom::set(members)))
+    }
+
+    /// The work to see whether the values differ from each other, as in
+    /// `General.Members.differ`. Lean puts many single values in order and
+    /// compares all pairs of sets.
+    fn differ(&self, xs: &[Atom]) -> Result<()> {
+        let sets = xs.iter().filter_map(|x| match x {
+            Atom::Set(s) => Some(s),
+            _ => None,
+        });
+        let sets: Vec<_> = sets.collect();
+        if sets.is_empty() && xs.len() > 16 {
+            self.spend(order(xs))?;
+        }
+        for (i, a) in sets.iter().enumerate() {
+            let same = sets[i + 1..].iter().map(|b| common(a.iter(), b.iter()));
+            self.spend((xs.len() + same.sum::<usize>()) / 4)?;
+        }
+        Ok(())
+    }
+
+    /// The values in a list, each of them once, as in `General.Members.apart`.
+    fn apart(&self, xs: Vec<Atom>) -> Result<Vec<Atom>> {
+        let n = xs.len();
+        self.differ(&xs)?;
+        let xs = once(xs);
+        if xs.len() < n {
+            // Lean compares all pairs in order to find the repeated values.
+            self.spend(n * n)?;
+        }
+        Ok(xs)
+    }
+
+    /// Calculations with large numbers and with sets take more work.
     fn apply(&self, tag: &str, xs: &[Atom]) -> Result<Option<Atom>> {
+        match tag {
+            "set" => return self.set(xs.iter().map(|x| x.clone().member()).collect()),
+            "union" => {
+                let members = xs.iter().filter_map(|x| match x {
+                    Atom::Set(s) => Some(s.iter().cloned()),
+                    _ => None,
+                });
+                return self.set(members.flatten().collect());
+            }
+            "distinct" => self.differ(xs)?,
+            _ => self.spend(effort(tag, xs))?,
+        }
         let v = apply(tag, xs)?;
         if let Some(Atom::Number(q)) = &v {
             self.spend(((q.0.bits() + q.1.bits()) / WORD) as usize)?;
@@ -376,6 +501,10 @@ impl<'a> Search<'a> {
             Expr::Table(cols, rows) => {
                 self.spend(rows.len())?;
                 let key = self.each(cols, row)?;
+                if let Some(key) = &key {
+                    let same = rows.iter().map(|row| common(row, key));
+                    self.spend(same.sum::<usize>() / 4)?;
+                }
                 key.map(|key| Atom::Truth(rows.contains(&key)))
             }
             Expr::Result(call) => match self.call(call, row)?.as_slice() {
@@ -383,7 +512,7 @@ impl<'a> Search<'a> {
                 _ => None,
             },
             Expr::Answer(call) => self.answer(call, row)?,
-            Expr::Ask(tag, plan, body) => self.ask(tag, plan, body.as_deref(), row)?,
+            Expr::Ask(tag, plan, body) => self.ask(tag, plan, body, row)?,
             Expr::Apply(tag, xs) => match (tag.as_str(), xs.as_slice()) {
                 // The other part does not have to be settled.
                 ("if" | "when", [c, parts @ ..]) => match (self.eval(c, row)?, parts) {
@@ -501,20 +630,16 @@ impl<'a> Search<'a> {
         }
     }
 
-    fn ask(
-        &self,
-        tag: &str,
-        plan: &Plan,
-        body: Option<&Expr>,
-        row: &mut Row,
-    ) -> Settled<Option<Atom>> {
-        let direct = plan.direct && body.is_none_or(Expr::sure);
+    fn ask(&self, tag: &str, plan: &Plan, all: &[Expr], row: &mut Row) -> Settled<Option<Atom>> {
+        let direct = plan.direct && all.iter().all(Expr::sure);
+        let body = all.first();
         // A claim holds if no solution makes it fail.
         let fails = body.filter(|_| tag == "prove" && !direct);
         let fails = fails.map(Clause::other);
         let any = tag == "exists" || fails.is_some();
         let mut open = None;
         let mut count = 0usize;
+        let mut members = vec![];
         let mut total = match tag {
             "sum" => Some(Atom::integer(0)),
             "product" => Some(Atom::integer(1)),
@@ -535,6 +660,14 @@ impl<'a> Search<'a> {
             if tag == "prove" {
                 known = search.truth(body, row)?;
                 return Ok(!known);
+            }
+            if tag == "set" {
+                match search.each(all, row)? {
+                    Some(member) => members.push(member),
+                    None => known = false,
+                }
+                let enough = members.len() > limits::STATES;
+                return Ok(enough || !known && direct);
             }
             if tag == "unique" {
                 total = if count == 1 || !direct {
@@ -567,6 +700,7 @@ impl<'a> Search<'a> {
             "count" => Some(Atom::integer(count)),
             "exists" => Some(Atom::Truth(count > 0)),
             "prove" => Some(Atom::Truth(known && (direct || count == 0))),
+            "set" => self.set(members)?.filter(|_| known),
             _ => total,
         })
     }
@@ -579,7 +713,7 @@ impl<'a> Search<'a> {
                 for e in es {
                     xs.extend(self.eval(e, row)?);
                 }
-                once(xs)
+                self.apart(xs)?
             }
             Values::Range(a, b) => {
                 let (a, b) = (self.eval(a, row)?, self.eval(b, row)?);
@@ -588,11 +722,76 @@ impl<'a> Search<'a> {
                 };
                 return Ok(List::Range(a.ceil(), b.floor()));
             }
-            Values::From(call) => self.call(call, row)?,
+            Values::From(call) => self.apart(self.call(call, row)?)?,
+            Values::Subset(axes) => {
+                let lists = axes.iter().map(|axis| self.values(axis, row));
+                self.subsets(&lists.collect::<Settled<Vec<_>>>()?)?
+            }
+            Values::In(e) => match self.eval(e, row)? {
+                Some(Atom::Set(s)) => {
+                    self.spend(s.len())?;
+                    s.iter().flatten().cloned().collect()
+                }
+                _ => vec![],
+            },
             Values::Integers | Values::Rationals => vec![],
         };
         self.spend(xs.len())?;
         Ok(List::All(xs))
+    }
+
+    /// All sets of tuples with one part from each list. The first member is the
+    /// first one to change, as in `General.Members.subsets`.
+    fn subsets(&self, lists: &[List]) -> Result<Vec<Atom>> {
+        for list in lists {
+            self.spend(list.len())?;
+        }
+        let size = lists.iter().map(List::len);
+        let size = size.fold(1usize, |n, len| n.saturating_mul(len));
+        ensure!(
+            size <= BASE,
+            "this base has more than {BASE} members, so it has too many subsets. Use a smaller one or the form with \"sets\""
+        );
+        // Refuse many sets before they are written down.
+        self.spend(1 << size)?;
+        let mut tuples: Set<Tuple> = Set::from([vec![]]);
+        for list in lists.iter().map(List::all) {
+            let longer = tuples.iter().flat_map(|m| {
+                list.iter().map(|v| {
+                    let mut m = m.clone();
+                    m.push(v.clone());
+                    m
+                })
+            });
+            tuples = longer.collect();
+        }
+        let tuples: Vec<_> = tuples.into_iter().collect();
+        let set = |bits: usize| {
+            let members = tuples.iter().enumerate();
+            Atom::set(
+                members
+                    .filter(|(i, _)| bits >> i & 1 == 1)
+                    .map(|(_, m)| m.clone()),
+            )
+        };
+        Ok((0..1 << tuples.len()).map(set).collect())
+    }
+
+    /// Whether a value is in a domain, like `General.admits`.
+    fn admits(&self, values: &Values, v: &Atom, row: &mut Row) -> Settled<bool> {
+        Ok(match (values, v) {
+            (Values::Integers, Atom::Number(n)) => n.whole(),
+            (Values::Rationals, Atom::Number(_)) => true,
+            (Values::Subset(axes), Atom::Set(members)) => {
+                let lists = axes.iter().map(|axis| self.values(axis, row));
+                let lists = lists.collect::<Settled<Vec<_>>>()?;
+                members.iter().all(|m| {
+                    m.len() == lists.len() && m.iter().zip(&lists).all(|(v, list)| list.has(v))
+                })
+            }
+            (Values::Integers | Values::Rationals | Values::Subset(_), _) => false,
+            _ => self.values(values, row)?.has(v),
+        })
     }
 
     /// Whether all conditions are true. One that is false settles it. So those
@@ -873,7 +1072,14 @@ impl<'a> Search<'a> {
                 }
                 Estimate::product(&powers)
             }
-            Expr::Apply(tag, xs) => Estimate::apply(tag, &all(xs)?),
+            Expr::Apply(tag, xs) => {
+                let parts = all(xs)?;
+                if let [columns @ .., Estimate::Known(Some(Atom::Set(s)))] = &parts[..] {
+                    // Lean looks for the least and the greatest number in each column.
+                    self.spend(2 * columns.len() * s.len())?;
+                }
+                Estimate::apply(tag, &parts)
+            }
             _ => Estimate::Nothing,
         })
     }
@@ -1603,13 +1809,7 @@ pub(super) fn sight(q: &Question, x: &V) -> Result<Sight> {
     let mut scope = true;
     for item in &q.plan.items {
         let v = row[item.place].clone().context("a name without a value")?;
-        scope = scope
-            && match (&item.values, &v) {
-                (Values::Integers, Atom::Number(n)) => n.whole(),
-                (Values::Rationals, Atom::Number(_)) => true,
-                (Values::Integers | Values::Rationals, _) => false,
-                (values, v) => search.values(values, &mut row)?.has(v),
-            };
+        scope = scope && search.admits(&item.values, &v, &mut row)?;
     }
     let mut rule = search.truth(&q.rule, &mut row)?;
     let cost = match &q.goal {
