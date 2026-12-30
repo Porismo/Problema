@@ -275,6 +275,211 @@ theorem the_spec {p : Value → Prop} {v : Value} (h : the p = some v) : p v := 
   · next e => cases h; exact e.choose_spec.1
   · contradiction
 
+/-! ### Answers to questions of the dictionary -/
+
+/-- The kind of the answers to a request, if they can stand in an expression. -/
+def wanted : Request → Option Kind
+  | .count | .min _ | .max _ => some .number
+  | .prove _ => some .truth
+  | .classify => some .label
+  | _ => none
+
+/-- Every answer to the question has the kind that its request announces, and its only form. -/
+def Suits (a : Request) (r : Reference) : Prop :=
+  ∀ (k : Kind) (p : r.row → Prop) (v : Value), wanted a = some k →
+    Answers p r.meaning.question v → k.Holds v
+
+theorem Number.holds {C : Type} {i : LE C} {c : C} {v : Value} (h : Number C i c v) :
+    Kind.number.Holds v := by
+  cases h with
+  | int => exact int_holds _
+  | rational => exact number_holds _
+
+theorem label_holds (s : Ask.Shape) : Kind.label.Holds (.word (label s)) := by
+  cases s <;> exact ⟨by decide +kernel, trivial⟩
+
+theorem asked_suits {X C : Type} [LE C] [Reverse C] {scope : Option (X → Prop)} {rule : X → Prop}
+    {shape : Question X Ask.Shape} {cost : Data → Option (X → C)}
+    {claim : Data → Option (X → Prop)}
+    (classes : ∀ {p v}, Answers p shape v → ∃ s, v = .word (label s)) : (a : Request) →
+    {r : Reference} → Reading.asked scope rule shape cost claim a = some r → Suits a r
+  | .one, _, _ | .unique, _, _ | .all, _, _ => fun _ _ _ h => nomatch h
+  | .count, _, h => by
+    cases h
+    rintro _ _ _ ⟨⟩ ⟨_, -, rfl⟩
+    exact int_holds _
+  | .classify, _, h => by
+    cases h
+    rintro _ _ _ ⟨⟩ h
+    obtain ⟨s, rfl⟩ := classes h
+    exact label_holds s
+  | .min c, _, h => by
+    obtain ⟨_, -, rfl⟩ := Option.map_eq_some_iff.mp h
+    rintro _ _ _ ⟨⟩ ⟨_, -, h⟩
+    exact h.holds
+  | .max c, _, h => by
+    obtain ⟨_, -, rfl⟩ := Option.map_eq_some_iff.mp h
+    rintro _ _ _ ⟨⟩ ⟨_, -, h⟩
+    exact h.holds
+  | .prove c, _, h => by
+    obtain ⟨_, -, rfl⟩ := Option.map_eq_some_iff.mp h
+    rintro _ _ _ ⟨⟩ ⟨_, -, rfl⟩
+    exact bit_holds _
+
+theorem classes_of {X : Type} {p : X → Prop} {v : Value} {shape : Question X Ask.Shape}
+    (h : (∃ _ : X = Int, HEq shape (.classifyInt : Question Int Ask.Shape)) ∨ shape = .classify ∨
+      shape = .classifySize) (a : Answers p shape v) : ∃ s, v = .word (label s) := by
+  rcases h with ⟨rfl, ⟨⟩⟩ | rfl | rfl <;> obtain ⟨s, -, rfl⟩ := a <;> exact ⟨s, rfl⟩
+
+theorem family_suits {w : Nat} {read} {q : Statement} {r : Reference}
+    (h : (@Topic.family ⟨[]⟩ w read).read q = some r) : Suits q.request r := by
+  unfold Topic.family at h
+  dsimp only at h
+  split at h
+  · obtain ⟨_, -, h⟩ := Option.bind_eq_some_iff.mp h
+    exact asked_suits (classes_of (.inr (.inl rfl))) _ h
+  · contradiction
+
+theorem rows_suits {X : Type} {scope : Option (X → Prop)} {shape : Question X Ask.Shape}
+    {names rule} (classes : shape = .classify ∨ shape = .classifySize) {a : Request}
+    {r : Reference} (h : @Reading.rowsOf ⟨[]⟩ X scope shape names rule a = some r) :
+    Suits a r := by
+  unfold Reading.rowsOf at h
+  obtain ⟨_, -, h⟩ := Option.bind_eq_some_iff.mp h
+  exact asked_suits (classes_of (.inr classes)) _ h
+
+/-- An answer to a question of the dictionary has the kind that its request announces. -/
+theorem meaning_suits {q : Statement} {r : Reference} (h : @Problema.meaning ⟨[]⟩ q = some r) :
+    Suits q.request r := by
+  obtain ⟨t, ht, h⟩ := Option.bind_eq_some_iff.mp h
+  have all : ∀ t ∈ @dictionary ⟨[]⟩, ∀ q r, t.read q = some r → Suits q.request r := by
+    simp only [dictionary, List.forall_mem_cons, List.not_mem_nil, false_implies, implies_true,
+      and_true]
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    · intro q r h
+      dsimp only [Topic.integer, Reading.integer] at h
+      split at h
+      · obtain ⟨_, -, h⟩ := Option.bind_eq_some_iff.mp h
+        exact asked_suits (classes_of (.inl ⟨rfl, .rfl⟩)) _ h
+      · contradiction
+    · intro q r h
+      dsimp only [Topic.ratio, Reading.ratio] at h
+      split at h
+      · obtain ⟨_, -, h⟩ := Option.bind_eq_some_iff.mp h
+        exact asked_suits (classes_of (.inr (.inr rfl))) _ h
+      · obtain ⟨_, -, h⟩ := Option.bind_eq_some_iff.mp h
+        exact asked_suits (classes_of (.inr (.inr rfl))) _ h
+      · contradiction
+    · intro q r h
+      dsimp only [Topic.domains, Reading.domains] at h
+      split at h
+      · obtain ⟨_, -, h⟩ := Option.bind_eq_some_iff.mp h
+        split at h
+        · exact rows_suits (.inl rfl) h
+        · contradiction
+      · contradiction
+    · intro q r h
+      dsimp only [Topic.integers, Reading.integers] at h
+      split at h
+      · obtain ⟨_, -, h⟩ := Option.bind_eq_some_iff.mp h
+        split at h
+        · exact rows_suits (.inr rfl) h
+        · contradiction
+      · contradiction
+    · intro q r h
+      dsimp only [Topic.booleans, Reading.booleans] at h
+      split at h
+      · obtain ⟨_, -, h⟩ := Option.bind_eq_some_iff.mp h
+        split at h
+        · obtain ⟨_, -, h⟩ := Option.bind_eq_some_iff.mp h
+          exact asked_suits (classes_of (.inr (.inr rfl))) _ h
+        · contradiction
+      · contradiction
+    · intro q r h
+      dsimp only [Topic.sets, Reading.sets] at h
+      split at h
+      · obtain ⟨_, -, h⟩ := Option.bind_eq_some_iff.mp h
+        obtain ⟨_, -, h⟩ := Option.bind_eq_some_iff.mp h
+        split at h
+        · obtain ⟨_, -, h⟩ := Option.bind_eq_some_iff.mp h
+          exact asked_suits (classes_of (.inr (.inr rfl))) _ h
+        · contradiction
+      · contradiction
+    · and_intros <;> exact fun _ _ h => family_suits h
+  exact all t (List.mem_of_find?_eq_some ht) q r h
+
+theorem pointIn_get {r : Env} {n : Nat} : (fs : Fields) → {gs : Fields} → pointIn r fs = some gs →
+    gs.get n = (fs.get n).bind (point r)
+  | .nil, _, h => by cases h; rfl
+  | .cons m x fs, gs, h => by
+    rw [pointIn] at h
+    obtain ⟨y, hy, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨gs, hg, rfl⟩ := Option.map_eq_some_iff.mp h
+    rw [Fields.get, Fields.get]
+    split
+    · exact hy.symm
+    · exact pointIn_get fs hg
+
+/-- What a question asks for does not depend on the names around it. -/
+theorem replied_kind {fs gs : Fields} {r : Env} (hg : pointIn r fs = some gs) {q : Statement}
+    (hq : Statement.ofJson (.object gs) = some q) {k : Kind} (hk : replied fs = some k) :
+    wanted q.request = some k := by
+  rw [Statement.ofJson] at hq
+  obtain ⟨_, -, hq⟩ := Option.bind_eq_some_iff.mp hq
+  obtain ⟨⟨_, _, _⟩, -, hq⟩ := Option.bind_eq_some_iff.mp hq
+  obtain ⟨⟨a, n⟩, ha, hq⟩ := Option.bind_eq_some_iff.mp hq
+  dsimp only at hq
+  split at hq
+  · cases hq
+    dsimp only
+    unfold Statement.requestOf at ha
+    unfold replied at hk
+    split at hk
+    · next w hw =>
+      have get := pointIn_get (n := w!"ask") fs hg
+      rw [hw, Option.bind_some] at get
+      have plain {u : Nat} (h : pointer u = none) : point r (.word u) = some (.word u) := by
+        rw [point, h]
+      split at hk
+      · next hw =>
+        cases hk
+        simp only [Bool.or_eq_true, decide_eq_true_eq] at hw
+        rcases hw with (rfl | rfl) | rfl <;> rw [plain (by decide)] at get <;> rw [get] at ha
+        · cases ha; rfl
+        · change (match gs.get w!"cost" with
+            | some c => some (Request.min c, 2)
+            | none => some (Request.min Statement.x, 1)) = some (a, n) at ha
+          split at ha <;> cases ha <;> rfl
+        · change (match gs.get w!"cost" with
+            | some c => some (Request.max c, 2)
+            | none => some (Request.max Statement.x, 1)) = some (a, n) at ha
+          split at ha <;> cases ha <;> rfl
+      · split at hk
+        · next hw =>
+          cases hk
+          simp only [Bool.or_eq_true, decide_eq_true_eq] at hw
+          rcases hw with rfl | rfl <;> rw [plain (by decide)] at get <;> rw [get] at ha <;>
+            obtain ⟨_, -, e⟩ := Option.map_eq_some_iff.mp ha <;> cases e <;> rfl
+        · split at hk
+          · next hw =>
+            cases hk
+            subst hw
+            rw [plain (by decide)] at get
+            rw [get] at ha
+            cases ha
+            rfl
+          · contradiction
+    · contradiction
+  · contradiction
+
+/-- The value of `["answer", {…}]`. -/
+theorem reply_holds {fs : Fields} {k : Kind} (hk : replied fs = some k) {x : Env} {v : Value}
+    (hv : reply fs x = some v) : k.Holds v := by
+  obtain ⟨q, hq, hv⟩ := Option.bind_eq_some_iff.mp hv
+  obtain ⟨gs, hg, hq⟩ := Option.bind_eq_some_iff.mp hq
+  obtain ⟨r, hr, a⟩ := the_spec hv
+  exact meaning_suits hr _ _ _ (replied_kind hg hq hk) a
+
 /-- The answer to an inner question, if the names fit the inner scope `t` at each of its rows. -/
 theorem ask_holds {w : Nat} {row : Env → Env → Prop} {fs : List Fun} {ks : List Kind} {f : Fun}
     {k : Kind} {t : Scope} {x : Env} (hf : ask w row fs = some f) (hk : answered w ks = some k)
@@ -499,16 +704,29 @@ theorem operation_holds (w : Nat) : (xs : Items) → {s : Scope} → {k : Kind} 
     ∀ {x v}, s.Holds x → f x = some v → k.Holds v
   | .nil, _, _, _, _, hf, _, _, _, _ => by rw [operation] at hf; contradiction
   | .cons (.object ds) xs, _, _, _, hk, hf, _, _, hx, hv => by
-    rw [kindOf] at hk
-    rw [operation] at hf
-    obtain ⟨t, ht, hk⟩ := Option.bind_eq_some_iff.mp hk
-    replace ht := inner_open ht
-    obtain ⟨ks, hks, hk⟩ := Option.bind_eq_some_iff.mp hk
-    obtain ⟨row, hr, hf⟩ := Option.bind_eq_some_iff.mp hf
-    obtain ⟨fs, hfs, hf⟩ := Option.bind_eq_some_iff.mp hf
-    refine ask_holds hf hk (terms_fit xs hks hfs) (fun y hy => ?_) hv
-    obtain ⟨names, all⟩ := frame_holds ds hr (open_nodup ht) hy
-    exact (open_holds ht hx names all).1
+    rw [kindOf.eq_def] at hk
+    rw [operation.eq_def] at hf
+    dsimp only at hk hf
+    split at hf
+    · next hw =>
+      rw [ite_eq_left hw] at hk
+      split at hf
+      · cases hf
+        dsimp only at hk
+        split at hk
+        · exact reply_holds hk hv
+        · contradiction
+      · contradiction
+    · next hw =>
+      rw [ite_eq_right hw] at hk
+      obtain ⟨t, ht, hk⟩ := Option.bind_eq_some_iff.mp hk
+      replace ht := inner_open ht
+      obtain ⟨ks, hks, hk⟩ := Option.bind_eq_some_iff.mp hk
+      obtain ⟨row, hr, hf⟩ := Option.bind_eq_some_iff.mp hf
+      obtain ⟨fs, hfs, hf⟩ := Option.bind_eq_some_iff.mp hf
+      refine ask_holds hf hk (terms_fit xs hks hfs) (fun y hy => ?_) hv
+      obtain ⟨names, all⟩ := frame_holds ds hr (open_nodup ht) hy
+      exact (open_holds ht hx names all).1
   | .cons (.word a) xs, _, _, _, hk, hf, _, _, hx, hv =>
     plain_holds (.word a) hk hf nofun (term_holds _) (terms_fit xs) hx hv
   | .cons (.int a) xs, _, _, _, hk, hf, _, _, hx, hv =>

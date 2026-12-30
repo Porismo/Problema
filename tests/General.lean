@@ -1,7 +1,7 @@
 import Problema
 open Problema Problema.General
 
-noncomputable def library : List Solver := [Solver.divisors, Solver.values, Solver.polyroots]
+noncomputable def library : Tools := ⟨[Solver.divisors, Solver.values, Solver.polyroots], []⟩
 
 /-- `holds "claim"`: the claim is true. `fails "claim"`: it is false or has no value. -/
 macro "holds " claim:str : command => do
@@ -165,11 +165,11 @@ refused "[\"eq\",\"a\nb\",\"red\"]"
 /-! ### Calls of the wrong shape -/
 
 /-- Families whose arguments have to fit together. -/
-noncomputable def shaped : List Solver := [Solver.linsolve, Solver.spectrum, Solver.nonlinear,
+noncomputable def shaped : Tools := ⟨[Solver.linsolve, Solver.spectrum, Solver.nonlinear,
   Solver.polysys, Solver.polynomial, Solver.ringpoly, Solver.trigpoly, Solver.fieldsolve,
   Solver.recurrence, Solver.finitegroups, Solver.topology, Solver.measure, Solver.induction,
   Solver.probabilities, Solver.moments, Solver.regression, Solver.estimation, Solver.regions,
-  Solver.signs, Solver.rotations, Solver.evolution]
+  Solver.signs, Solver.rotations, Solver.evolution], []⟩
 
 /-- `shape "call" "call"`: a family reads the first call and refuses the second. -/
 macro "shape " right:str wrong:str : command => do
@@ -392,7 +392,7 @@ judged "{\"domains\":{\"a\":[1,2]},\"where\":[\"eq\",[\"div\",1,0],1],\"ask\":\"
 judged "{\"domains\":{\"a\":[1,2]},\"where\":true,\"ask\":\"count\"}"
   none, some (some 2), [[(w!"a", .int 1)]] is ⟨some false, some true, none⟩
 -- A sample shows that a family can read numbers. A label shows nothing.
-example : known [Solver.evolution] [[(w!"u", .word w!"x")]]
+example : known ⟨[Solver.evolution], []⟩ [[(w!"u", .word w!"x")]]
   (question% "{\"domains\":{\"u\":[1,2]},\"where\":[\"eq\",[\"evolution\",[\"system\",[\"start\",0],[\"space\",[\"var\",\"u\"]],[\"equation\",[\"d\",\"f\",\"t\"],1,[\"initial\",3]]],[\"at\",[\"point\",5],\"f\"]],8],\"ask\":\"count\"}") =
     false := by decide +kernel
 
@@ -481,7 +481,7 @@ judged r#"{"domains":{"x":"integer"},"where":true,"ask":"prove","claim":["le",["
 /-! ### Families that cannot read their arguments -/
 
 -- A ring cannot have -1 beads. This is no empty domain and no missing value: nothing is settled.
-noncomputable def rings : List Solver := [Solver.symmetry]
+noncomputable def rings : Tools := ⟨[Solver.symmetry], []⟩
 macro "rings " domains:str rule:str n:term " is " x:term : command => do
   let q := Lean.Syntax.mkStrLit
     s!"\{\"domains\":{domains.getString},\"where\":{rule.getString},\"ask\":\"count\"}"
@@ -518,7 +518,7 @@ example : legible (codes "Let $x\u00a0range over 1..3.") = false := by decide +k
 -- Both texts of a certificate ask the same question. Other texts are refused.
 noncomputable def squares : Statement :=
   question% "{\"domains\":{\"q\":\"rational\"},\"where\":[\"eq\",[\"mul\",[\"var\",\"q\"],[\"var\",\"q\"]],[\"div\",4,9]],\"ask\":\"one\"}"
-theorem squares_known : known [] [] squares = true := by decide +kernel
+theorem squares_known : known ⟨[], []⟩ [] squares = true := by decide +kernel
 example : Posed
     "{\"domains\":{\"q\":\"rational\"},\"where\":[\"eq\",[\"mul\",[\"var\",\"q\"],[\"var\",\"q\"]],[\"div\",4,9]],\"ask\":\"one\"}"
     "Choose a value for each name. A name takes each value once and leaves out what has no value. An expression has no value if a part that it needs has none. One part can decide \"and\", \"or\" or \"implies\". Then the other parts need no value. A condition without a value does not hold.\nA division by 0 has no value.\nLet $q range over the rational numbers.\nRequire (($q * $q) = (4 / 9)).\nFind one solution."
@@ -534,8 +534,8 @@ example : Posed
 noncomputable def forged : Solver := ⟨⟨w!"divisors", fun _ => none⟩, fun _ => none, rfl⟩
 noncomputable def Fake.divisors : Solver := forged
 noncomputable def one : Statement := question% "{\"domains\":{\"q\":[1]},\"where\":true,\"ask\":\"one\"}"
-theorem forged_known : known [forged] [] one = true := by decide +kernel
-theorem fake_known : known [Fake.divisors] [] one = true := by decide +kernel
+theorem forged_known : known ⟨[forged], []⟩ [] one = true := by decide +kernel
+theorem fake_known : known ⟨[Fake.divisors], []⟩ [] one = true := by decide +kernel
 /-- error: forged is no family of the library -/
 #guard_msgs (substring := true) in
 example : Posed "{\"domains\":{\"q\":[1]},\"where\":true,\"ask\":\"one\"}"
@@ -546,6 +546,22 @@ example : Posed "{\"domains\":{\"q\":[1]},\"where\":true,\"ask\":\"one\"}"
 example : Posed "{\"domains\":{\"q\":[1]},\"where\":true,\"ask\":\"one\"}"
     "Choose a value for each name. A name takes each value once and leaves out what has no value. An expression has no value if a part that it needs has none. One part can decide \"and\", \"or\" or \"implies\". Then the other parts need no value. A condition without a value does not hold.\nLet $q range over [1].\nRequire true.\nFind one solution."
     (sense fake_known) := by posed fake_known
+
+-- The JSON text of an answer has one reading. Another text says something else or nothing.
+def third : Answer .one := [(w!"q", .ratio (mkRat (-2) 3)), (w!"t", .bit true)]
+example : Answered "{\"q\":[\"div\",-2,3],\"t\":true}" third := by answered
+example : Answered "[{\"a\":1},{\"a\":\"b\"}]" (r := .all) [[(w!"a", .int 1)], [(w!"a", .word w!"b")]] := by answered
+example : Answered "12" (r := .count) (some 12) := by answered
+example : Answered "\"boundedMany\"" (r := .classify) .boundedMany := by answered
+example : Answered "true" (r := .prove (.bool true)) () := by answered
+/-- error: (kernel) application type mismatch -/
+#guard_msgs (substring := true) in
+example : Answered "{\"q\":[\"div\",-3,2],\"t\":true}" third := by answered
+example : Answer.ofJson .one (.object (.cons w!"q" (e!["div" | .cons (.int 2) (.cons (.int 4) .nil)]) .nil)) = none := by decide +kernel
+example : Answer.ofJson .one (.object (.cons w!"q" (e!["div" | .cons (.int 2) (.cons (.int 1) .nil)]) .nil)) = none := by decide +kernel
+example : Answer.ofJson .count (.int (-1)) = none ∧ Answer.ofJson .count (.word w!"infinite") = none ∧
+    Answer.ofJson (.prove (.bool true)) (.bool false) = none ∧ Answer.ofJson .classify (.word w!"many") = none :=
+  ⟨rfl, rfl, rfl, rfl⟩
 
 open Lean Meta Elab Tactic in
 /-- Leave `a = b` to the kernel, which calculates both sides. -/

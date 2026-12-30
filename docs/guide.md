@@ -446,7 +446,9 @@ Lean's own readers find the same question in both, and that the
 [Lean dictionary](../Problema/Meaning.lean) gives it the meaning that the proofs
 are about. With `--intent`, the quoted statement is the supplied one. A family
 that the dictionary does not list yet is reported as `UNPROVED wording`; see
-[adding a family](../standard/README.md#adding-a-family).
+[adding a family](../standard/README.md#adding-a-family). For a question in the
+[general language](#the-general-language), the theorem `answered` quotes the JSON
+answer too and proves that it says the answer that the proofs are about.
 
 For example, $x+y=10$ and $x=y$ each give **11** pairs in this square.
 The following command proves that $(0,0)$ satisfies only the second rule.
@@ -483,7 +485,8 @@ checks both sides of each `if` and both truth values of each `implies`
 antecedent, including outer branch conditions. Paths use zero-based JSON
 array indices, including the operator at index zero. These are logical
 conditions over feasible assignments, independent of evaluation order. An `if` in
-an inner question needs a solution of that question that comes to it.
+an inner question needs a solution of that question that comes to it. One in the
+question of an `answer` belongs to that question, so check it there.
 Additional named probes accept any well-typed finite Boolean expression.
 The [dispatch probes](../examples/probes.json) show that a large van is possible
 and a large van with rush service is impossible. Use `--require-all` to
@@ -571,6 +574,8 @@ The answer is `{"g": 42, "n": 8}`, with one certificate for both numbers.
 | [odd-sums](../examples/general/odd-sums.json) | Is the sum of the first $n$ odd numbers $n^2$ for $n\le 40$? | Proved |
 | [euler](../examples/general/euler.json) | Is $n^2+n+41$ prime for $n\le 45$? | Refuted by $n=40$ |
 | [half](../examples/general/half.json) | Is there a positive rational $x$ with $4x^2=9$? | 3/2 |
+| [stamps](../examples/general/stamps.json) | What is the greatest amount up to 20 that stamps worth 3 and 5 cannot make? | 7 |
+| [hand](../examples/general/hand.json) | Two cards are drawn from two aces and three kings. How likely is an ace with a king? | 3/5 |
 | [routing](../examples/general/routing.json) | Which moves does walk number $10^{19}$ make in a [graph with costs](#weighted-walks)? | 64 moves |
 | [reserve](../examples/general/reserve.json) | What is the greatest load up to 40 with which a [process](#processes-with-a-reserve) can run forever, and which reserve does it need? | 5 and 9 |
 | [length](../examples/general/length.json) | How long can a [run of a process](#bound-the-length-of-a-run) with the reserve $n$ be, if every run ends? | At most $3n+7$ steps |
@@ -610,6 +615,7 @@ expression. These are new:
 | `["min", domains, rule, e]`, `["max", …]` | The least or the greatest value of `e` |
 | `["unique", domains, rule, e]` | `e` at the only solution |
 | `["prove", domains, rule, e]` | Whether `e` is true at every solution |
+| `["answer", {…}]` | The answer to [any other question](#the-answer-to-any-question) |
 
 The arguments of a family are numbers and `["var", "n"]`. To use a calculated
 number, give it a name first, as in `"m": [["mod", ["var", "n"], 7]]`. Problema
@@ -633,6 +639,45 @@ such as `["div", 1, 0]`, and a value that a list repeats.
 
 A `cost` is a number or `["tuple", a, b, …]`, which compares `a` first and
 then `b`. A `claim` is any condition.
+
+### The answer to any question
+
+Sets, relations and systems of integers have [forms of their own](#find-a-task).
+`["answer", {…}]` stands for the answer to such a question. It can ask for
+`count`, `min`, `max`, `prove`, `prove-le` or `classify`, so that the answer is a
+number, a truth value or a label. With `min` or `max` it is the least or the greatest
+cost, where the question alone gets a solution with this cost.
+
+[How likely is an ace with a king?](../examples/general/hand.json) The question
+divides two counts of sets of cards. Its answer is 3/5.
+
+In the question inside, the text `"$n"` stands for the integer that the name `n` has.
+So [one question](../examples/general/stamps.json) can count the ways to pay each
+amount from 0 to 20 with stamps worth 3 and 5, and find the greatest amount
+that has no way.
+
+```json
+"ways": [["answer", {
+  "integers": ["x", "y"],
+  "where": ["and", ["ge", ["var", "x"], 0], ["ge", ["var", "y"], 0],
+    ["eq", ["add", ["mul", 3, ["var", "x"]], ["mul", 5, ["var", "y"]]], "$n"]],
+  "ask": "count"
+}]]
+```
+
+In a [grid](#generate-a-family), `"$m"` also stands for a parameter `m` of the grid.
+So a parameter needs another name than the names that the question inside uses.
+
+There is no value if infinitely many solutions are counted, or if the least or
+greatest cost does not exist.
+
+Each question inside gets a certificate of its own, up to 32 in all. The field
+`given` of the whole certificate holds them. Lean checks all of them together and
+takes the answers from there, so nothing rests on an answer without a proof. If a
+question has no certificate for some values of the names, for example because one of
+them is no integer, the rule has to leave these values out. Of the conditions on the
+same names, those without `answer` are tested first, whatever their order. So a
+condition such as `["le", ["var", "n"], 20]` also saves certificates.
 
 ### Compare results
 
@@ -671,7 +716,9 @@ least one.
 Problema chooses the unknowns one after another, as soon as their domains are
 known. It tests each part of an `and` as soon as the names in it have values, so
 add conditions that fail early. The search may visit 65,536 values and parts of
-expressions. Lean repeats all of them.
+expressions. Lean repeats all of them. A range can be longer if something in its
+first part settles the question, such as a small divisor of a number that is not
+prime.
 
 `"integer"` and `"rational"` have no end, so the rule has to limit the unknown.
 Problema finds the limits itself. $x^2+y^2=25$ and $xy=12$ limit both unknowns, and

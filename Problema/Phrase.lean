@@ -1,8 +1,8 @@
 import Problema.General
 /-!
-The controlled English of a general question. It says what each family stands for, gives
-every name its values, states one requirement and asks one question. `write` gives the text
-of a question and `read` the question of a text.
+The controlled English of a general question. It says what each family stands for, repeats
+the questions of the dictionary in full, gives every name its values, states one requirement
+and asks one question. `write` gives the text of a question and `read` the question of a text.
 -/
 
 namespace Problema.General.Phrase
@@ -31,7 +31,7 @@ def given : Data → List Nat → List Nat
   | _, text => t!" with " ++ text
 
 mutual
-/-- The text of an expression. -/
+/-- The text of an expression. A question of the dictionary stands in it as JSON. -/
 def expr : Data → List Nat
   | .word w => Json.quote w
   | .int i => Json.number i
@@ -49,7 +49,8 @@ def expr : Data → List Nat
     else match symbols.lookup f with
       | some s => 40 :: chain s 41 true xs
       | none => Word.bytes f ++ 40 :: chain w!", " 41 true xs
-  | _ => []
+  | .object fs => Json.write true (.object fs)
+  | .list _ => []
 termination_by structural d => d
 def table : Items → List Nat
   | .cons (.list xs) (.cons rows .nil) =>
@@ -79,7 +80,8 @@ mutual
 value, and `range` for the values `a..b` of a name. -/
 def words : Data → List Nat
   | .list (.cons (.word w) (.cons (.object ds) xs)) =>
-    (if w = w!"min" || w = w!"max" then [w!"least"] else []) ++ (wordsIn ds ++ wordsOf xs)
+    if w = w!"answer" then [w] else
+      (if w = w!"min" || w = w!"max" then [w!"least"] else []) ++ (wordsIn ds ++ wordsOf xs)
   | .list (.cons (.word f) xs) =>
     if f = w!"table" then wordsAt xs
     else if (operators.lookup f).isSome then f :: wordsOf xs
@@ -114,7 +116,13 @@ def notes : List (Nat × Nat) := [
     negative powers."),
   (w!"when", w!"when(c, e) is e if c is true. Otherwise it has no value."),
   (w!"least", w!"A least or a greatest value leaves out what has no value."),
-  (w!"range", w!"a..b stands for the integers from a to b. It is empty if a or b has no value.")]
+  (w!"range", w!"a..b stands for the integers from a to b. It is empty if a or b has no value."),
+  (w!"answer", w!"answer(...) is the answer to a question: a number, a truth value or the class \
+    \"empty\", \"singleton\", \"boundedMany\" or \"unbounded\" of its solutions. If the question \
+    says Minimize or Maximize, the answer is the least or the greatest value itself, not the \
+    solution that has it. In the question, \"$n\" in quotation marks stands for the integer that \
+    $n takes outside the question. The answer has no value if infinitely many solutions are \
+    counted, if there is no least or greatest value or if the question has no meaning.")]
 
 /-- One line about each of these operators that is in a question. -/
 def remarks (ws : List Nat) : List (Nat × Nat) → List Nat
@@ -149,6 +157,46 @@ def explain (seen : List Nat) : List Data → List Nat
       if seen.any (Nat.beq line) then explain seen ds
       else about (Word.bytes (Wording.head d)) 0 (Word.bytes line) ++
         (10 :: explain (line :: seen) ds)
+
+/-- Move each line of a text to the right. -/
+def indent : List Nat → List Nat
+  | [] => []
+  | c :: cs => if c = 10 then 10 :: 32 :: 32 :: indent cs else c :: indent cs
+
+/-- An end of a range. A text such as `"$n"` keeps its quotation marks, because `$n` alone
+is a name of the question. -/
+def mark : Data → Data
+  | .word w => .word (Word.pack (Json.quote w))
+  | d => d
+
+/-- Mark the ends of every range. -/
+def marks : Fields → Fields
+  | .nil => .nil
+  | .cons n (.object (.cons r (.list (.cons a (.cons b .nil))) .nil)) ds =>
+    .cons n (.object (.cons r (.list (.cons (mark a) (.cons (mark b) .nil))) .nil)) (marks ds)
+  | .cons n d ds => .cons n d (marks ds)
+
+/-- A question of the dictionary in full. -/
+def question (fs : Fields) : List Nat :=
+  match Statement.ofJson (.object fs) with
+  | some q =>
+    let scope := match q.scope with
+      | .named ds => .named (marks ds)
+      | s => s
+    t!"answer(" ++ (Json.write true (.object fs) ++ (t!") answers this question:\n  " ++
+      (indent (Wording.write { q with scope }) ++ [10])))
+  | none => []
+
+/-- The questions of the dictionary, in the order of their first use. -/
+def questions (seen : List Nat) : List Data → List Nat
+  | [] => []
+  | .list xs :: ds =>
+    match asked xs with
+    | some fs =>
+      if seen.any (Nat.beq (Word.pack (question fs))) then questions seen ds
+      else question fs ++ questions (Word.pack (question fs) :: seen) ds
+    | none => questions seen ds
+  | _ :: ds => questions seen ds
 
 /-- `Let $n range over 1..3.` -/
 def lets : Fields → List Nat
@@ -185,8 +233,8 @@ def first : List Nat :=
 def write (q : Statement) : List Nat :=
   match q.scope with
   | .named ds => first ++ (remarks (spoken ds q.rule q.request) notes ++
-      (explain [] (used ds q.rule q.request) ++ (lets ds ++
-        (t!"Require " ++ (expr q.rule ++ (t!".\n" ++ request q.request))))))
+      (explain [] (used ds q.rule q.request) ++ (questions [] (used ds q.rule q.request) ++
+        (lets ds ++ (t!"Require " ++ (expr q.rule ++ (t!".\n" ++ request q.request)))))))
   | _ => []
 
 /-! ### Reading -/
@@ -211,6 +259,7 @@ def term : Nat → List Nat → Option (Data × List Nat)
         let (op, s, cs) ← symbol cs
         let (xs, cs) ← arguments s 41 true f cs
         some (.list (.cons (.word op) (.cons x xs)), cs)
+    else if c = 123 then Json.value true (f + 1) (c :: cs)
     else match span small (c :: cs) with
       | (w :: ws, 40 :: cs) =>
         if Word.pack (w :: ws) = w!"allowed" then do

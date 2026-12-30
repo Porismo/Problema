@@ -89,7 +89,7 @@
     "claim": "Rational order on distinct defined results and an optional upper bound",
     "missing": [
       "Common multiples without a finite window",
-      "Primality tests and prime factorizations, such as whether a twelve-digit number is prime"
+      "Primality tests and prime factorizations that do not try every divisor, such as whether a twelve-digit number is prime"
     ]
   },
   "integer-nonlinear-systems": {

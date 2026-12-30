@@ -7,7 +7,7 @@ use language::INFIX;
 const FIRST: &str = "Choose a value for each name. A name takes each value once and leaves out what has no value. An expression has no value if a part that it needs has none. One part can decide \"and\", \"or\" or \"implies\". Then the other parts need no value. A condition without a value does not hold.";
 /// What a reader has to know about an operator. `least` stands for a question
 /// about a least or a greatest value, and `range` for the values `a..b`.
-const NOTES: [(&str, &str); 6] = [
+const NOTES: [(&str, &str); 7] = [
     ("div", "A division by 0 has no value."),
     (
         "mod",
@@ -28,6 +28,10 @@ const NOTES: [(&str, &str); 6] = [
     (
         "range",
         "a..b stands for the integers from a to b. It is empty if a or b has no value.",
+    ),
+    (
+        "answer",
+        "answer(...) is the answer to a question: a number, a truth value or the class \"empty\", \"singleton\", \"boundedMany\" or \"unbounded\" of its solutions. If the question says Minimize or Maximize, the answer is the least or the greatest value itself, not the solution that has it. In the question, \"$n\" in quotation marks stands for the integer that $n takes outside the question. The answer has no value if infinitely many solutions are counted, if there is no least or greatest value or if the question has no meaning.",
     ),
 ];
 const RESULTS: &str = "As a value, a family is its only result. Without exactly one result it has no value. If one of its arguments does not suit it, a family has no results at all.";
@@ -73,9 +77,10 @@ fn names(domains: &V) -> Result<String> {
     Ok(collect(xs)?.join(", "))
 }
 
+/// The text of an expression. A question of the dictionary stands in it as JSON.
 fn expr(e: &V) -> Result<String> {
     if !e.is_array() {
-        return Ok(e.to_string());
+        return Ok(spaced(e));
     }
     let (tag, args) = op(e)?;
     Ok(match (tag, args) {
@@ -135,6 +140,7 @@ fn costs(cost: &V) -> &[V] {
 fn operators<'a>(e: &'a V, out: &mut Set<&'a str>) {
     match op(e) {
         Ok(("var", _)) | Err(_) => (),
+        Ok((tag, _)) if given::asked(e).is_some() => _ = out.insert(tag),
         Ok((tag, [d, rest @ ..])) if d.is_object() => {
             if matches!(tag, "min" | "max") {
                 out.insert("least");
@@ -166,10 +172,12 @@ fn domain_operators<'a>(d: &'a V, out: &mut Set<&'a str>) {
     xs.into_iter().flatten().for_each(|x| operators(x, out));
 }
 
-/// The families in an expression, from left to right.
+/// The families and the questions of the dictionary in an expression, from left
+/// to right.
 fn calls<'a>(e: &'a V, out: &mut Vec<&'a V>) {
     match op(e) {
         Ok(("var", _)) | Err(_) => (),
+        Ok(_) if given::asked(e).is_some() => out.push(e),
         Ok((_, [d, rest @ ..])) if d.is_object() => {
             domain_calls(d.as_object().unwrap().values(), out);
             rest.iter().for_each(|x| calls(x, out));
@@ -197,6 +205,20 @@ fn domain_calls<'a>(domains: impl Iterator<Item = &'a V>, out: &mut Vec<&'a V>) 
             _ => (),
         }
     }
+}
+
+/// A question of the dictionary for its text. An end of a range such as `"$n"`
+/// keeps its quotation marks, because `$n` alone is a name of the question.
+fn marked(q: &V) -> V {
+    let mut q = q.clone();
+    let domains = q.get_mut("domains").and_then(V::as_object_mut);
+    for d in domains.into_iter().flat_map(|o| o.values_mut()) {
+        let ends = d.get_mut("range").and_then(V::as_array_mut);
+        for end in ends.into_iter().flatten().filter(|end| end.is_string()) {
+            *end = V::String(end.to_string());
+        }
+    }
+    q
 }
 
 /// The text of a valid general question.
@@ -230,6 +252,8 @@ pub(crate) fn write(p: &V) -> Result<String> {
         calls(&p["claim"], &mut used);
     }
     let mut seen = Set::new();
+    let (questions, used): (Vec<_>, Vec<_>) =
+        used.into_iter().partition(|e| given::asked(e).is_some());
     for e in used {
         let line = fragments::form(e)
             .context("a family without a description")?
@@ -244,6 +268,14 @@ pub(crate) fn write(p: &V) -> Result<String> {
     }
     if !seen.is_empty() {
         lines.push(RESULTS.into());
+    }
+    let mut seen = Set::new();
+    for q in questions.into_iter().filter_map(given::asked) {
+        let text = language::wording(&marked(q))?.replace('\n', "\n  ");
+        let text = format!("answer({}) answers this question:\n  {text}", spaced(q));
+        if seen.insert(text.clone()) {
+            lines.push(text);
+        }
     }
     for name in domains {
         lines.push(format!(
@@ -319,6 +351,20 @@ impl<'a> Text<'a> {
         ensure!(depth <= DEPTH, "wording too deep");
         if self.eat("[") {
             return Ok(V::Array(self.items(", ", "]", |t| t.json(depth + 1))?));
+        }
+        if self.eat("{") {
+            let mut out = j!({});
+            while !self.eat("}") {
+                if out != j!({}) {
+                    self.need(", ")?;
+                }
+                let key = self.json(depth + 1)?;
+                let key = string(&key)?;
+                ensure!(!has(&out, key), "repeated name");
+                self.need(": ")?;
+                out[key] = self.json(depth + 1)?;
+            }
+            return Ok(out);
         }
         let start = self.0;
         if self.eat("\"") {

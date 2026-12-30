@@ -9,6 +9,7 @@ use std::sync::{Arc, OnceLock};
 mod advice;
 mod bounds;
 mod compare;
+mod given;
 mod interval;
 mod limit;
 mod phrase;
@@ -19,7 +20,7 @@ mod tests;
 pub(crate) use advice::advised;
 pub(crate) use compare::compare;
 pub(crate) use phrase::{begins, check, parse, write};
-pub(crate) use proof::{coverage, proofs, row, stated};
+pub(crate) use proof::{coverage, define, proofs, row, stated};
 pub(crate) use search::{propose, support};
 
 const NODES: usize = 1024;
@@ -104,6 +105,8 @@ enum Expr {
     Apply(String, Vec<Expr>),
     /// The only result of a family.
     Result(Call),
+    /// The answer to a question of the dictionary.
+    Answer(Call),
     /// A question about other names.
     Ask(String, Plan, Option<Box<Expr>>),
 }
@@ -119,7 +122,7 @@ impl Expr {
             Expr::Atom(_) => 0,
             Expr::Name(i) => 1 << i,
             Expr::Table(xs, _) | Expr::Apply(_, xs) => all(xs),
-            Expr::Result(call) => call.places(),
+            Expr::Result(call) | Expr::Answer(call) => call.places(),
             Expr::Ask(_, plan, body) => {
                 let body = body.as_ref().map_or(0, |e| e.places());
                 let items = plan.items.iter().map(|i| i.needs);
@@ -136,7 +139,23 @@ impl Expr {
             Expr::Atom(_) | Expr::Name(_) => true,
             Expr::Table(xs, _) | Expr::Apply(_, xs) => xs.iter().all(Expr::sure),
             Expr::Result(call) => call.names.is_empty(),
+            // Only a certificate settles it.
+            Expr::Answer(_) => false,
             Expr::Ask(_, plan, body) => plan.direct && body.as_ref().is_none_or(|e| e.sure()),
+        }
+    }
+
+    /// Whether the expression uses the answer to a question of the dictionary.
+    fn asks(&self) -> bool {
+        match self {
+            Expr::Answer(_) => true,
+            Expr::Atom(_) | Expr::Name(_) | Expr::Result(_) => false,
+            Expr::Table(xs, _) | Expr::Apply(_, xs) => xs.iter().any(Expr::asks),
+            Expr::Ask(_, plan, body) => {
+                plan.items.iter().any(|i| i.values.asks())
+                    || plan.parts.iter().any(|p| p.asks)
+                    || body.as_ref().is_some_and(|e| e.asks())
+            }
         }
     }
 
@@ -155,10 +174,12 @@ impl Expr {
     }
 }
 
-/// Values of names with which a family can read its arguments.
+/// Values of names with which a family can read its arguments, or with which a
+/// question has a meaning.
 type Sample = Arc<OnceLock<Vec<(String, Atom)>>>;
 
-/// A family and the names in its arguments, with their places in a row.
+/// A family or a question of the dictionary, and the names that it uses with
+/// their places in a row.
 #[derive(Debug)]
 struct Call {
     family: V,
@@ -204,6 +225,15 @@ impl Values {
         }
     }
 
+    /// Whether the values use the answer to a question of the dictionary.
+    fn asks(&self) -> bool {
+        match self {
+            Values::List(xs) => xs.iter().any(Expr::asks),
+            Values::Range(a, b) => a.asks() || b.asks(),
+            Values::From(_) | Values::Integers | Values::Rationals => false,
+        }
+    }
+
     /// The values that need no calculation. Of a range, the ends.
     fn constants(&self) -> Vec<Atom> {
         let constant = |e: &Expr| match e {
@@ -239,6 +269,21 @@ impl Call {
         }
         fill(&self.family, values)
     }
+
+    /// Whether it can be read with these values.
+    fn readable(&self, values: &[(String, Atom)]) -> bool {
+        match given::asked(&self.family) {
+            Some(q) => given::readable(q, values),
+            None => search::results(&self.fill(values)).is_ok(),
+        }
+    }
+
+    /// The values of the names in this row.
+    fn values(&self, row: &[Option<Atom>]) -> Result<Vec<(String, Atom)>> {
+        let value = |(n, i): &(String, usize)| Some((n.clone(), row[*i].clone()?));
+        let values: Option<_> = self.names.iter().map(value).collect();
+        values.context("a name has no value")
+    }
 }
 
 /// A name with its place in a row, the names on which its values depend and
@@ -250,11 +295,12 @@ struct Item {
     values: Values,
 }
 
-/// A part of a rule and the names in it.
+/// A part of a rule, the names in it and whether it `asks` other questions.
 #[derive(Debug)]
 struct Part {
     places: Places,
     test: Expr,
+    asks: bool,
 }
 
 /// What a search is about: names and the parts of a rule. If the search is
@@ -286,8 +332,11 @@ pub(crate) struct Question {
     goal: Goal,
     /// The words of the families, in dictionary order.
     families: Set<String>,
-    /// The families with names in their arguments. Lean asks for a sample of each.
+    /// The families with names in their arguments and the questions of the
+    /// dictionary. Lean asks for a sample of each.
     open: Vec<(V, Sample)>,
+    /// The answers to these questions.
+    given: given::Given,
     /// The work of the last search.
     work: std::cell::Cell<usize>,
     /// The part of the work for families without names. Lean calculates them once.
@@ -350,6 +399,7 @@ impl Question {
             goal,
             families: reader.families,
             open: reader.open,
+            given: given::Given::default(),
             work: std::cell::Cell::new(search::WORK),
             fixed: reader.fixed,
             trials: std::cell::Cell::new(search::TRIALS),
@@ -365,6 +415,8 @@ fn mentions<'a>(v: &'a V, out: &mut Set<&'a str>) {
                 && tag == "var"
             {
                 out.insert(name);
+            } else if let Some(q) = given::asked(v) {
+                given::pointers(q, out);
             } else {
                 xs.iter().for_each(|x| mentions(x, out));
             }
@@ -447,6 +499,9 @@ impl Reader {
             return Ok((Some(v.kind()), Expr::Atom(v)));
         }
         let (tag, args) = op(e)?;
+        if let Some(q) = given::asked(e) {
+            return self.answer(e, q);
+        }
         if args.first().is_some_and(V::is_object) {
             return self.inner(tag, args, depth);
         }
@@ -544,26 +599,44 @@ impl Reader {
         let tag = op(family)?.0;
         ensure!(fractions::known(tag), "there is no family {tag}");
         self.families.insert(tag.to_owned());
-        let mut names = Set::new();
-        mentions(family, &mut names);
-        let names = names.into_iter().map(|n| {
-            let known = self.known(n)?;
-            ensure!(
-                known.kind.is_none_or(|t| t == Type::Number),
-                "a family takes numbers, and ${n} is no number"
-            );
-            Ok((n.to_owned(), known.place))
-        });
-        let call = Call {
-            family: family.clone(),
-            names: collect(names)?,
-            sample: Sample::default(),
-        };
+        let call = self.uses(family)?;
         if !call.names.is_empty() {
             self.guess(&call);
             self.open.push((family.clone(), call.sample.clone()));
         }
         Ok(call)
+    }
+
+    /// The names that a family or a question of the dictionary uses.
+    fn uses(&self, e: &V) -> Result<Call> {
+        let mut names = Set::new();
+        mentions(e, &mut names);
+        let names = names.into_iter().map(|n| {
+            let known = self.known(n)?;
+            ensure!(
+                known.kind.is_none_or(|t| t == Type::Number),
+                "{} takes numbers, and ${n} is no number",
+                op(e)?.0
+            );
+            Ok((n.to_owned(), known.place))
+        });
+        Ok(Call {
+            family: e.clone(),
+            names: collect(names)?,
+            sample: Sample::default(),
+        })
+    }
+
+    /// The answer to a question of the dictionary.
+    fn answer(&mut self, e: &V, q: &V) -> Result<(Option<Type>, Expr)> {
+        let kind = given::kind(q)?;
+        let call = self.uses(e)?;
+        if call.names.is_empty() {
+            given::model(q).with_context(|| format!("in answer({})", spaced(q)))?;
+        }
+        self.guess(&call);
+        self.open.push((e.clone(), call.sample.clone()));
+        Ok((Some(kind), Expr::Answer(call)))
     }
 
     /// Try some values of the names until the family can read its arguments.
@@ -581,7 +654,7 @@ impl Reader {
                 (n.clone(), xs[(i / 2 + i / 8 * j) % xs.len()].clone())
             });
             let sample: Vec<_> = values.collect();
-            if search::results(&call.fill(&sample)).is_ok() {
+            if call.readable(&sample) {
                 _ = call.sample.set(sample);
                 return;
             }
@@ -672,8 +745,11 @@ impl Reader {
         split(rule, &mut parts);
         let parts = collect(parts.into_iter().map(|e| {
             let test = self.typed(e, Type::Truth, depth + 1)?;
-            let places = test.places();
-            Ok(Part { places, test })
+            Ok(Part {
+                places: test.places(),
+                asks: test.asks(),
+                test,
+            })
         }))?;
         let direct = items.iter().all(|i| i.values.sure()) && parts.iter().all(|p| p.test.sure());
         Ok(Plan {
@@ -751,23 +827,17 @@ pub(crate) fn wanted(p: &V) -> bool {
         })
 }
 
-/// The Lean model. The library lists only the families that the question uses.
-/// The samples show that these families can read their arguments.
+/// The question as a model. `define` writes its Lean text.
 pub(crate) fn model(p: &V) -> Result<Model> {
     let q = Question::new(p)?;
-    let samples = search::samples(p, &q)?;
-    let families: Vec<_> = q
-        .families
-        .iter()
-        .map(|w| format!("General.Solver.{w}"))
-        .collect();
-    let defs = format!(
-        "set_option maxRecDepth 32768\nset_option maxHeartbeats 1500000\ndef question : Statement := question% {}\nnoncomputable def library : List General.Solver := [{}]\ndef samples : List General.Env := [{}]\ntheorem known : General.known library samples question = true := by decide +kernel\nnoncomputable def reference := General.sense known\nnoncomputable def compiled := reference\n",
-        reference::literal(&p.to_string()),
-        families.join(", "),
-        samples.join(", ")
-    );
-    Ok(Model {
+    search::samples(p, &q)?;
+    // A certificate takes only the answers that its own search needs.
+    q.given.forget();
+    Ok(whole(q))
+}
+
+fn whole(q: Question) -> Model {
+    Model {
         kind: Kind::General,
         rational: None,
         sets: None,
@@ -775,7 +845,7 @@ pub(crate) fn model(p: &V) -> Result<Model> {
         axes: vec![],
         vars: Map::new(),
         stmt: "reference.problem".into(),
-        defs,
+        defs: String::new(),
         general: Some(q),
-    })
+    }
 }

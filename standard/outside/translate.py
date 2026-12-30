@@ -3,12 +3,17 @@
 
     python3 translate.py questions.jsonl > stated.jsonl
 
-There is one rule per phrase. A rule reads notation, puts a definition in
-place of its name, collects like terms and clears denominators. It leaves the
-arithmetic uncomputed and applies no theorem, so whatever an answer rests on is
-asked of Problema. A question that no rule fits or that Problema has no form
-for is recorded as a gap with its reason. The input holds identifiers and
-wordings only, never a published answer.
+There is one rule per phrase, and every wording becomes one question. A rule
+reads notation, puts a definition in place of its name and collects like terms.
+It leaves the arithmetic uncomputed. Four steps rest on a fact that Problema is
+not asked for. The coefficients of a derivative are taken from the derivatives
+at 0 (`derivative` and `spell`). The chance of a sequence of letters is the
+product of the chances of its letters (`draw`). The polynomial of least degree
+through n terms is the only one of degree less than n (`sequence`). The integer
+nearest to a root is found from the powers of its neighbors at distance 1/2
+(`root`). A question that no rule fits or that Problema has no form for is
+recorded as a gap with its reason. The input holds identifiers and wordings only,
+never a published answer.
 """
 import ast
 import json
@@ -85,8 +90,8 @@ def expression(text):
         raise Gap("wording") from None
 
 
-# Expressions are nested lists, already in Problema's notation except for
-# `var`, `pow`, `call` and `diff`, which the functions below remove.
+# Expressions are nested lists, already in Problema's notation except for `call`
+# and `diff`, which the functions below remove.
 
 def head(e):
     return e[0] if isinstance(e, list) else None
@@ -110,11 +115,11 @@ def balanced(op, items):
 
 def total(terms):
     """A sum in which the negated terms are subtracted together."""
-    plus = [x for x in terms if head(x) != "neg"]
+    plus = [x for x in terms if head(x) != "neg" and x != 0]
     minus = [x[1] for x in terms if head(x) == "neg"]
     if plus and minus:
         return ["sub", balanced("add", plus), balanced("add", minus)]
-    return balanced("add", plus) if plus else negative(balanced("add", minus))
+    return balanced("add", plus) if plus else negative(balanced("add", minus)) if minus else 0
 
 
 def free(e):
@@ -124,7 +129,7 @@ def free(e):
     if e[0] == "var":
         return {e[1]}
     if e[0] == "diff":
-        return free(e[4])
+        return free(e[4]) | free(e[3]) - {e[2]}
     return set().union(*map(free, e[1:]))
 
 
@@ -139,32 +144,34 @@ def substitute(e, name, value):
 
 
 def exponent(e):
+    """The exponent of a variable. A family takes only a literal one."""
     if not isinstance(e, int):
         raise Gap("computed exponent")
     return e
 
 
-def exponents(e):
-    """Problema takes literal exponents only, so look for others first."""
-    if isinstance(e, list):
-        if e[0] == "pow":
-            exponent(e[2])
-        for x in e[1:]:
-            exponents(x)
-    return e
+def closed(e):
+    """Whether an expression is a calculation with literal exponents."""
+    if not isinstance(e, list):
+        return True
+    if e[0] == "pow" and not isinstance(e[2], int):
+        return False
+    return e[0] in ("neg", *OPERATORS.values()) and all(map(closed, e[1:]))
+
+
+def size(e):
+    return 1 + sum(map(size, e[1:])) if isinstance(e, list) else 1
+
+
+def depth(e):
+    return 1 + max(map(depth, e[1:])) if isinstance(e, list) else 0
 
 
 def term(e):
-    """A closed rational term of Problema."""
+    """A calculation with literal exponents, as the families write it."""
     if isinstance(e, int):
         return e
     op, *args = e
-    if op == "var":
-        raise Gap("system inside a question")
-    if op == "diff":
-        raise Gap("derivative inside a question")
-    if op == "call":
-        raise Gap("wording")
     if op == "pow":
         k = exponent(args[1])
         power = balanced("mul", [term(args[0])] * abs(k)) if k else 1
@@ -217,46 +224,6 @@ def coefficients(e, name):
     return [total(found.get((k,), [0])) for k in range(max(found)[0] + 1)]
 
 
-def clear(e):
-    """Write a closed expression as N/D without division and with D > 0."""
-    if isinstance(e, int):
-        return e, 1
-    op, *args = e
-    if op == "pow":
-        k = exponent(args[1])
-        n, d = clear(args[0])
-        return (balanced("mul", [n] * k), balanced("mul", [d] * k) if d != 1 else 1) if k else (1, 1)
-    if op in ("var", "diff", "call"):
-        term(e)
-    (a, b), *more = map(clear, args)
-    if op == "neg":
-        return negative(a), b
-    (c, d), = more
-    if op == "mul":
-        return times(a, c), times(b, d)
-    if op == "div":
-        if isinstance(c, int) and c:
-            return times(a if c > 0 else negative(a), d), times(b, abs(c))
-        return times(times(a, d), c), times(b, ["mul", c, c])
-    return ([op, a, c], b) if b == d else ([op, times(a, d), times(c, b)], times(b, d))
-
-
-def plain(e):
-    """The integer families know no negation."""
-    if not isinstance(e, list):
-        return e
-    return ["sub", 0, plain(e[1])] if e[0] == "neg" else [e[0], *map(plain, e[1:])]
-
-
-def whole(terms):
-    """Scale closed terms by one positive factor to make them integers."""
-    pairs = [[plain(term(x)) for x in clear(e)] for e in terms]
-    denominators = [d for i, (_, d) in enumerate(pairs) if d != 1 and d not in [p[1] for p in pairs[:i]]]
-    scale = balanced("mul", denominators) if denominators else 1
-    return [times(n, balanced("mul", rest) if (rest := [x for x in denominators if x != d]) else 1)
-            for n, d in pairs], scale
-
-
 # Definitions
 
 class Scope:
@@ -267,6 +234,7 @@ class Scope:
         self.functions = {}  # name: (parameter, expression)
         self.systems = []    # (unknowns, expressions that equal zero)
         self.roots = {}      # name: polynomial that equals zero
+        self.helpers = {}    # name: values, for a part that a family cannot calculate
 
     def expand(self, e):
         if not isinstance(e, list):
@@ -279,16 +247,18 @@ class Scope:
         return [e[0], *map(self.expand, e[1:])]
 
     def read(self, text):
-        return exponents(self.expand(expression(text)))
+        return self.expand(expression(text))
+
+    def unknowns(self, e):
+        """The names of an expression that a sentence defines by equations."""
+        return free(e) & {n for names, _ in self.systems for n in names}
 
     def derivative(self, order, text, name=None):
         """Orders add up if the argument is itself a derivative."""
         e = self.read(text)
-        names = free(e)
-        if any(names & set(unknowns) for unknowns, _ in self.systems):
-            raise Gap("system inside a question")
-        if len(names) > 1:
-            raise Gap("partial derivative")
+        names = free(e) - self.unknowns(e)
+        if not name and len(names) > 1:
+            raise Gap("wording")
         name = name or (names.pop() if names else "x")
         if head(e) == "diff" and e[4] == ["var", name]:
             return ["diff", order + e[1], *e[2:]]
@@ -306,40 +276,80 @@ class Scope:
         else:
             raise Gap("wording")
 
-    def suppose(self, text, quotient=True):
-        """One unknown equals a quotient. Two stay a system."""
+    def suppose(self, text):
+        """Linear equations are a system. Any other equation has a list of roots.
+        The result is the list of unknowns."""
         zeros = [["sub", *map(self.read, side)] for side in (e.split("=") for e in text.split(", "))]
-        known = {n for names, _ in self.systems for n in names}
-        names = sorted(set().union(*map(free, zeros)) - known)
+        names = sorted(set().union(*(free(e) - self.unknowns(e) for e in zeros)))
         if len(names) == 1 and len(zeros) == 1:
-            name, zero = names[0], zeros[0]
-            if head(zero[1]) == "diff":
-                self.roots[name] = zero[1] if zero[2] == 0 else term(zero[1])
-                return
-            row = coefficients(zero, name)
+            row = coefficients(self.spell(zeros[0], names[0]), names[0])
             if len(row) > 2:
-                self.roots[name] = row
-                return
-            if quotient:
-                self.names[name] = ["div", negative(row[0]), row[1]]
-                return
-        self.systems.append((names, zeros))
+                self.roots[names[0]] = row
+                return names
+        self.systems.append((names, [self.spell(e, *names) for e in zeros]))
+        return names
 
-    def unknowns(self, *terms):
-        """The unknowns that the terms depend on, and their equations."""
-        wanted, rows = set().union(*map(free, terms)), []
-        for names, zeros in reversed(self.systems):
-            if wanted & set(names):
-                wanted |= set().union(*map(free, zeros))
-                rows += zeros
-        return sorted(wanted), rows
+    def helper(self, value):
+        """A name for a value."""
+        for name, values in self.helpers.items():
+            if values == [value]:
+                return ["var", name]
+        name = f"part{len(self.helpers) + 1}"
+        self.helpers[name] = [value]
+        return ["var", name]
+
+    def spell(self, e, *names):
+        """Write each derivative with the names in it as a polynomial. Its coefficients
+        are the derivatives at 0, divided by factorials."""
+        if not isinstance(e, list) or not free(e) & set(names):
+            return e
+        if e[0] != "diff":
+            return [e[0], *(self.spell(x, *names) for x in e[1:])]
+        _, order, name, body, at = e
+        if free(body) - self.unknowns(body) - {name}:
+            raise Gap("derivative in several variables inside a question")
+        body, at = self.spell(body, name), self.spell(at, *names)
+        top = max(len(coefficients(body, name)) - 1 - order, 0)
+        slopes = [over_factorial(self.value(["diff", order + k, name, body, 0]), k) for k in range(top + 1)]
+        return total([times(self.helper(e), ["pow", at, k] if k else 1) for k, e in enumerate(slopes)])
+
+    def value(self, e):
+        """An expression of the general language."""
+        if not isinstance(e, list) or e[0] == "var":
+            return e
+        if e[0] == "call":
+            raise Gap("wording")
+        if e[0] == "diff":
+            _, order, name, body, at = e
+            row = coefficients(self.spell(body, name), name)
+            return ["derivatives", ["values", *map(self.argument, row)], ["differentiate", order, self.argument(at)]]
+        return [e[0], *map(self.value, e[1:])]
+
+    def argument(self, e):
+        """A family takes numbers and names. Any other calculation gets a name."""
+        if head(e) == "var":
+            return e
+        return term(e) if closed(e) else self.helper(self.value(e))
+
+    def system(self, name):
+        """The family that solves for an unknown."""
+        names, zeros = next((system for system in reversed(self.systems) if name in system[0]), ([], []))
+        if not names:
+            raise Gap("wording")
+        rows = [affine(e, names) for e in zeros]
+        equations = [["equation", *map(self.argument, [negative(row[0]), *row[1:]])] for row in rows]
+        return ["linsolve", len(names), ["equations", *equations], ["solution", names.index(name)]]
+
+
+def over_factorial(e, k):
+    return ["div", e, balanced("mul", list(range(1, k + 1)))] if k > 1 else e
 
 
 def affine(e, names):
-    """Constant and coefficients. A product of unknowns has no place here."""
+    """Constant and coefficients of a linear expression."""
     found = collect(e, names)
     if any(sum(key) > 1 for key in found):
-        raise Gap("system inside a question")
+        raise Gap("nonlinear system")
     unit = [tuple(int(i == j) for i in range(len(names))) for j in range(-1, len(names))]
     return [total(found.get(key, [0])) for key in unit]
 
@@ -347,65 +357,47 @@ def affine(e, names):
 # Layouts
 
 def ask(where, question="unique", **more):
-    """A question. With `each`, one for every value put in place of $each."""
+    """A question with the unknown x."""
     return {"where": where, "ask": question, **more}
 
 
-def number(scope, e):
-    """The value of an expression, by itself or as one more unknown."""
-    if head(e) == "diff":
-        _, order, name, body, at = e
-        return ask(["derivatives", ["values", *map(term, coefficients(body, name))], ["differentiate", order, term(at)]])
-    names, rows = scope.unknowns(e)
-    if not names:
-        return ask(["values", term(e)])
-    rows = [affine(row, names) for row in rows]
-    if head(e) == "var":
-        query, extra = names.index(e[1]), []
-    else:
-        query, extra = len(names), [0]
-        constant, *slopes = affine(e, names)
-        rows = [[*row, 0] for row in rows] + [[negative(constant), *map(negative, slopes), 1]]
-    equations = [["equation", *map(term, [negative(row[0]), *row[1:]])] for row in rows]
-    return ask(["linsolve", len(names) + len(extra), ["equations", *equations], ["solution", query]])
+def named(scope, domains, where=True, question="unique"):
+    """A question about named values. It also defines the names that they use."""
+    known = {n for names, _ in scope.systems for n in names}
+    domains = dict(domains)
 
-
-def integers(scope, terms, build, question="unique"):
-    """Integer unknowns. `build` gets the scaled terms and their scale."""
-    names, rows = scope.unknowns(*terms)
-    flat = [c for e in terms for c in affine(e, names)]
-    scaled, scale = whole(flat)
-    size = len(names) + 1
-
-    def line(row):
-        parts = [["mul", c, ["var", n]] for c, n in zip(row[1:], names) if c != 0]
-        parts += [row[0]] if row[0] != 0 or not parts else []
-        return ["add", *parts] if len(parts) > 1 else parts[0]
-    new, tests, more = build(*(line(scaled[i:i + size]) for i in range(0, len(scaled), size)), scale)
-    tests = [["eq", line(whole(affine(row, names))[0]), 0] for row in rows] + tests
-    return {"integers": [*names, *new], "where": ["and", *tests], "ask": question, **more}
+    def visit(e):
+        if isinstance(e, dict):
+            for x in e.values():
+                visit(x)
+        elif isinstance(e, list):
+            name = e[1] if len(e) == 2 and e[0] == "var" else None
+            if name is None:
+                for x in e:
+                    visit(x)
+            elif name not in domains and (name in known or name in scope.helpers):
+                domains[name] = {"from": scope.system(name)} if name in known else scope.helpers[name]
+                visit(domains[name])
+    visit([*domains.values(), where])
+    return {"domains": domains, "where": where, "ask": question}
 
 
 def var(name):
     return ["var", name]
 
 
-def remainder(scope, p, y):
-    if free(y):
-        raise Gap("system inside a question")
-
-    def build(p, y, scale):
-        return ["quotient", "rest"], [
-            ["eq", p, ["add", ["mul", y, var("quotient")], times(scale, var("rest"))]],
-            ["ge", var("rest"), 0], ["lt", times(scale, var("rest")), y]], {}
-    return integers(scope, [p, y], build)
+def number(scope, e):
+    """The value of an expression."""
+    if closed(e) and size(e) <= 60 and depth(e) <= 11:
+        return ask(["values", term(e)])
+    return named(scope, {"answer": [scope.value(e)]})
 
 
-def polynomial(e, name, *powers):
-    """One question per coefficient, up to the degree as written."""
+def polynomial(scope, e, name, power=None):
+    """The coefficients of a polynomial up to its degree as written, or one of them."""
     def walk(e):
         if name not in free(e):
-            return term(e), 0
+            return scope.argument(e), 0
         op, *args = e
         if op == "var":
             return ["monomial", 1], 1
@@ -414,40 +406,57 @@ def polynomial(e, name, *powers):
             return ["pow", p, exponent(args[1])], d * args[1]
         if op == "div" and name not in free(args[1]):
             p, d = walk(args[0])
-            return ["mul", ["div", 1, term(args[1])], p], d
+            return ["mul", scope.argument(["div", 1, args[1]]), p], d
         if op in ("add", "sub") and len(terms := signed(e)) > 3:
             parts = [walk(x) for x in terms]
             return total([p for p, _ in parts]), max(d for _, d in parts)
         if op not in ("add", "sub", "neg", "mul"):
-            term(e)
+            raise Gap("fractional powers" if op == "div" else "wording")
         parts = [walk(x) for x in args]
         degree = sum if op == "mul" else max
         return [op, *(p for p, _ in parts)], degree(d for _, d in parts)
-    p, degree = walk(e)
-    return ask(["polynomial", 1, p, ["coefficient", "$each"]], each=list(powers or range(degree + 1)))
+    p, degree = walk(scope.spell(e, name))
+    if power is not None:
+        return named(scope, {"answer": [["polynomial", 1, p, ["coefficient", power]]]})
+    return named(scope, {"power": {"range": [0, degree]},
+                         "coefficient": [["polynomial", 1, p, ["coefficient", var("power")]]]}, question="all")
 
 
-def digits(value, base, length, signs):
-    """Digits of |value| in groups small enough to search."""
-    size = next(k for k in range(9, 0, -1) if base ** k <= 1024)
-    parts = []
-    for low in range(0, length, size):
-        names = [f"d{k}" for k in range(low, min(low + size, length))]
-        shown = [times(base ** (low + k), var(n)) for k, n in enumerate(names)]
-        left = ["sub", ["abs", value] if signs else value, ["add", *shown] if len(shown) > 1 else shown[0]]
-        test = ["lt", ["mod", left, base ** (low + len(names))], base ** low]
-        domains = {n: {"range": [0, base - 1]} for n in names}
-        if signs and not low:
-            domains["negative"] = [True, False]
-            test = ["and", test, ["eq", var("negative"), ["lt", value, 0]]]
-        parts.append({"domains": domains, "where": test, "ask": "unique"})
-    return parts
+def numbered(items, index):
+    """The item with this number in a list."""
+    if items.count(items[0]) == len(items):
+        return items[0]
+    *first, last = enumerate(items, 1)
+    e = last[1]
+    for i, x in reversed(first):
+        e = ["if", ["eq", index, i], x, e]
+    return e
 
 
-def ranked(items, ranks):
-    """The k-th smallest of n numbers is their k/n quantile."""
-    atoms = [["atom", 1, term(x)] for x in items]
-    return ask(["distribution", ["mixture", *atoms], ["quantile", ["div", "$each", len(items)]]], each=ranks)
+def listed_values(scope, items):
+    """Each item of a list with its value. `other` is one of the items too."""
+    items = [scope.value(x) for x in items]
+    count = {"range": [1, len(items)]}
+    return ({"item": count, "value": [numbered(items, var("item"))]},
+            {"other": count, "its": [numbered(items, var("other"))]})
+
+
+def ranked(scope, items, falling, rank=None):
+    """The rank of each item, or the item of one rank. Equal values share a rank."""
+    domains, others = listed_values(scope, items)
+    ahead = ["gt" if falling else "lt", var("its"), var("value")]
+    domains["rank"] = [["add", 1, ["count", others, ahead]]]
+    if rank is None:
+        return named(scope, domains, question="all")
+    return named(scope, domains, ["eq", var("rank"), rank])
+
+
+def digits(scope, value, base, length):
+    """The digits of |value|, the last one in place 0. There is no zero in front."""
+    unit = ["pow", base, var("place")]
+    return named(scope, {"value": [value], "place": {"range": [0, length - 1]},
+                         "digit": [["mod", ["floor", ["div", ["abs", var("value")], unit]], base]]},
+                 ["or", ["eq", var("place"), 0], ["le", unit, ["abs", var("value")]]], "all")
 
 
 # Questions
@@ -462,13 +471,11 @@ def rule(pattern):
     return keep
 
 
-def out(kind, *parts, **read):
-    return {"kind": kind, "parts": list(parts), **read}
+def out(kind, question, **read):
+    return {"kind": kind, "problem": question, **read}
 
 
 GAPS = {r"Factor .+": "factoring a polynomial",
-        r"(?:What are|List) the prime factors of .+": "prime factors",
-        r"Is .+ (?:prime|composite|a prime number|a composite number)": "primality",
         r"Simplify .+ assuming \w is positive": "fractional powers",
         r"Simplify .*sqrt.*": "square roots"}
 ASK = r"(?:What is|What are|Calculate|Give|Determine|Find|Evaluate|Work out|List|Simplify) "
@@ -477,27 +484,35 @@ EQUATION = r"(.+=.+)"
 
 @rule(rf"Solve {EQUATION} for (\w)")
 def solve(scope, equations, name):
-    scope.suppose(equations, quotient=False)
+    scope.suppose(equations)
     return roots(scope, name)
 
 
-@rule(rf"Solve {EQUATION}|What is \w in {EQUATION}|(?:Find|Determine) \w(?: such that|, given that| so that) {EQUATION}")
-def solution(scope, *equations):
-    scope.suppose(next(filter(None, equations)))
-    return roots(scope, next(iter(scope.roots), None))
+@rule(rf"What is (\w) in {EQUATION}|(?:Find|Determine) (\w)(?: such that|, given that| so that) {EQUATION}")
+def solution(scope, name, equations, found, conditions):
+    return solve(scope, equations or conditions, name or found)
+
+
+@rule(rf"Solve {EQUATION}")
+def only(scope, equations):
+    names = scope.suppose(equations)
+    if len(names) != 1:
+        raise Gap("wording")
+    return roots(scope, *names)
 
 
 def roots(scope, name):
     if name not in scope.roots:
-        return out("number", number(scope, scope.expand(var(name))))
-    row = scope.roots[name]
-    if row[0] == "diff":
-        if row[1] != 1:
-            raise Gap("derivative inside a question")
-        where = ["derivatives", ["values", *map(term, coefficients(row[3], row[2]))], ["stationary"]]
-    else:
-        where = ["polyroots", ["rational", ["values", *map(term, row)]]]
-    return out("roots", ask(where, "all"))
+        return out("number", family(scope, scope.system(name)))
+    row = ["values", *map(scope.argument, scope.roots[name])]
+    return out("roots", family(scope, ["polyroots", ["rational", row]], "all"), note="rational roots")
+
+
+def family(scope, e, question="unique"):
+    """All results of a family. Its arguments can use names."""
+    if free(e):
+        return named(scope, {"answer": {"from": e}}, question=question)
+    return ask(e, question)
 
 
 @rule(r"What (?:is next in|comes next:|is the next term in) (.+)|What is the (\w)'th term of (.+)")
@@ -507,8 +522,9 @@ def sequence(scope, shown, name, listed):
     n = len(terms)
     rows = [["equation", t, *((i + 1) ** k for k in range(n))] for i, t in enumerate(terms)]
     if name:
-        return out("polynomial", ask(["linsolve", n, ["equations", *rows], ["solution", "$each"]], each=list(range(n))),
-                   name=name, note="rule of a sequence")
+        solution = ["linsolve", n, ["equations", *rows], ["solution", var("power")]]
+        return out("polynomial", named(scope, {"power": {"range": [0, n - 1]}, "coefficient": [solution]}, question="all"),
+                   names=[name], note="rule of a sequence")
     rows = [[*row, 0] for row in rows] + [["equation", 0, *((n + 1) ** k for k in range(n)), -1]]
     return out("number", ask(["linsolve", n + 1, ["equations", *rows], ["solution", n]]), note="rule of a sequence")
 
@@ -517,42 +533,52 @@ def sequence(scope, shown, name, listed):
 def base_sum(scope, base, p, sign, q):
     base = int(base)
     value = ["add" if sign == "+" else "sub", spelled(p, base), spelled(q, base)]
-    return out("digits", *digits(value, base, max(len(p), len(q)) + 1, True), base=base)
+    return out("digits", digits(scope, value, base, max(len(p), len(q)) + 1))
 
 
 @rule(r"(?:What is |Convert )?(-?\w+) \(base (\d+)\) (?:to|in) base (\d+)")
 def base_change(scope, shown, base, target):
     base, target = int(base), int(target)
     length = next(k for k in range(1, 200) if target ** k >= base ** len(shown.lstrip("-")))
-    return out("digits", *digits(spelled(shown, base), target, length, shown[0] == "-"), base=target)
+    return out("digits", digits(scope, spelled(shown, base), target, length))
 
 
 def spelled(text, base):
     """A numeral in another base as its uncomputed sum."""
     sign, text = (-1, text[1:]) if text[0] == "-" else (1, text)
-    parts = [times(sign * int(c, base), base ** k) for k, c in enumerate(reversed(text)) if c != "0"]
-    return ["add", *parts] if len(parts) > 1 else parts[0] if parts else 0
+    parts = [times(sign * int(c, base), ["pow", base, k] if k else 1)
+             for k, c in enumerate(reversed(text)) if c != "0"]
+    return balanced("add", parts) if parts else 0
 
 
 @rule(r"What is (\d+) to the power of 1/(\d+), to the nearest integer"
       r"|What is the (\w+) root of (\d+) to the nearest integer")
 def root(scope, value, k, name, other):
-    """The least n whose next midpoint n + 1/2 exceeds the root."""
+    """The root lies within 1/2 of the integer."""
     value, k = int(value or other), int(k) if k else {"square": 2, "cube": 3}.get(name) or ORDINALS.index(name)
-    last = 2 ** -(-value.bit_length() // k)
-    power = ["mul", *[["add", ["mul", 2, var("n")], 1]] * k]
-    return out("number", {"domains": {"n": {"range": [1, last]}}, "where": ["gt", power, ["mul", 2 ** k, value]],
-                          "ask": "min", "cost": var("n")}, axis="n")
+    n, half = var("answer"), ["div", 1, 2]
+    near = [["le", ["pow", ["sub", n, half], k], value], ["le", value, ["pow", ["add", n, half], k]]]
+    return out("number", named(scope, {"answer": "integer"}, ["and", ["ge", n, 1], *near]))
 
 
 @rule(r"(?:What is|Find) the (\w+) derivative of (.+?)(?: wrt (\w))?|Differentiate (.+?)(?: with respect to (\w)| wrt (\w))?"
       r"|What is the derivative of (.+?)(?: wrt (\w))?")
 def derivative(scope, nth, a, x, b, y, z, c, w):
     _, order, name, body, at = scope.derivative(ORDINALS.index(nth) if nth else 1, a or b or c, x or y or z or w)
-    row = ["values", *map(term, coefficients(body, name))]
-    top = max(len(row) - 2 - order, 0)
-    orders = list(range(order, order + top + 1))
-    return out("derivative", ask(["derivatives", row, ["differentiate", "$each", 0]], each=orders), name=at[1])
+    others = sorted(free(body) - scope.unknowns(body) - {name})
+    found = collect(scope.spell(body, name, *others), [name, *others])
+    degree, terms = max(k for k, *_ in found), sorted({key[1:] for key in found})
+    # The other variables are constants. A term is a product of their powers.
+    row = [numbered([total(found.get((k, *term), [0])) for term in terms], var("term")) for k in range(degree + 1)]
+    slope = ["derivatives", ["values", *map(scope.argument, row)], ["differentiate", var("order"), 0]]
+    power, step = var("power"), var("step")
+    factorial = ["product", {"step": {"range": [1, power]}}, True, step]
+    domains = {"power": {"range": [0, max(degree - order, 0)]}, "order": [["add", power, order]],
+               "coefficient": [["div", slope, factorial]]}
+    if not others:
+        return out("polynomial", named(scope, domains, question="all"), names=[at[1]])
+    domains["term"] = {"range": [1, len(terms)]}
+    return out("polynomial", named(scope, domains, question="all"), names=[at[1], *others], terms=terms)
 
 
 RELATIONS = {
@@ -562,71 +588,56 @@ RELATIONS = {
     "equal to": "eq", "=": "eq", "equal": "eq", "the same value": "eq", "not equal to": "ne", "!=": "ne",
     "unequal": "ne", "nonequal": "ne", "non-equal": "ne", "different values": "ne"}
 WORDED = "|".join(sorted(map(re.escape, RELATIONS), key=len, reverse=True))
-OPPOSITE = {"lt": "ge", "ge": "lt", "le": "gt", "gt": "le", "eq": "ne", "ne": "eq"}
+
+
+def truth(scope, *condition):
+    """Whether a condition holds."""
+    return out("truth", named(scope, {"answer": [list(condition)]}))
 
 
 @rule(rf"(?:Is|Does) (.+?) ({WORDED}) (.+)|(?:Are|Do) (.+) and (.+?)(?: have)? ({WORDED})")
 def pair(scope, a, phrase, b, c, d, phrase2):
-    a, b, relation = scope.read(a or c), scope.read(b or d), RELATIONS[phrase or phrase2]
-    if scope.unknowns(a, b)[0]:
-        return out("relation", number(scope, ["sub", a, b]), relation=relation)
-    a, b = term(a), term(b)
-    return out("truth", ask(["values", ["when", [relation, a, b], 1], ["when", [OPPOSITE[relation], a, b], 0]]))
+    a, b = scope.value(scope.read(a or c)), scope.value(scope.read(b or d))
+    return truth(scope, RELATIONS[phrase or phrase2], a, b)
 
 
 @rule(r"Which is (bigger|greater|smaller): (.+) or (.+)")
-def which(scope, word, a, b):
-    texts, relation = [a, b], "lt" if word == "smaller" else "gt"
-    a, b = scope.read(a), scope.read(b)
-    if scope.unknowns(a, b)[0]:
-        return out("either", number(scope, ["sub", a, b]), relation=relation, items=texts)
-    a, b = term(a), term(b)
-    return out("choice", ask(["values", ["when", [relation, a, b], 1], ["when", [relation, b, a], 2]]), items=texts)
+def which(scope, word, *texts):
+    a, b = (scope.value(scope.read(x)) for x in texts)
+    relation = "lt" if word == "smaller" else "gt"
+    first, second = [["when", [relation, a, b], 1], ["when", [relation, b, a], 2]]
+    return out("item", named(scope, {"item": [first, second]}), items=texts)
 
 
 LISTED = r"(?: in (.+)|\?  \(a\) (.+))"
 
 
 def listed(scope, shown, lettered):
+    """The items of a list and the text that stands for each in an answer."""
     texts = shown.split(", ") if shown else re.split(r"  \(\w\) ", lettered)
-    return texts, [scope.read(x) for x in texts], bool(lettered)
-
-
-def values(scope, texts, items):
-    """What the names in a list stand for."""
-    names = [i for i, x in enumerate(texts) if re.search(r"[a-z]", x)]
-    return names, [number(scope, items[i]) for i in names]
+    return [scope.read(x) for x in texts], list("abcdefghijklmnop"[:len(texts)]) if lettered else texts
 
 
 @rule(rf"(?:What|Which) is the (?:(\w+) )?(biggest|smallest) value{LISTED}")
 def kth(scope, nth, end, shown, lettered):
-    texts, items, letters = listed(scope, shown, lettered)
-    k = ORDINALS.index(nth) if nth else 1
-    names, shown = values(scope, texts, items)
-    part = ranked(items, [k if end == "smallest" else len(items) + 1 - k])
-    return out("ranked", part, *shown, items=texts, letters=letters, named=names)
+    items, texts = listed(scope, shown, lettered)
+    return out("item", ranked(scope, items, end == "biggest", ORDINALS.index(nth) if nth else 1), items=texts)
 
 
 @rule(r"(?:Sort|Put(?! together)) (.+?)(?: in (ascending|increasing|descending|decreasing) order)?")
 def sort(scope, shown, direction):
-    texts = shown.split(", ")
-    items = [scope.read(x) for x in texts]
-    names, shown = values(scope, texts, items)
-    ranks = list(range(1, len(items) + 1))
-    if direction in ("descending", "decreasing"):
-        ranks.reverse()
-    return out("sorted", ranked(items, ranks), *shown, items=texts, named=names)
+    items, texts = listed(scope, shown, None)
+    return out("sorted", ranked(scope, items, direction in ("descending", "decreasing")), items=texts)
 
 
 @rule(rf"(?:What|Which) is the (?:closest|nearest) to (.+?){LISTED}")
 def closest(scope, goal, shown, lettered):
-    """Ask of each number whether none is closer."""
-    texts, items, letters = listed(scope, shown, lettered)
-    goal = scope.read(goal)
-    gaps = [["abs", term(["sub", x, goal])] for x in items]
-    least = balanced("min", gaps)
-    return out("flagged", ask(["values", ["when", ["le", "$each", least], 1]], "count", each=gaps),
-               items=texts, letters=letters)
+    """The item whose distance is the least."""
+    items, texts = listed(scope, shown, lettered)
+    domains, others = listed_values(scope, items)
+    goal = scope.argument(scope.read(goal))
+    least = ["min", others, True, ["abs", ["sub", var("its"), goal]]]
+    return out("item", named(scope, domains, ["eq", ["abs", ["sub", var("value"), goal]], least]), items=texts)
 
 
 UNITS = {
@@ -663,20 +674,18 @@ def minutes(hour, minute, half):
 @rule(rf"What is (\d+) minutes (before|after) {CLOCK}")
 def clock(scope, duration, way, *shown):
     then = ["add" if way == "after" else "sub", minutes(*shown), int(duration)]
-    return out("clock", day(then), axis="t")
+    time = var("time")
+    return out("clock", named(scope, {
+        "time": [["mod", then, 1440]], "minute": [["mod", time, 60]],
+        "hour": [["add", ["mod", ["sub", ["floor", ["div", time, 60]], 1], 12], 1]],
+        "half": [["if", ["lt", time, 720], "AM", "PM"]]}))
 
 
 @rule(rf"How many minutes are there between {CLOCK} and {CLOCK}")
 def between(scope, *shown):
     """Up to the next time the clock shows the second time."""
     start, end = minutes(*shown[:3]), minutes(*shown[3:])
-    return out("number", day(["sub", end, start]), axis="t", note="midnight between two times")
-
-
-def day(then):
-    t = var("t")
-    return {"integers": ["t", "days"], "where": ["and", ["ge", t, 0], ["lt", t, 1440],
-            ["eq", then, ["add", ["mul", 1440, var("days")], t]]], "ask": "unique"}
+    return out("number", named(scope, {"answer": [["mod", ["sub", end, start], 1440]]}), note="midnight between two times")
 
 
 PLACES = ["units", "tens", "hundreds"] + [a + b for b in (
@@ -685,68 +694,83 @@ PLACES = ["units", "tens", "hundreds"] + [a + b for b in (
 
 @rule(r"What is the ([a-z ]+) digit of (.+)")
 def place(scope, name, value):
-    """The digit asked for is the last one of the number left of it."""
-    unit = 10 ** PLACES.index(name)
-
-    def build(v, scale):
-        left = ["mul", times(scale, unit), var("left")]
-        return ["left"], [["ge", var("left"), 0], ["le", left, v], ["gt", ["add", left, times(scale, unit)], v]], {}
-    return out("last digit", integers(scope, [scope.read(value)], build), axis="left")
+    shown = ["floor", ["div", ["abs", scope.value(scope.read(value))], ["pow", 10, PLACES.index(name)]]]
+    return out("number", named(scope, {"answer": [["mod", shown, 10]]}))
 
 
 @rule(r"(?:Round|What is) (.+?) (?:rounded )?to (?:the nearest (.+)|(\S+) (?:decimal places?|dps?))")
 def rounding(scope, value, unit, places):
-    """The nearest multiple. A tie has two."""
-    unit = (1 if unit == "integer" else words(unit)) if unit else ["div", 1, 10 ** words(places)]
-
-    def build(v, u, scale):
-        step = ["mul", ["mul", 2, u], var("n")]
-        return ["n"], [["le", step, ["add", ["mul", 2, v], u]], ["ge", step, ["sub", ["mul", 2, v], u]]], {}
-    return out("number", integers(scope, [scope.read(value), unit], build), axis="n", unit=unit)
+    """A multiple of the unit within half a unit. A tie has two."""
+    unit = (1 if unit == "integer" else words(unit)) if unit else ["div", 1, ["pow", 10, words(places)]]
+    half, ratio = ["div", 1, 2], var("ratio")
+    return out("number", named(scope, {
+        "ratio": [["div", scope.value(scope.read(value)), unit]],
+        "multiple": {"range": [["sub", ratio, half], ["add", ratio, half]]},
+        "answer": [["mul", unit, var("multiple")]]}))
 
 
 @rule(r"Is (.+) a factor of (.+)|Does (.+) divide (.+)|Is (.+) a multiple of (.+)|Is (.+) (even)")
 def divides(scope, f, v, g, w, x, h, y, even):
-    f, v = scope.read(f or g or h or "2"), scope.read(v or w or x or y)
-    if scope.unknowns(v)[0]:
-        return out("no rest", remainder(scope, v, f), axis="rest")
-    return out("truth", ask(["divisors", ["divides", term(f), term(v)]]))
+    f, v = (scope.value(scope.read(e)) for e in (f or g or h or "2", v or w or x or y))
+    return truth(scope, "eq", ["mod", v, f], 0)
 
 
 @rule(r"(?:What is|Calculate) the remainder when (.+) is divided by (.+)")
-def rest(scope, p, y):
-    return out("number", remainder(scope, scope.read(p), scope.read(y)), axis="rest")
+def rest(scope, *shown):
+    return out("number", named(scope, {"answer": [["mod", *(scope.value(scope.read(x)) for x in shown)]]}))
 
 
 @rule(r"(?:What is|Calculate) the \w+ common (divisor|factor|multiple) of (.+) and (.+)")
-def common(scope, word, a, b):
-    query = ["lcm" if word == "multiple" else "gcd", term(scope.read(a)), term(scope.read(b))]
-    return out("number", ask(["divisors", query]))
+def common(scope, word, *shown):
+    return out("number", family(scope, ["divisors", ["lcm" if word == "multiple" else "gcd",
+                                                     *(scope.argument(scope.read(x)) for x in shown)]]))
 
 
 @rule(r"(?:What is|Calculate|Find) the common denominator of (.+) and (.+)")
 def denominator(scope, *shown):
-    """A common multiple of the denominators. If a value has yet to be
-    computed, the least m that makes both products m a and m b integers."""
+    """The least common multiple of the denominators. If a value has yet to be
+    computed, the least positive number that makes both values integers."""
     note = "least common denominator"
     if all(re.fullmatch(r"-?\d+/\d+", x) for x in shown):
         return out("number", ask(["divisors", ["lcm", *(int(x.split("/")[1]) for x in shown)]]), note=note)
-    tests, names = [["ge", var("m"), 1]], ["m", "a", "b"]
-    for name, text in zip("ab", shown):
-        n, d = map(plain, clear(scope.read(text)))
-        tests.append(["eq", ["mul", n, var("m")], ["mul", d, var(name)]])
-    return out("number", {"integers": names, "where": ["and", *tests], "ask": "min", "cost": var("m")},
-               axis="m", note=note)
+    n = var("answer")
+    products = [["mul", n, scope.helper(scope.value(scope.read(x)))] for x in shown]
+    question = named(scope, {"answer": "integer"}, ["and", ["ge", n, 1], *(["eq", e, ["floor", e]] for e in products)])
+    return out("number", {**question, "ask": "min", "cost": n}, note=note)
+
+
+PRIME = r"(prime|composite|a prime number|a composite number)"
+
+
+def prime(n, name="factor"):
+    """No number between 1 and n divides it."""
+    return ["and", ["gt", n, 1], ["not", divisor(n, name)]]
+
+
+def divisor(n, name="factor"):
+    return ["exists", {name: {"range": [2, ["sub", n, 1]]}}, ["eq", ["mod", n, var(name)], 0]]
+
+
+@rule(rf"Is (.+) {PRIME}")
+def primality(scope, value, word):
+    n = scope.argument(scope.read(value))
+    return truth(scope, *(prime(n) if "prime" in word else divisor(n)))
+
+
+@rule(r"(?:What are|List) the prime factors of (.+)")
+def factors(scope, value):
+    n, p = scope.argument(scope.read(value)), var("answer")
+    return out("factors", named(scope, {"answer": {"range": [2, n]}}, ["and", ["eq", ["mod", n, p], 0], prime(p)], "all"))
 
 
 @rule(r"(?:Express|Rearrange) (.+) (?:in the form|to the form|as|to|in) (\S.*) and give (\w)")
-def named(scope, shown, form, name):
+def one_coefficient(scope, shown, form, name):
     e = scope.read(shown)
-    (v,) = free(e)
+    (v,) = free(e) - scope.unknowns(e)
     place = [k for (k,), c in collect(expression(form), [v]).items() if c == [var(name)]]
     if len(place) != 1:
         raise Gap("wording")
-    return out("number", polynomial(e, v, *place))
+    return out("number", polynomial(scope, e, v, *place))
 
 
 BAG = r"(\w+) letters picked without replacement from (\{.+\}|\w+)"
@@ -769,8 +793,8 @@ def draw(scope, count, bag, word, hand, word2, hand2, count2, bag2):
     wanted = [["exactly", ["intersection", var("hand"), ["set", "bag", *(x for x in letters if x[0] == c)]], int(n)]
               for n, c in re.findall(r"(\d+) (\w)", hand)]
     every = ["exactly", var("hand"), count]
-    return out("ratio", {**hands, "where": ["and", every, *wanted], "ask": "count"},
-               {**hands, "where": every, "ask": "count"})
+    counts = [["answer", {**hands, "where": where, "ask": "count"}] for where in (["and", every, *wanted], every)]
+    return out("number", named(scope, {"answer": [["div", *counts]]}))
 
 
 PHRASES = [(r"(?:Add together|Put together|Add|Sum|{ask}the (?:sum|total) of|Total of) (.+) and (.+)", "add"),
@@ -788,18 +812,18 @@ def value(scope):
         if m := re.fullmatch(pattern.replace("{ask}", f"(?:{ASK})?"), text):
             a, b = scope.read(m[1]), scope.read(m[2])
             if op == "gap":
-                return out("number", ask(["values", ["abs", term(["sub", a, b])]]))
+                return out("number", named(scope, {"answer": [["abs", ["sub", scope.value(a), scope.value(b)]]]}))
             return out("number", number(scope, ["sub", b, a] if op == "bus" else [op, a, b]))
     e = scope.read(re.sub(rf"^(?:{ASK})?(?:the value of )?|^Expand |^Collect the terms in ", "", text))
-    names = free(e) - set(scope.unknowns(e)[0]) if scope.systems else free(e)
+    names = free(e) - scope.unknowns(e)
     if len(names) > 1:
         raise Gap("wording")
-    if names and head(e) != "diff":
-        (name,) = names
-        return out("polynomial", polynomial(e, name), name=name)
-    if names or head(e) == "var" and e[1] in scope.roots:
-        raise Gap("derivative inside a question")
-    return out("number", number(scope, e))
+    if not names:
+        return out("number", number(scope, e))
+    (name,) = names
+    if name in scope.roots:
+        raise Gap("one of several roots")
+    return out("polynomial", polynomial(scope, e, name), names=[name])
 
 
 def translate(text):

@@ -26,7 +26,7 @@ pub(super) enum Stop {
     Open(String),
     Fail(anyhow::Error),
 }
-type Settled<T> = std::result::Result<T, Stop>;
+pub(super) type Settled<T> = std::result::Result<T, Stop>;
 
 impl From<anyhow::Error> for Stop {
     fn from(e: anyhow::Error) -> Self {
@@ -48,6 +48,8 @@ impl From<Stop> for anyhow::Error {
 pub(super) struct Clause<'a> {
     places: Places,
     test: Test<'a>,
+    /// Whether it needs the answer to a question of the dictionary.
+    asks: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -64,6 +66,7 @@ impl<'a> Clause<'a> {
         Self {
             places: e.places(),
             test: Test::Other(e),
+            asks: e.asks(),
         }
     }
 
@@ -71,6 +74,7 @@ impl<'a> Clause<'a> {
         Self {
             places: cost.iter().fold(0, |out, e| out | e.places()),
             test: Test::Better(cost, least, than),
+            asks: cost.iter().any(Expr::asks),
         }
     }
 }
@@ -124,7 +128,8 @@ struct Rest<'a> {
 /// part are not settled. The search ends if the result is `true`.
 type Visit<'a> = dyn FnMut(&Search, &mut Row, Option<String>) -> Settled<bool> + 'a;
 
-pub(super) struct Search {
+pub(super) struct Search<'a> {
+    given: &'a given::Given,
     work: Meter,
     results: RefCell<HashMap<String, Settled<Vec<Atom>>>>,
 }
@@ -133,6 +138,24 @@ pub(super) struct Search {
 pub(super) fn weight(family: &V) -> usize {
     let cost = fragments::find(family).map_or(1, |f| (f.cost)(family));
     FAMILY.saturating_mul(cost)
+}
+
+/// The start of a long expression, for a message.
+fn brief(v: &V) -> String {
+    let text = spaced(v);
+    match text.char_indices().nth(200) {
+        Some((end, _)) => format!("{} …", &text[..end]),
+        None => text,
+    }
+}
+
+/// A family with 1 for every name.
+fn ones(v: &V) -> V {
+    match v {
+        V::Array(xs) if xs.first().is_some_and(|x| x == "var") => j!(1),
+        V::Array(xs) => V::Array(xs.iter().map(ones).collect()),
+        _ => v.clone(),
+    }
 }
 
 /// The defined results of a family, each of them once.
@@ -156,6 +179,34 @@ pub(super) fn once(xs: Vec<Atom>) -> Vec<Atom> {
 
 pub(super) fn integers(lo: Z, hi: Z) -> impl Iterator<Item = Z> {
     std::iter::successors(Some(lo), |x| Some(x + 1)).take_while(move |x| *x <= hi)
+}
+
+/// The values that a name can have. Lean writes down only the part of a range
+/// that it looks at.
+enum List {
+    All(Vec<Atom>),
+    Range(Z, Z),
+}
+
+impl List {
+    fn each<'a>(self, search: &'a Search) -> Box<dyn Iterator<Item = Settled<Atom>> + 'a> {
+        match self {
+            List::All(xs) => Box::new(xs.into_iter().map(Ok)),
+            // One step for the number and one for the name.
+            List::Range(lo, hi) => Box::new(integers(lo, hi).map(|x| {
+                search.spend(2)?;
+                Ok(Atom::integer(x))
+            })),
+        }
+    }
+
+    fn has(&self, v: &Atom) -> bool {
+        match (self, v) {
+            (List::All(xs), v) => xs.contains(v),
+            (List::Range(lo, hi), Atom::Number(n)) => n.whole() && *lo <= n.0 && n.0 <= *hi,
+            _ => false,
+        }
+    }
 }
 
 fn apply(tag: &str, xs: &[Atom]) -> Result<Option<Atom>> {
@@ -230,9 +281,10 @@ fn apply(tag: &str, xs: &[Atom]) -> Result<Option<Atom>> {
     Ok(q.map(N))
 }
 
-impl Search {
-    pub fn new(work: usize) -> Self {
+impl<'a> Search<'a> {
+    pub fn new(given: &'a given::Given, work: usize) -> Self {
         Self {
+            given,
             work: Meter::new(work),
             results: RefCell::default(),
         }
@@ -258,12 +310,7 @@ impl Search {
     /// The results of a family. If it cannot read its arguments in this row,
     /// nothing is settled here.
     fn call(&self, c: &Call, row: &Row) -> Settled<Vec<Atom>> {
-        let values = c
-            .names
-            .iter()
-            .map(|(n, i)| Some((n.clone(), row[*i].clone()?)));
-        let values: Option<Vec<_>> = values.collect();
-        let values = values.context("a name has no value")?;
+        let values = c.values(row)?;
         let family = c.fill(&values);
         self.spend(weight(&family))?;
         let key = family.to_string();
@@ -273,7 +320,7 @@ impl Search {
                 xs => Ok(xs.as_ref().map_or(vec![], Vec::clone)),
             };
         }
-        let place = || format!("in {}", spaced(&family));
+        let place = || format!("in {}", brief(&family));
         let found = match fractions::readable(&family) {
             Err(e) => Err(Stop::Open(format!("{}: {e:#}", place()))),
             Ok(()) => Ok(results(&family).with_context(place)?),
@@ -287,6 +334,17 @@ impl Search {
         };
         self.results.borrow_mut().insert(key, found);
         out
+    }
+
+    /// The answer to a question of the dictionary. Without a certificate,
+    /// nothing is settled here.
+    fn answer(&self, c: &Call, row: &Row) -> Settled<Option<Atom>> {
+        self.spend(FAMILY)?;
+        let values = c.values(row)?;
+        if c.sample.get().is_none() && c.readable(&values) {
+            _ = c.sample.set(values.clone());
+        }
+        self.given.answer(&c.family[1], &values)
     }
 
     pub fn eval(&self, e: &Expr, row: &mut Row) -> Settled<Option<Atom>> {
@@ -303,6 +361,7 @@ impl Search {
                 [x] => Some(x.clone()),
                 _ => None,
             },
+            Expr::Answer(call) => self.answer(call, row)?,
             Expr::Ask(tag, plan, body) => self.ask(tag, plan, body.as_deref(), row)?,
             Expr::Apply(tag, xs) => match (tag.as_str(), xs.as_slice()) {
                 // The other part does not have to be settled.
@@ -488,7 +547,7 @@ impl Search {
     }
 
     /// The values of a name, in the order of `General.pool`.
-    fn values(&self, values: &Values, row: &mut Row) -> Settled<Vec<Atom>> {
+    fn values(&self, values: &Values, row: &mut Row) -> Settled<List> {
         let xs = match values {
             Values::List(es) => {
                 let mut xs = vec![];
@@ -500,27 +559,33 @@ impl Search {
             Values::Range(a, b) => {
                 let (a, b) = (self.eval(a, row)?, self.eval(b, row)?);
                 let (Some(Atom::Number(a)), Some(Atom::Number(b))) = (a, b) else {
-                    return Ok(vec![]);
+                    return Ok(List::All(vec![]));
                 };
-                let (lo, hi) = (a.ceil(), b.floor());
-                let n = (&hi - &lo + Z::one()).max(Z::zero());
-                // Refuse a long range before it is written down.
-                self.spend(n.to_usize().unwrap_or(usize::MAX))?;
-                integers(lo, hi).map(Atom::integer).collect()
+                return Ok(List::Range(a.ceil(), b.floor()));
             }
             Values::From(call) => self.call(call, row)?,
             Values::Integers | Values::Rationals => vec![],
         };
         self.spend(xs.len())?;
-        Ok(xs)
+        Ok(List::All(xs))
     }
 
-    /// Whether all conditions are true. One that is false settles it.
+    /// Whether all conditions are true. One that is false settles it. So those
+    /// that need another answer come last, and no answer is found in vain.
     fn judge(&self, clauses: &[Clause], row: &mut Row) -> Settled<bool> {
         let mut out = Ok(true);
-        for clause in clauses {
+        let clauses = || clauses.iter().enumerate();
+        let asking = || clauses().filter(|(_, c)| c.asks);
+        for (i, clause) in clauses().filter(|(_, c)| !c.asks).chain(asking()) {
             match self.holds(clause, row) {
                 Ok(true) => (),
+                Ok(false) => {
+                    if !clause.asks {
+                        // Lean keeps the order and looks for these answers.
+                        self.spend(FAMILY * asking().filter(|(k, _)| *k < i).count())?;
+                    }
+                    return Ok(false);
+                }
                 Err(Stop::Open(why)) => out = out.and(Err(Stop::Open(why))),
                 end => return end,
             }
@@ -542,6 +607,7 @@ impl Search {
         let parts = plan.parts.iter().map(|p| Clause {
             places: p.places,
             test: Test::True(&p.test),
+            asks: p.asks,
         });
         let all: Vec<_> = parts.chain(more.iter().copied()).collect();
         let mut region = Region::default();
@@ -603,7 +669,7 @@ impl Search {
                 Limit::Never => return Ok(false),
                 Limit::Among(place, values, region) => {
                     self.spend(values.len())?;
-                    (place, values, region)
+                    (place, List::All(values), region)
                 }
                 Limit::Open(region) => {
                     let endless = items.iter().filter(|i| !i.values.listed());
@@ -615,7 +681,8 @@ impl Search {
                     missing = Some(why);
                     let place = endless[0].place;
                     let whole = matches!(endless[0].values, Values::Integers);
-                    (place, trial.list(whole, &region.find(place)), region)
+                    let values = trial.list(whole, &region.find(place));
+                    (place, List::All(values), region)
                 }
             }
         };
@@ -632,12 +699,12 @@ impl Search {
             clauses,
             region: Region(intervals.collect()),
         };
-        for v in values {
+        for v in values.each(self) {
             if missing.is_some() {
                 // A candidate can take no work of its own.
                 self.spend(1)?;
             }
-            row[place] = Some(v);
+            row[place] = Some(v?);
             let end = self.after(scan, &now, &rest, row, visit)?;
             row[place] = None;
             if end {
@@ -855,8 +922,8 @@ fn collect_integers(v: &V, out: &mut Set<Z>) {
 
 impl Question {
     /// A search in which the families without names are calculated already.
-    fn search(&self, work: usize) -> Search {
-        Search::new(work.saturating_sub(self.fixed))
+    fn search(&self, work: usize) -> Search<'_> {
+        Search::new(&self.given, work.saturating_sub(self.fixed))
     }
 
     fn object(&self, row: &Row) -> V {
@@ -913,8 +980,8 @@ impl Question {
     }
 
     /// All solutions that meet the other conditions, too.
-    pub(super) fn all(&self, more: &[Clause]) -> Result<Vec<Row>> {
-        let search = self.search(WORK);
+    pub(super) fn all(&self, more: &[Clause], work: usize) -> Result<Vec<Row>> {
+        let search = self.search(work);
         let mut rows = vec![];
         let open = self.visit(&search, more, None, true, &mut |_, row| {
             rows.push(row.clone());
@@ -923,7 +990,7 @@ impl Question {
         if let Some(why) = open {
             bail!(why);
         }
-        self.work.set(WORK - search.work.left());
+        self.work.set(work - search.work.left());
         Ok(rows)
     }
 
@@ -931,6 +998,7 @@ impl Question {
     /// more if these are less than `most`.
     fn some(&self, p: &V, more: &[Clause], most: usize) -> Result<Vec<Row>> {
         let mut error = None;
+        let known = self.given.mark();
         for size in [0, 2, 8, 32, 128, 512, 2048] {
             let trial = (size > 0).then(|| Trial::new(p, size));
             let left = self.trials.get();
@@ -947,15 +1015,17 @@ impl Question {
             if rows.len() == most {
                 // Lean tests only these rows.
                 self.work.set(self.fixed);
+                self.given.back(known);
                 return Ok(rows);
             }
+            if size == 0 && matches!(open, Ok(None)) {
+                self.work.set(work - search.work.left());
+                return Ok(rows);
+            }
+            self.given.back(known);
             let why = match open {
-                Ok(None) if size == 0 => {
-                    self.work.set(work - search.work.left());
-                    return Ok(rows);
-                }
-                Ok(Some(why)) => anyhow::anyhow!(why),
                 Ok(None) => continue,
+                Ok(Some(why)) => anyhow::anyhow!(why),
                 Err(e) => e,
             };
             error.get_or_insert(why);
@@ -972,6 +1042,7 @@ impl Question {
             let value = self.search(WORK).cost(cost, &mut row.clone())?;
             value.context("a solution without a cost")
         };
+        let known = self.given.mark();
         let mut error = None;
         let mut best: Option<Row> = None;
         // The best of all solutions, or of those with a small cost.
@@ -979,8 +1050,9 @@ impl Question {
             let bound: Z = Z::one() << (k - 1).max(0);
             let bound = [Fraction::integer(if least { bound } else { -bound })];
             let small = [Clause::better(cost, least, &bound)];
-            let more: &[Clause] = if k == 0 { &[] } else { &small };
-            match self.all(more) {
+            // Lean repeats neither, except if there are no solutions at all.
+            let (more, work): (&[Clause], _) = if k == 0 { (&[], WORK) } else { (&small, TRIAL) };
+            match self.all(more, work) {
                 Ok(rows) if rows.is_empty() && k == 0 => return Ok(None),
                 Ok(rows) => {
                     for row in rows {
@@ -1004,6 +1076,7 @@ impl Question {
             }
         }
         // Without limits, begin with any solution and look for better ones.
+        self.given.back(known);
         let mut row = match best {
             Some(row) => row,
             None => match self.some(p, &[], 1) {
@@ -1015,6 +1088,8 @@ impl Question {
         const STEPS: usize = 64;
         for _ in 0..STEPS {
             let than = price(&row)?;
+            // Lean needs only the last search.
+            self.given.back(known);
             match self
                 .some(p, &[Clause::better(cost, least, &than)], 1)?
                 .pop()
@@ -1054,7 +1129,7 @@ impl Question {
                 (first, other, vec![])
             }
             _ => {
-                let rows = self.all(&[])?;
+                let rows = self.all(&[], WORK)?;
                 (object(rows.first()), object(rows.get(1)), rows)
             }
         };
@@ -1078,8 +1153,11 @@ pub(crate) fn propose(p: &V, q: &Question) -> Result<V> {
     let mut best: Option<Vec<Fraction>> = None;
     let mut count = 0;
     let mut all = vec![];
+    let known = q.given.mark();
     let search = q.search(WORK);
-    let open = q.visit(&search, &[], None, true, &mut |search, row| {
+    // A counterexample settles a claim, whatever stays open elsewhere.
+    let claimed = matches!(q.goal, Goal::Prove(_));
+    let open = q.visit(&search, &[], None, !claimed, &mut |search, row| {
         count += 1;
         if first.is_none() {
             first = Some(q.object(row));
@@ -1119,28 +1197,46 @@ pub(crate) fn propose(p: &V, q: &Question) -> Result<V> {
             _ => false,
         })
     })?;
-    if let Some(why) = open {
+    if claimed && other.is_some() {
+        // Lean tests only the counterexample. Everything is settled there.
+        q.given.back(known);
+        if open.is_some() {
+            first.clone_from(&other);
+        }
+    } else if let Some(why) = open {
         bail!(why);
     }
     q.work.set(WORK - search.work.left());
     generate::issue(p, ask, first, other, count, all)
 }
 
-/// A row for each family with names in its arguments. It shows that the family
-/// can read them. If no easy values do, the search finds some.
+/// A row for each family with names in its arguments and for each question of the
+/// dictionary. It shows that they can be read. If no easy values do, the search
+/// finds some.
 pub(super) fn samples(p: &V, q: &Question) -> Result<Vec<String>> {
     if q.open.iter().any(|(_, sample)| sample.get().is_none()) {
         let trial = Trial::new(p, 8);
+        let known = q.given.mark();
         _ = q.visit(&q.search(WORK), &[], Some(&trial), false, &mut |_, _| {
             Ok(false)
         });
+        q.given.back(known);
     }
     let mut out = Set::new();
     for (family, sample) in &q.open {
         let row = sample.get().with_context(|| {
+            if let Some(q) = given::asked(family) {
+                return format!(
+                    "no values of the names that were tried make {} a question with an answer. With 1 for each \"$n\": {}",
+                    spaced(q),
+                    given::flaw(q)
+                );
+            }
+            let why = results(&ones(family)).err();
             format!(
-                "{} cannot read its arguments. A family takes numbers and names. Give a calculated number a name first, such as \"m\": [[\"mod\", [\"var\", \"n\"], 5]]",
-                spaced(family)
+                "{} cannot read its arguments{}. A family takes numbers and names. Give a calculated number a name first, such as \"m\": [[\"mod\", [\"var\", \"n\"], 5]]",
+                brief(family),
+                why.map_or(String::new(), |e| format!(": {e:#}"))
             )
         })?;
         out.insert(proof::cells(row));
@@ -1148,13 +1244,43 @@ pub(super) fn samples(p: &V, q: &Question) -> Result<Vec<String>> {
     Ok(out.into_iter().collect())
 }
 
+/// Search once more for what the certificate says, so that all the answers that
+/// Lean needs are known.
+pub(super) fn explore(p: &V, q: &Question, b: &V) -> Result<()> {
+    let names: Vec<_> = q.names.keys().map(String::as_str).collect();
+    let row = |x: &V| -> Result<()> {
+        if fields(x, &names).is_ok() {
+            sight(q, x)?;
+        }
+        Ok(())
+    };
+    // A submission can say more than a search finds.
+    _ = support(p, q);
+    _ = propose(p, q);
+    let witness = row(&b["coverage"]["witness"]);
+    if !matches!(q.goal, Goal::Prove(_)) {
+        // A claim can stay open there.
+        witness?;
+    }
+    row(&b["answer"])?;
+    row(&b["counterexample"])?;
+    for rule in ["coherence", "validity", "refutation"] {
+        for x in b[rule].as_array().into_iter().flatten() {
+            row(x)?;
+        }
+    }
+    Ok(())
+}
+
 /// The first solutions of a question, or its first rows without the rule.
-pub(super) fn rows(p: &V, rule: bool) -> Result<Vec<V>> {
+pub(super) fn rows(p: &V, q: &Question, rule: bool) -> Result<Vec<V>> {
     let mut all = j!({"domains":p["domains"],"where":true,"ask":"all"});
     if rule {
         all["where"] = p["where"].clone();
     }
-    let q = Question::new(&all)?;
+    let mut free = Question::new(&all)?;
+    free.given = q.given.share();
+    let q = free;
     let mut out = vec![];
     for size in [8, 128] {
         out.clear();
@@ -1173,24 +1299,17 @@ pub(super) fn rows(p: &V, rule: bool) -> Result<Vec<V>> {
 
 /// Put the rows of an answer into the order of the search. Lean compares two
 /// lists. A wrong answer stays as it is.
-pub(super) fn arrange<'a>(q: &Question, xs: &'a [V]) -> Result<Vec<&'a V>> {
+pub(super) fn arrange(q: &Question, mut xs: Vec<V>) -> Result<Vec<V>> {
     let mut place = HashMap::new();
-    let search = q.search(WORK);
-    q.visit(&search, &[], None, true, &mut |_, row| {
+    q.visit(&q.search(WORK), &[], None, true, &mut |_, row| {
         place.insert(q.object(row).to_string(), place.len());
         Ok(false)
     })?;
-    let mut order: Vec<_> = xs.iter().collect();
-    let names: Vec<_> = q.names.keys().collect();
-    let key = |x: &V| {
-        // The names of a submitted row can stand in any order.
-        let row = names.iter().map(|n| ((*n).clone(), x[*n].clone()));
-        place.get(&V::Object(row.collect()).to_string()).copied()
-    };
+    let key = |x: &V| place.get(&x.to_string()).copied();
     if xs.iter().all(|x| key(x).is_some()) {
-        order.sort_by_key(|x| key(x));
+        xs.sort_by_key(key);
     }
-    Ok(order)
+    Ok(xs)
 }
 
 /// What a question says about one row, like `General.Sight`.
@@ -1216,7 +1335,7 @@ pub(super) fn sight(q: &Question, x: &V) -> Result<Sight> {
                 (Values::Integers, Atom::Number(n)) => n.whole(),
                 (Values::Rationals, Atom::Number(_)) => true,
                 (Values::Integers | Values::Rationals, _) => false,
-                (values, _) => search.values(values, &mut row)?.contains(&v),
+                (values, v) => search.values(values, &mut row)?.has(v),
             };
     }
     let mut rule = search.truth(&q.rule, &mut row)?;
