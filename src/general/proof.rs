@@ -4,11 +4,20 @@ use super::*;
 use verify::{Judgment, Proofs};
 
 pub(super) fn atom(v: &Atom) -> String {
+    let tuple = |parts: &[Atom]| {
+        let parts: Vec<_> = parts.iter().map(atom).collect();
+        format!("[{}]", parts.join(", "))
+    };
     match v {
         Atom::Number(Fraction(n, d)) if d.is_one() => format!(".int ({n})"),
         Atom::Number(Fraction(n, d)) => format!(".ratio (mkRat ({n}) {d})"),
         Atom::Truth(b) => format!(".bit {b}"),
         Atom::Label(s) => format!(".word w!{}", reference::literal(s)),
+        Atom::Tuple(parts) => format!(".tuple {}", tuple(parts)),
+        Atom::Set(members) => {
+            let members: Vec<_> = members.iter().map(|m| tuple(m)).collect();
+            format!(".set [{}]", members.join(", "))
+        }
     }
 }
 

@@ -319,8 +319,8 @@ end
 
 def cyclic (n k : Nat) [NeZero n] : Action (Fin n) (Word n k) where
   moves := List.finRange n
-  distinct := List.nodup_finRange n
-  full := List.mem_finRange
+  distinct := once_below n
+  full := every_below
   unit := 0
   act := rotation
   identity w := by funext i; simp [rotation]
@@ -333,11 +333,18 @@ def cyclic (n k : Nat) [NeZero n] : Action (Fin n) (Word n k) where
 def dihedral (n k : Nat) [NeZero n] : Action (Bool × Fin n) (Word n k) where
   moves := ((List.finRange n).map (Prod.mk false)) ++ ((List.finRange n).map (Prod.mk true))
   distinct := by
-    refine List.nodup_append.mpr ⟨?_,?_,?_⟩
-    · exact List.pairwise_map.mpr ((List.nodup_finRange n).imp fun ne h => ne (Prod.mk.inj h).2)
-    · exact List.pairwise_map.mpr ((List.nodup_finRange n).imp fun ne h => ne (Prod.mk.inj h).2)
-    · simp
-  full := by rintro ⟨b,i⟩; cases b <;> simp
+    refine List.pairwise_append.mpr ⟨?_,?_,?_⟩
+    · exact List.pairwise_map.mpr ((once_below n).imp fun ne h => ne (Prod.mk.inj h).2)
+    · exact List.pairwise_map.mpr ((once_below n).imp fun ne h => ne (Prod.mk.inj h).2)
+    · intro a ha b hb e
+      obtain ⟨_, _, rfl⟩ := List.mem_map.mp ha
+      obtain ⟨_, _, rfl⟩ := List.mem_map.mp hb
+      cases e
+  full := by
+    rintro ⟨b,i⟩
+    cases b
+    · exact List.mem_append_left _ (List.mem_map_of_mem (every_below i))
+    · exact List.mem_append_right _ (List.mem_map_of_mem (every_below i))
   unit := (false,0)
   act g := if g.1 then reflection g.2 else rotation g.2
   identity w := by funext i; simp [rotation]

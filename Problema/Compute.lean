@@ -1,5 +1,5 @@
 import Problema.Answers
-import Problema.Observe
+import Problema.Members
 /-!
 The computation of values. `run` finds the value of an expression by calculation and by search. It
 can leave something open: a question about names without limits, a family that cannot read its
@@ -60,6 +60,14 @@ def sures : List (Finding α) → Option (List (Env → α))
   | .sure f :: fs => (sures fs).map fun fs => f :: fs
   | .open _ :: _ => none
 
+/-- What all of them find, in one list. -/
+def all : List (Finding α) → Finding (List α)
+  | [] => .sure fun _ => []
+  | f :: fs =>
+    match f, all fs with
+    | .sure f, .sure g => .sure fun r => f r :: g r
+    | f, g => .open fun r => (f.at r).bind fun v => (g.at r).map fun vs => v :: vs
+
 /-- An operator on findings. What the settled parts decide is settled, as in `and` with a false
 part. That there is no value is settled only if all parts are. -/
 def lift (op : List Fun → Option (Env → Option β)) (fs : List (Finding (Option Value))) :
@@ -88,7 +96,7 @@ def apply (w : Nat) (op : List Fun → Option Fun) (fs : List (Finding (Option V
 
 end Finding
 
-open Bounds (Guess Estimate Item Clause Interval Claim Gap once)
+open Bounds (Guess Estimate Item Clause Interval Claim Gap)
 
 /-- An expression that has been read: its value, and what is known about it while names wait. -/
 structure Look where
@@ -211,14 +219,25 @@ noncomputable def seek (us : List Unknown) (ps : List Piece) (more : List Clause
     (us.filterMap Unknown.limit ++ ps.map (fun p => p.look.true p.names) ++ more)
 
 /-- The values of an expression in some rows, if all of them are settled. -/
-def observe (e : Finding (Option Value)) (ys : List Env) : Option (List (Option Value)) :=
+def observe {α : Type} (e : Finding (Option α)) (ys : List Env) : Option (List (Option α)) :=
   if ys.all fun y => (e.at y).isSome then some (ys.map fun y => (e.at y).getD none) else none
+
+/-- The set of the tuples `es` at all solutions. -/
+noncomputable def assemble (us : List Unknown) (ps : List Piece) (es : List Piece) :
+    Option (Finding (Option Value)) :=
+  (Finding.lift (fun fs => some fun r => (values fs r).bind Members.parts)
+    (es.map fun e => e.look.value)).map fun e =>
+    match direct us ps, e with
+    | some find, .sure e => .sure fun r => Members.gathered ((find r).map e)
+    | _, e => .open fun r =>
+      (Bounds.allRows (seek us ps [] r)).bind fun ys => (observe e ys).map Members.gathered
 
 /-- The answer to a question about other unknowns: a search, then a summary of what it found. -/
 noncomputable def reckon (w : Nat) (us : List Unknown) (ps : List Piece) (es : List Piece) :
     Option (Finding (Option Value)) :=
   if (us.map Unknown.name).Nodup then
-    match direct us ps, Finding.sures (es.map fun e => e.look.value) with
+    if w = w!"set" then if es.isEmpty then none else assemble us ps es
+    else match direct us ps, Finding.sures (es.map fun e => e.look.value) with
     | some find, some [] => (counters.lookup w).map fun g => .sure fun r => g (find r)
     | some find, some [e] => (observers.lookup w).map fun g => .sure fun r => g ((find r).map e)
     | _, _ =>
@@ -303,9 +322,32 @@ noncomputable def guess (w : Nat) (ds : List Data) (fs : List Guess) : Guess :=
   if w = w!"mul" then .product (Bounds.powers (ds.zip fs))
   else ((Bounds.bounders.lookup w).bind fun op => op fs).getD fun _ _ => .nothing
 
+/-- The parts of `x :: l` before the last one, and the last one. -/
+def cut {α : Type} : α → List α → List α × α
+  | x, [] => ([], x)
+  | x, y :: l => (x :: (cut y l).1, (cut y l).2)
+
+/-- The members of a known set. -/
+def members : Estimate → Option (List Tuple)
+  | .known (some (.set s)) => some s
+  | _ => none
+
+/-- What is known about an operator on sets. In `["in", x, …, S]` with a known set `S`, the parts
+are a row of a table with its members. -/
+noncomputable def limits (w : Nat) : List Guess → Guess
+  | f :: fs, g, r =>
+    if w = w!"in" then
+      match members ((cut f fs).2 g r) with
+      | none => .nothing
+      | some [] => .truth .never .any .any
+      | some s => Guess.table (s.map (List.map Atom.value)) (cut f fs).1 g r
+    else .nothing
+  | [], _, _ => .nothing
+
 /-- The values in a list, if all of them are settled. -/
-def gather (fs : List (Finding (Option Value))) (r : Env) : Option (List Value) :=
-  if fs.all fun f => (f.at r).isSome then some (once (fs.filterMap fun f => (f.at r).getD none))
+noncomputable def gather (fs : List (Finding (Option Value))) (r : Env) : Option (List Value) :=
+  if fs.all fun f => (f.at r).isSome then
+    some (Members.apart (fs.filterMap fun f => (f.at r).getD none))
   else none
 
 mutual
@@ -321,7 +363,7 @@ noncomputable def run : Data → Option Look
   | .list (.cons _ _) => none
 
 noncomputable def compute (w : Nat) : Items → Option Look
-  | .nil => none
+  | .nil => if w = w!"set" then some (.constant (.set [])) else none
   | .cons (.object ds) (.cons d xs) => (unknowns ds).bind fun us => (run d).bind fun rule =>
     (pieces xs).bind fun es =>
       (reckon w us ((split d).getD [⟨mentions d, rule⟩]) es).map fun v =>
@@ -334,17 +376,23 @@ noncomputable def compute (w : Nat) : Items → Option Look
     if w = w!"table" then
       match x, xs with
       | .list es, .cons (.list rs) .nil => (runs es).bind fun fs => (rows rs).bind fun rs =>
-        (Finding.lift (fun fs => some (table fs rs)) (fs.map Look.value)).map fun v =>
+        (Finding.lift (fun fs => some (Members.table fs rs)) (fs.map Look.value)).map fun v =>
           .about (mentioned es) v (.table rs (fs.map Look.guess))
       | _, _ => none
     else
       match operators.lookup w with
       | some op => (run x).bind fun f => (runs xs).bind fun fs =>
-        (Finding.apply w op ((f :: fs).map Look.value)).map fun v =>
+        (Finding.apply w (Members.quick w op) ((f :: fs).map Look.value)).map fun v =>
           .about (mentioned (.cons x xs)) v
             (guess w (x :: elements xs) ((f :: fs).map Look.guess))
-      | none => (solver library w).bind fun f => (supplied f.run (.cons x xs)).map fun vs =>
-        .about (mentioned (.cons x xs)) (vs.map only) fun _ _ => .nothing
+      | none =>
+        match Members.operators.lookup w with
+        | some op => (run x).bind fun f => (runs xs).bind fun fs =>
+          (Finding.lift (fun fs => some fun r => (values fs r).bind op)
+            ((f :: fs).map Look.value)).map fun v =>
+              .about (mentioned (.cons x xs)) v (limits w ((f :: fs).map Look.guess))
+        | none => (solver library w).bind fun f => (supplied f.run (.cons x xs)).map fun vs =>
+          .about (mentioned (.cons x xs)) (vs.map only) fun _ _ => .nothing
 
 noncomputable def runs : Items → Option (List Look)
   | .nil => some []
@@ -372,7 +420,7 @@ noncomputable def pool : Data → Option Pool
     else none
   | .list xs => (runs xs).map fun fs =>
     { values := some <| match Finding.sures (fs.map Look.value) with
-        | some fs => .sure fun r => once (fs.filterMap fun f => f r)
+        | some fs => .sure fun r => Members.apart (fs.filterMap fun f => f r)
         | none => .open (gather (fs.map Look.value))
       guess := match fs with
         | [f] => some f.guess
@@ -389,9 +437,18 @@ noncomputable def pool : Data → Option Pool
       | _ => none
     else if n = w!"from" then
       (supply library xs).bind fun (f, ys) => (supplied f.run ys).map fun vs =>
-        { values := some (vs.map once), start := some .everything }
+        { values := some (vs.map Members.apart), start := some .everything }
+    else if n = w!"subset" then
+      (pools xs).map fun vs => { values := some ((Finding.all vs).map Members.subsets) }
+    else if n = w!"in" then
+      (run (.list xs)).map fun f => { values := some (f.value.map Members.singles) }
     else none
   | _ => none
+
+/-- The values in several domains, if all of them are lists. -/
+noncomputable def pools : Items → Option (List (Finding (List Value)))
+  | .nil => some []
+  | .cons d ds => (pool d).bind fun p => p.values.bind fun vs => (pools ds).map fun ls => vs :: ls
 
 noncomputable def unknowns : Fields → Option (List Unknown)
   | .nil => some []

@@ -44,17 +44,31 @@ theorem Tends.shift (h : Tends f x) : Tends (fun n => f (n+1)) x := by
   obtain ⟨N,hn⟩ := h ε he
   exact ⟨N,fun n h => hn (n+1) (by omega)⟩
 
+private theorem add_lt {a b c d : Rat} (h : a < b) (k : c < d) : a + c < b + d :=
+  Rat.not_le.mp fun l => Rat.not_le.mpr (Rat.add_lt_add_left.mpr k)
+    (Rat.le_trans l (Rat.le_of_lt (Rat.add_lt_add_right.mpr h)))
+
 theorem Tends.sub (hf : Tends f x) (hg : Tends g y) :
     Tends (fun n => f n - g n) (x-y) := by
   intro ε he
-  have two : ε/2*2 = ε := Rat.div_mul_cancel (by decide : (2 : Rat) ≠ 0)
-  have he' : 0 < ε/2 := by grind
+  have two : ε/2 + ε/2 = ε := by
+    have h := Rat.div_mul_cancel (a := ε) (by decide : (2 : Rat) ≠ 0)
+    rwa [← (by decide +kernel : (1 + 1 : Rat) = 2), Rat.mul_add, Rat.mul_one,
+      (by decide +kernel : (1 + 1 : Rat) = 2)] at h
+  have he' : 0 < ε/2 := (Rat.lt_div_iff (by decide)).mpr (by rwa [Rat.zero_mul])
   obtain ⟨N,hn⟩ := hf _ he'
   obtain ⟨M,hm⟩ := hg _ he'
   refine ⟨N+M, fun n h => abs_lt.mpr ?_⟩
-  have := abs_lt.mp (hn n (by omega))
-  have := abs_lt.mp (hm n (by omega))
-  grind
+  have ⟨a, b⟩ := abs_lt.mp (hn n (by omega))
+  have ⟨c, d⟩ := abs_lt.mp (hm n (by omega))
+  have e : f n - g n - (x-y) = (f n - x) + -(g n - y) := by
+    simp only [Rat.sub_eq_add_neg, Rat.neg_add, Rat.neg_neg]
+    ac_rfl
+  rw [e, ← two]
+  constructor
+  · rw [Rat.neg_add]
+    exact add_lt a (Rat.neg_lt_neg d)
+  · exact add_lt b (Rat.neg_lt_iff.mp c)
 
 theorem Tends.add (hf : Tends f x) (hg : Tends g y) :
     Tends (fun n => f n + g n) (x+y) := by

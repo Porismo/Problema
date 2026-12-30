@@ -139,7 +139,7 @@ noncomputable def force {α : Type} (a : Num) (f : Num → α) : α :=
 noncomputable def of (v : Value) : Option Num :=
   v.rec (fun i => some (.int i))
     (fun q => if% Nat.beq q.den 1 then none else some (.part q.num (Nat.pred q.den)))
-    (fun _ => none) fun _ => none
+    (fun _ => none) (fun _ => none) (fun _ => none) fun _ => none
 
 /-- The number as a value. -/
 noncomputable def written (a : Num) : Value :=
@@ -548,8 +548,7 @@ theorem of_some {v : Value} {a : Num} (h : of v = some a) : v = .number a.value 
     have value : (part q.num (Nat.pred q.den)).value = q :=
       (congrArg (mkRat _) (Nat.succ_pred_eq_of_ne_zero q.den_nz)).trans (Rat.mkRat_self q)
     rw [value, Value.number, ite_eq_right (Nat.ne_of_beq_eq_false e)]
-  | bit b => nomatch h
-  | word w => nomatch h
+  | _ => nomatch h
 
 theorem written_eq (a : Num) : a.written = .number a.value := by
   cases a with

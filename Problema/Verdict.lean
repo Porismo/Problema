@@ -35,6 +35,12 @@ def also : Option Bool → Option Bool → Option Bool
   | none, some false => some false
   | none, _ => none
 
+/-- Whether a test holds for all tuples. -/
+noncomputable def every (t : Tuple → Option Bool) : List Tuple → Option Bool
+  | [] => some true
+  | m :: ms => also (t m) (every t ms)
+
+mutual
 /-- Whether a value is in a domain, which can be infinite. -/
 noncomputable def admits : Data → Option (Env → Value → Option Bool)
   | .word w =>
@@ -57,8 +63,25 @@ noncomputable def admits : Data → Option (Env → Value → Option Bool)
     else if n = w!"from" then
       (supply library xs).bind fun (f, ys) =>
         (supplied f.run ys).map fun vs r v => (vs.at r).map fun vs => decide (v ∈ vs)
+    else if n = w!"subset" then
+      (crosses xs).map fun t r v =>
+        match v with
+        | .set ms => also (some (Members.sorted ms)) (every (t r) ms)
+        | _ => some false
+    else if n = w!"in" then
+      (run library (.list xs)).map fun f r v =>
+        (f.value.at r).map fun s => decide (v ∈ Members.singles s)
     else none
   | _ => none
+
+/-- Whether a tuple has one value from each of several domains. -/
+noncomputable def crosses : Items → Option (Env → Tuple → Option Bool)
+  | .nil => some fun _ m => some m.isEmpty
+  | .cons d ds => (admits d).bind fun t => (crosses ds).map fun u r m =>
+    match m with
+    | [] => some false
+    | a :: m => also (t r a.value) (u r m)
+end
 
 /-- Every name has a value in its domain. The domains see all names in `r`. -/
 noncomputable def fits : Fields → Option (Env → Env → Option Bool)
@@ -310,10 +333,16 @@ theorem number_or (v : Value) : (∃ q, v = .number q) ↔ (match v with
       · cases hp
       · next ne => cases hp; exact ne
     · intro ne; exact ⟨q, by unfold Value.number; rw [ite_eq_right ne]⟩
-  | bit b | word w =>
+  | bit _ | word _ | tuple _ | set _ =>
     simp only [Bool.false_eq_true, iff_false]
     rintro ⟨p, hp⟩; unfold Value.number at hp; split at hp <;> cases hp
 
+theorem every_tells {t : Tuple → Option Bool} {p : Tuple → Prop} (h : ∀ m, Tells (t m) (p m)) :
+    (ms : List Tuple) → Tells (every t ms) (∀ m ∈ ms, p m)
+  | [] => .some (iff_of_true (List.forall_mem_nil _) rfl)
+  | m :: ms => ((h m).also (every_tells h ms)).congr List.forall_mem_cons
+
+mutual
 theorem admits_correct : (d : Data) → {t : Env → Value → Option Bool} → admits library d = some t →
     ∃ D, domain (families library) d = some D ∧ ∀ r v, Tells (t r v) (D r v)
   | .word w, _, h => by
@@ -383,7 +412,32 @@ theorem admits_correct : (d : Data) → {t : Env → Value → Option Bool} → 
         refine ⟨_, by rw [Option.bind_some]; dsimp only; rw [F.exact, hg]; rfl, fun r v =>
           .map fun us hu => ?_⟩
         rcases (k r us hu).1 with e | ⟨e, rfl⟩ <;> simp [e]
-      · contradiction
+      · next hm =>
+        rw [ite_eq_right hm]
+        split at h
+        · next hs =>
+          obtain ⟨t, ht, rfl⟩ := Option.map_eq_some_iff.mp h
+          obtain ⟨Ds, ha, right⟩ := crosses_correct xs ht
+          refine ⟨_, by rw [ite_eq_left hs, ha]; rfl, fun r v => ?_⟩
+          dsimp only
+          split
+          · next ms =>
+            refine ((Tells.some (Members.sorted_iff ms).symm).also (every_tells (right r) ms)).congr
+              ⟨?_, fun h => ⟨ms, rfl, h⟩⟩
+            rintro ⟨_, ⟨⟩, h⟩
+            exact h
+          · next no => exact .some ⟨fun ⟨ms, e, _⟩ => (no ms e).elim, nofun⟩
+        · next hs =>
+          split at h
+          · next hi =>
+            obtain ⟨l, hl, rfl⟩ := Option.map_eq_some_iff.mp h
+            obtain ⟨f, hf, right⟩ := run_correct (.list xs) hl
+            refine ⟨_, by rw [ite_eq_right hs, ite_eq_left hi, hf]; rfl, fun r v =>
+              .map fun u hu => ?_⟩
+            dsimp only
+            rw [right.at hu, decide_eq_true_iff]
+            exact ((Members.singles_right u).2 v).symm
+          · contradiction
   | .int _, _, h => by simp [admits] at h
   | .bool _, _, h => by simp [admits] at h
   | .object .nil, _, h => by simp [admits] at h
@@ -392,6 +446,25 @@ theorem admits_correct : (d : Data) → {t : Env → Value → Option Bool} → 
   | .object (.cons _ (.bool _) _), _, h => by simp [admits] at h
   | .object (.cons _ (.object _) _), _, h => by simp [admits] at h
   | .object (.cons _ (.list _) (.cons _ _ _)), _, h => by simp [admits] at h
+
+theorem crosses_correct : (ds : Items) → {t : Env → Tuple → Option Bool} →
+    crosses library ds = some t →
+    ∃ Ds, axes (families library) ds = some Ds ∧ ∀ r m, Tells (t r m) (Across Ds r m)
+  | .nil, _, h => by
+    rw [crosses] at h
+    cases h
+    exact ⟨[], by rw [axes], fun _ m => .some (by cases m <;> simp [Across])⟩
+  | .cons d ds, _, h => by
+    rw [crosses] at h
+    obtain ⟨t, ht, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨u, hu, rfl⟩ := Option.map_eq_some_iff.mp h
+    obtain ⟨D, hD, first⟩ := admits_correct d ht
+    obtain ⟨Ds, ha, rest⟩ := crosses_correct ds hu
+    refine ⟨D :: Ds, by rw [axes, hD, ha]; rfl, fun r m => ?_⟩
+    cases m with
+    | nil => exact .some ⟨nofun, nofun⟩
+    | cons a m => exact (first r a.value).also (rest r m)
+end
 
 theorem fits_correct : (ds : Fields) → {t : Env → Env → Option Bool} → fits library ds = some t →
     ∃ row, frame (families library) ds = some row ∧ ∀ r x, Tells (t r x) (row r x)
@@ -714,9 +787,9 @@ theorem numbers_cons {f : Fun} {fs : List Fun} {r : Env} {w : List Rat}
   obtain ⟨vs, hv, h⟩ := Option.bind_eq_some_iff.mp h
   obtain ⟨v, hf, hv⟩ := Option.bind_eq_some_iff.mp hv
   obtain ⟨vs, hs, rfl⟩ := Option.map_eq_some_iff.mp hv
-  rw [List.mapM_cons] at h
+  rw [mapM_cons] at h
   obtain ⟨q, hq, h⟩ := Option.bind_eq_some_iff.mp h
-  obtain ⟨qs, hqs, h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨qs, hqs, h⟩ := Option.map_eq_some_iff.mp h
   cases h
   exact ⟨v, q, qs, hf, hq, by rw [numbers, hs]; exact hqs, rfl⟩
 
@@ -791,6 +864,11 @@ theorem Estimate.order_yes {yes no : Bounds.Number → Bounds.Number → Claim}
     cases hw
     exact hB
 
+/-- The first entries of two lists decide, or else the rest. -/
+theorem first_less {x y : Rat} {a b : List Rat} : x :: a < y :: b → x < y ∨ x = y ∧ a < b
+  | .rel h => .inl h
+  | .cons h => .inr ⟨rfl, h⟩
+
 /-- The condition that a cost is better says what it has to. -/
 theorem Price.Right.better {p : Price} {c : Env → Option (List Rat)} (h : p.Right c) (least : Bool)
     {v : List Rat} (hv : ∃ x, c x = some v) : (p.better least v).Right fun y =>
@@ -823,21 +901,48 @@ theorem Price.Right.better {p : Price} {c : Env → Option (List Rat)} (h : p.Ri
           exact ⟨rfl, rfl⟩
         cases least with
         | true =>
-          have lt : t :: ts < q :: vs := List.not_le.mp no
-          rw [List.cons_lt_cons_iff] at lt
+          have lt := first_less (List.not_le.mp no)
           exact Estimate.order_yes sound known hu (rational_number q) fun hA hB =>
             Claim.less_holds hA hB (lt.elim Rat.le_of_lt fun e => e.1 ▸ Rat.le_refl)
               fun one => lt.elim id fun e => by
                 obtain ⟨rfl, rfl⟩ := strict one
                 exact absurd e.2 (List.not_lt_nil _)
         | false =>
-          have lt : q :: vs < t :: ts := List.not_le.mp no
-          rw [List.cons_lt_cons_iff] at lt
+          have lt := first_less (List.not_le.mp no)
           exact Estimate.order_yes known sound (rational_number q) hu fun hA hB =>
             Claim.less_holds hA hB (lt.elim Rat.le_of_lt fun e => e.1 ▸ Rat.le_refl)
               fun one => lt.elim id fun e => by
                 obtain ⟨rfl, rfl⟩ := strict one
                 exact absurd e.2 (List.not_lt_nil _)
+
+/-- A list is less than another one only if each third list is above the one or below the other. -/
+theorem less_split {a b : List Rat} (h : List.Lex (· < ·) a b) :
+    ∀ c : List Rat, List.Lex (· < ·) a c ∨ List.Lex (· < ·) c b := by
+  induction h with
+  | nil => exact fun c => match c with
+    | [] => .inr .nil
+    | _ :: _ => .inl .nil
+  | @rel x a y b h => exact fun c => match c with
+    | [] => .inr .nil
+    | z :: c => (Classical.em (x < z)).imp .rel fun no => .rel (Rat.not_le.mp fun le =>
+      Rat.not_le.mpr h (Rat.le_trans le (Rat.not_lt.mp no)))
+  | @cons x a b h ih => exact fun c => match c with
+    | [] => .inr .nil
+    | z :: c => by
+      by_cases below : x < z
+      · exact .inl (.rel below)
+      by_cases above : z < x
+      · exact .inr (.rel above)
+      cases Rat.le_antisymm (Rat.not_lt.mp above) (Rat.not_lt.mp below)
+      exact (ih c).imp .cons .cons
+
+/-- Costs in order of priority are compared like words in a dictionary. Lean's own library has this
+order too, with proofs that need much more, and a certificate would have to carry it. -/
+instance : Std.IsLinearPreorder (List Rat) where
+  le_refl a := List.lex_irrefl (fun _ => Rat.lt_irrefl) a
+  le_trans _ b _ h k l := (less_split l b).elim k h
+  le_total a b := (Classical.em (b < a)).symm.imp_right fun h k =>
+    List.lex_irrefl (fun _ => Rat.lt_irrefl) b (List.lex_trans less_trans h k)
 
 /-- Finitely many solutions have a least cost. -/
 theorem least_exists {X C : Type} [LE C] [DecidableLE C] [Std.IsLinearPreorder C] (d : Domain X)

@@ -1,10 +1,11 @@
 import Problema.Verdict
 /-!
 The check of the kinds is right. `kind` finds what an expression calculates: a number, a truth
-value or a label. The theorems say that no value of the expression has another kind, and that
-each number has one form only. This is why a question means what it seems to say: numbers that
-are equal are the same value, a rule or a claim is true, false or undefined but never a number,
-and a cost is undefined only where one of its parts is.
+value, a label or a set with certain columns. The theorems say that no value of the expression has
+another kind, and that each number and each set has one form only. This is why a question means
+what it seems to say: numbers that are equal are the same value, sets with the same members are
+the same value, a rule or a claim is true, false or undefined but never a number, and a cost is
+undefined only where one of its parts is.
 -/
 
 namespace Problema.General
@@ -16,8 +17,19 @@ def Value.Plain : Value → Prop
   | .ratio q => q.den ≠ 1
   | _ => True
 
-/-- The value has the kind `k` and its only form. No value has the kind `nothing`. -/
-def Kind.Holds (k : Kind) (v : Value) : Prop := v.kind = some k ∧ v.Plain
+/-- The tuple has a part for each column, of its kind and in its only form. -/
+def Fills : List Column → Tuple → Prop
+  | [], [] => True
+  | c :: cs, a :: m => (a.value.kind = some c.kind ∧ a.value.Plain) ∧ Fills cs m
+  | _, _ => False
+
+/-- The value has the kind `k` and its only form. No value has the kind `nothing`. The members of
+a set stand in increasing order. -/
+def Kind.Holds : Kind → Value → Prop
+  | .tuple cs, v => ∃ m, v = .tuple m ∧ Fills cs m
+  | .set none, v => v = .set []
+  | .set (some cs), v => ∃ ms, v = .set ms ∧ Ordered ms ∧ ∀ m ∈ ms, Fills cs m
+  | k, v => v.kind = some k ∧ v.Plain
 
 /-- In the row `x`, every name that the scope knows has a value of its kind, or no value. -/
 def Scope.Holds (s : Scope) (x : Env) : Prop :=
@@ -42,8 +54,13 @@ theorem Kind.Holds.one_form {k : Kind} {v : Value} {q : Rat} (h : k.Holds v)
     (hq : v.rational = some q) : v = .number q := by
   cases v with
   | int i => cases hq; exact (number_int i).symm
-  | ratio r => cases hq; rw [Value.number, ite_eq_right h.2]
-  | bit _ | word _ => cases hq
+  | ratio r =>
+    cases hq
+    have : (Value.ratio q).Plain := by
+      match k, h with
+      | .number, h | .truth, h | .label, h | .nothing, h => exact h.2
+    rw [Value.number, ite_eq_right this]
+  | bit _ | word _ | tuple _ | set _ => cases hq
 
 theorem Kind.Holds.number {v : Value} (h : Kind.number.Holds v) : ∃ q, v = .number q := by
   cases hq : v.rational with
@@ -54,11 +71,50 @@ theorem Kind.Holds.truth {v : Value} (h : Kind.truth.Holds v) : ∃ b, v = .bit 
   obtain ⟨h, -⟩ := h
   cases v <;> simp_all [Value.kind]
 
+/-- A part of a tuple of one of two kinds has the kind that they have in common. -/
+theorem column_join {b c d : Column} (h : b.join c = some d) {v : Value}
+    (hv : v.kind = some b.kind ∨ v.kind = some c.kind) : v.kind = some d.kind := by
+  have none_nothing : v.kind ≠ some .nothing := by cases v <;> simp [Value.kind]
+  cases b <;> cases c <;> cases h <;> simp_all [Column.kind]
+
+theorem joins_fill : {bs cs ds : List Column} → Column.joins bs cs = some ds → {m : Tuple} →
+    (Fills bs m ∨ Fills cs m) → Fills ds m
+  | [], [], _, h, m, hm => by cases h; exact hm.elim id id
+  | b :: bs, c :: cs, _, h, m, hm => by
+    obtain ⟨d, hd, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨ds, hs, rfl⟩ := Option.map_eq_some_iff.mp h
+    cases m with
+    | nil => exact hm.elim id id
+    | cons a m =>
+      rcases hm with hm | hm
+      · exact ⟨⟨column_join hd (.inl hm.1.1), hm.1.2⟩, joins_fill hs (.inl hm.2)⟩
+      · exact ⟨⟨column_join hd (.inr hm.1.1), hm.1.2⟩, joins_fill hs (.inr hm.2)⟩
+
+/-- The set without members has the kind of every set. -/
+theorem empty_holds (o : Option (List Column)) : (Kind.set o).Holds (.set []) := by
+  cases o with
+  | none => rfl
+  | some cs => exact ⟨[], rfl, .nil, List.forall_mem_nil _⟩
+
 /-- A value of one of two kinds has the kind that they have in common. -/
 theorem join_holds {j k l : Kind} (h : j.join k = some l) {v : Value} (hv : j.Holds v ∨ k.Holds v) :
     l.Holds v := by
-  rcases hv with hv | hv <;> cases j <;> cases k <;> simp [Kind.join] at h <;> subst h <;>
-    first | exact hv | exact absurd hv nothing_holds
+  match j, k, h with
+  | .nothing, .number, h | .nothing, .truth, h | .nothing, .label, h | .nothing, .nothing, h
+  | .nothing, .set _, h => cases h; exact hv.resolve_left nothing_holds
+  | .number, .nothing, h | .truth, .nothing, h | .label, .nothing, h | .set none, .nothing, h
+  | .set (some _), .nothing, h => cases h; exact hv.resolve_right nothing_holds
+  | .number, .number, h | .truth, .truth, h | .label, .label, h => cases h; exact hv.elim id id
+  | .set none, .set k, h =>
+    have : l = .set k := by cases k <;> exact (Option.some.inj h).symm
+    subst this
+    exact hv.elim (fun e => e ▸ empty_holds k) id
+  | .set (some j), .set none, h => cases h; exact hv.elim id fun e => e ▸ empty_holds _
+  | .set (some j), .set (some k), h =>
+    obtain ⟨cs, hc, rfl⟩ := Option.map_eq_some_iff.mp h
+    rcases hv with ⟨ms, rfl, ordered, all⟩ | ⟨ms, rfl, ordered, all⟩
+    · exact ⟨ms, rfl, ordered, fun m hm => joins_fill hc (.inl (all m hm))⟩
+    · exact ⟨ms, rfl, ordered, fun m hm => joins_fill hc (.inr (all m hm))⟩
 
 theorem all_holds : {js : List Kind} → {k l : Kind} → Kind.all k js = some l → {v : Value} →
     (k.Holds v ∨ ∃ j ∈ js, j.Holds v) → l.Holds v
@@ -72,12 +128,12 @@ theorem all_holds : {js : List Kind} → {k l : Kind} → Kind.all k js = some l
       · exact .inl (join_holds hi (.inr hv))
       · exact .inr ⟨_, m, hv⟩
 
-/-- A place that asks for the kind `k` only takes expressions with values of this kind. -/
-theorem place_holds : {js : List Kind} → {k l : Kind} → Kind.all k js = some l → k ≠ .nothing →
-    ∀ j ∈ js, ∀ {v}, j.Holds v → k.Holds v
+/-- A place that asks for a number or for a truth value only takes expressions with such values. -/
+theorem place_holds : {js : List Kind} → {k l : Kind} → Kind.all k js = some l →
+    k = .number ∨ k = .truth → ∀ j ∈ js, ∀ {v}, j.Holds v → k.Holds v
   | i :: js, k, l, h, hk, j, m, v, hv => by
     obtain ⟨e, he, rest⟩ := Option.bind_eq_some_iff.mp h
-    obtain rfl : e = k := by cases k <;> cases i <;> simp_all [Kind.join]
+    obtain rfl : e = k := by rcases hk with rfl | rfl <;> cases i <;> simp_all [Kind.join]
     rcases List.mem_cons.mp m with rfl | m
     · exact join_holds he (.inr hv)
     · exact place_holds rest hk j m hv
@@ -105,12 +161,12 @@ def Right (w : Nat) (op : List Fun → Option Fun) : Prop :=
   ∀ s ks k fs f, produced w ks = some k → op fs = some f → Fit s ks fs →
     ∀ x v, s.Holds x → f x = some v → k.Holds v
 
-/-- An operator in the list `signatures`. Its parts have the kind `part`, unless this is
-`nothing`. Then they can have any kind. -/
+/-- An operator in the list `signatures`. If its parts have to be numbers or truth values, they
+are. -/
 theorem right_of {w : Nat} {op : List Fun → Option Fun} {part value : Kind}
     (sig : signatures.lookup w = some (part, value))
-    (gives : ∀ {fs f x v}, (part ≠ .nothing → ∀ g ∈ fs, ∀ u, g x = some u → part.Holds u) →
-      op fs = some f → f x = some v → value.Holds v) : Right w op := by
+    (gives : ∀ {fs f x v}, (part = .number ∨ part = .truth → ∀ g ∈ fs, ∀ u, g x = some u →
+      part.Holds u) → op fs = some f → f x = some v → value.Holds v) : Right w op := by
   intro s ks k fs f hk hf fit x v hx hv
   have ne : w ≠ w!"if" ∧ w ≠ w!"when" := by
     constructor <;> rintro rfl <;> exact absurd sig nofun
@@ -210,11 +266,11 @@ theorem operators_right {w : Nat} {op} (h : operators.lookup w = some op) : Righ
       right_of rfl fun _ => chain_gives disjunction, right_of rfl fun _ => binary_gives disjunction,
       right_pick (.inl rfl) fun hf hv => ?_, right_pick (.inr rfl) fun hf hv => ?_⟩
     · obtain ⟨g, m, a, ha, hv⟩ := unary_part hf hv
-      have := parts nofun g m a ha
+      have := parts (.inl rfl) g m a ha
       unfold negate at hv
       grind [Kind.Holds, Value.kind, Value.Plain, Rat.neg_den]
     · obtain ⟨g, m, a, ha, hv⟩ := unary_part hf hv
-      have := parts nofun g m a ha
+      have := parts (.inl rfl) g m a ha
       unfold absolute at hv
       grind [Rat.abs, Kind.Holds, Value.kind, Value.Plain, Rat.neg_den]
     · obtain ⟨_, _, a, -, hv⟩ := unary_part hf hv
@@ -241,6 +297,194 @@ theorem operators_right {w : Nat} {op} (h : operators.lookup w = some op) : Righ
       · contradiction
   exact all _ (of_lookup h)
 end
+
+/-! ### Operators on sets -/
+
+/-- The values have these kinds, one after another. -/
+def Each : List Kind → List Value → Prop
+  | [], [] => True
+  | k :: ks, v :: vs => k.Holds v ∧ Each ks vs
+  | _, _ => False
+
+theorem Each.mem : {ks : List Kind} → {vs : List Value} → Each ks vs → ∀ v ∈ vs, ∃ k ∈ ks, k.Holds v
+  | _, [], _, _, m => nomatch m
+  | [], _ :: _, h, _, _ => nomatch h
+  | _ :: _, _ :: _, h, v, m => by
+    rcases List.mem_cons.mp m with rfl | m
+    · exact ⟨_, .head _, h.1⟩
+    · obtain ⟨k, hk, h⟩ := h.2.mem v m
+      exact ⟨k, .tail _ hk, h⟩
+
+theorem Fit.each {s : Scope} {x : Env} (hx : s.Holds x) : {ks : List Kind} → {fs : List Fun} →
+    {vs : List Value} → Fit s ks fs → values fs x = some vs → Each ks vs
+  | [], [], _, _, h => by cases h; trivial
+  | _ :: _, _ :: _, _, fit, h => by
+    obtain ⟨v, hv, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨vs, hs, rfl⟩ := Option.map_eq_some_iff.mp h
+    exact ⟨fit.1 hx hv, fit.2.each hx hs⟩
+
+theorem mapM_cons_some {α β : Type} {f : α → Option β} {a : α} {l : List α} {bs : List β}
+    (h : (a :: l).mapM f = some bs) : ∃ b cs, f a = some b ∧ l.mapM f = some cs ∧ bs = b :: cs := by
+  rw [List.mapM_cons] at h
+  obtain ⟨b, hb, h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨cs, hc, h⟩ := Option.bind_eq_some_iff.mp h
+  exact ⟨b, cs, hb, hc, (Option.some.inj h).symm⟩
+
+theorem kind_holds {v : Value} {k : Kind} (h : v.kind = some k) (plain : v.Plain) : k.Holds v := by
+  cases v with
+  | word w =>
+    rw [Value.kind] at h
+    split at h
+    · next ok => cases h; exact ⟨by rw [Value.kind, ite_eq_left ok], plain⟩
+    · contradiction
+  | _ => cases h <;> exact ⟨rfl, plain⟩
+
+theorem column_holds {k : Kind} {c : Column} (hc : k.column = some c) {v : Value} (hv : k.Holds v) :
+    v.kind = some c.kind ∧ v.Plain := by
+  cases k <;> cases hc <;> exact hv
+
+/-- The parts of a tuple have the kinds of its columns. -/
+theorem columns_fill : {ks : List Kind} → {cs : List Column} → ks.mapM Kind.column = some cs →
+    {m : Tuple} → Each ks (m.map Atom.value) → Fills cs m
+  | [], _, h, [], _ => by cases h; trivial
+  | _ :: _, _, h, _ :: _, each => by
+    obtain ⟨c, cs, hc, hs, rfl⟩ := mapM_cons_some h
+    exact ⟨column_holds hc each.1, columns_fill hs each.2⟩
+
+/-- A set with one member has the kind that this member gives. -/
+theorem member_holds {k l : Kind} (h : k.member = some l) {v : Value} (hv : k.Holds v) {m : Tuple}
+    (hm : v.member = some m) : l.Holds (.set [m]) := by
+  have one {cs : List Column} (h : Fills cs m) : (Kind.set (some cs)).Holds (.set [m]) :=
+    ⟨[m], rfl, List.pairwise_singleton _ _, List.forall_mem_singleton.mpr h⟩
+  cases k with
+  | tuple cs => cases h; obtain ⟨n, rfl, hn⟩ := hv; cases hm; exact one hn
+  | set _ => cases h
+  | _ =>
+    cases h
+    obtain ⟨a, rfl, rfl⟩ : ∃ a : Atom, v = a.value ∧ m = [a] := by
+      cases v with
+      | tuple _ | set _ => cases hv.1
+      | int i => cases hm; exact ⟨.int i, rfl, rfl⟩
+      | ratio q => cases hm; exact ⟨.ratio q, rfl, rfl⟩
+      | bit b => cases hm; exact ⟨.bit b, rfl, rfl⟩
+      | word w => cases hm; exact ⟨.word w, rfl, rfl⟩
+    exact one ⟨hv, trivial⟩
+
+theorem set_kind : {js : List Kind} → {o : Option (List Column)} → {k : Kind} →
+    Kind.all (.set o) js = some k → ∃ o, k = .set o
+  | [], o, _, h => ⟨o, (Option.some.inj h).symm⟩
+  | j :: js, o, k, h => by
+    obtain ⟨i, hi, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨o, rfl⟩ : ∃ o, i = .set o := by
+      cases o <;> cases j with
+      | set p => cases p <;> first
+        | exact ⟨_, (Option.some.inj hi).symm⟩
+        | obtain ⟨_, -, rfl⟩ := Option.map_eq_some_iff.mp hi; exact ⟨_, rfl⟩
+      | nothing => exact ⟨_, (Option.some.inj hi).symm⟩
+      | _ => cases hi
+    exact set_kind h
+
+/-- A set whose members come from sets of certain kinds has the kind that these have in common. -/
+theorem sets_hold {js : List Kind} {k : Kind} (h : Kind.all (.set none) js = some k)
+    {ms : List Tuple} (ordered : Ordered ms)
+    (all : ∀ m ∈ ms, ∃ j ∈ js, ∃ s, m ∈ s ∧ j.Holds (.set s)) : k.Holds (.set ms) := by
+  have some_set (m) (hm : m ∈ ms) : ∃ s, m ∈ s ∧ k.Holds (.set s) := by
+    obtain ⟨j, hj, s, hs, holds⟩ := all m hm
+    exact ⟨s, hs, all_holds h (.inr ⟨j, hj, holds⟩)⟩
+  obtain ⟨o, rfl⟩ := set_kind h
+  cases o with
+  | none =>
+    cases ms with
+    | nil => rfl
+    | cons m ms => obtain ⟨s, hs, ⟨⟩⟩ := some_set m (.head _); nomatch hs
+  | some cs =>
+    refine ⟨ms, rfl, ordered, fun m hm => ?_⟩
+    obtain ⟨s, hs, _, ⟨⟩, -, fills⟩ := some_set m hm
+    exact fills m hs
+
+/-- Every operator on sets gives values of the kind that `related` finds. -/
+theorem relations_hold {w : Nat} {p} (h : relations.lookup w = some p) {ks : List Kind} {k : Kind}
+    (hk : related w ks = some k) {vs : List Value} (each : Each ks vs) {v : Value} (hv : p vs v) :
+    k.Holds v := by
+  have several (hk : (if ks.length < 2 then none else Kind.all (.set none) ks) = some k)
+      {ss : List (List Tuple)} (e : vs = ss.map .set) {q : Tuple → Prop} (hv : Collects q v)
+      (from_one : ∀ m, q m → ∃ s ∈ ss, m ∈ s) : k.Holds v := by
+    split at hk
+    · contradiction
+    · obtain ⟨ms, rfl, ordered, mem⟩ := hv
+      refine sets_hold hk ordered fun m hm => ?_
+      obtain ⟨s, hs, hm⟩ := from_one m ((mem m).mp hm)
+      obtain ⟨j, hj, holds⟩ := each.mem (.set s) (e ▸ List.mem_map_of_mem hs)
+      exact ⟨j, hj, s, hm, holds⟩
+  have m := of_lookup h
+  simp only [relations, List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at m
+  rcases m with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ |
+    ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+  · change (if ks.length < 2 then none else (ks.mapM Kind.column).map .tuple) = some k at hk
+    split at hk
+    · contradiction
+    · obtain ⟨cs, hc, rfl⟩ := Option.map_eq_some_iff.mp hk
+      obtain ⟨m, rfl, rfl⟩ := hv
+      exact ⟨m, rfl, columns_fill hc each⟩
+  · change (ks.mapM Kind.member).bind (Kind.all (.set none)) = some k at hk
+    obtain ⟨js, hj, hk⟩ := Option.bind_eq_some_iff.mp hk
+    obtain ⟨ms, e, _, rfl, ordered, mem⟩ := hv
+    refine sets_hold hk ordered fun m hm => ?_
+    have one : ∀ {ks js vs} {ms : List Tuple}, ks.mapM Kind.member = some js → Each ks vs →
+        vs.map Value.member = ms.map some → ∀ m ∈ ms, ∃ j ∈ js, j.Holds (.set [m]) := by
+      intro ks
+      induction ks with
+      | nil =>
+        intro js vs ms _ each e m hm
+        cases vs with
+        | nil => cases ms with
+          | nil => nomatch hm
+          | cons _ _ => nomatch e
+        | cons _ _ => nomatch each
+      | cons k ks ih =>
+        intro js vs ms hj each e m hm
+        cases vs with
+        | nil => nomatch each
+        | cons v vs => cases ms with
+          | nil => nomatch e
+          | cons n ms =>
+            obtain ⟨j, js, h, hs, rfl⟩ := mapM_cons_some hj
+            obtain ⟨e, es⟩ := List.cons.inj e
+            rcases List.mem_cons.mp hm with rfl | hm
+            · exact ⟨j, .head _, member_holds h each.1 e⟩
+            · obtain ⟨i, hi, holds⟩ := ih hs each.2 es m hm
+              exact ⟨i, .tail _ hi, holds⟩
+    obtain ⟨j, hj, holds⟩ := one hj each e m ((mem m).mp hm)
+    exact ⟨j, hj, [m], .head _, holds⟩
+  · obtain ⟨m, s, -, rfl⟩ := hv
+    change (match ks.getLast?, ks.dropLast.mapM Kind.column with
+      | some s, some (c :: cs) => (Kind.join (.set (some (c :: cs))) s).map fun _ => .truth
+      | _, _ => none) = some k at hk
+    split at hk
+    · obtain ⟨_, -, rfl⟩ := Option.map_eq_some_iff.mp hk; exact bit_holds _
+    · contradiction
+  · obtain ⟨s, -, rfl⟩ := hv
+    change (if ks.length = 1 then (Kind.all (.set none) ks).map fun _ => .number else none) =
+      some k at hk
+    split at hk
+    · obtain ⟨_, -, rfl⟩ := Option.map_eq_some_iff.mp hk; exact int_holds _
+    · contradiction
+  · obtain ⟨s, t, -, rfl⟩ := hv
+    change (if ks.length = 2 then (Kind.all (.set none) ks).map fun _ => .truth else none) =
+      some k at hk
+    split at hk
+    · obtain ⟨_, -, rfl⟩ := Option.map_eq_some_iff.mp hk; exact bit_holds _
+    · contradiction
+  · obtain ⟨ss, e, hv⟩ := hv
+    exact several hk e hv fun _ h => h
+  · obtain ⟨s, ss, e, hv⟩ := hv
+    exact several (ss := s :: ss) hk e hv fun _ h => ⟨s, .head _, h.1⟩
+  · obtain ⟨s, t, e, hv⟩ := hv
+    refine several (ss := [s, t]) ?_ e hv fun _ h => ⟨s, .head _, h.1⟩
+    change (if ks.length = 2 then Kind.all (.set none) ks else none) = some k at hk
+    split at hk
+    · next two => rw [ite_eq_right (by omega)]; exact hk
+    · contradiction
 
 /-! ### Families and questions about other unknowns -/
 
@@ -498,28 +742,48 @@ theorem ask_holds {w : Nat} {row : Env → Env → Prop} {fs : List Fun} {ks : L
         obtain ⟨_, -, rfl⟩ := the_spec hv
         exact int_holds _
       · cases hk; cases hv; exact bit_holds _
-  · obtain ⟨g, hg, rfl⟩ := Option.map_eq_some_iff.mp hf
-    match ks, fit with
-    | [c, j], fit =>
-      obtain ⟨_, -, hk⟩ := Option.bind_eq_some_iff.mp hk
+  · match ks, fit with
+    | c :: j :: js, fit =>
+    obtain ⟨_, -, found⟩ := Option.bind_eq_some_iff.mp hk
+    clear hk
+    split at hf
+    · next hw =>
+      cases hf
+      rw [ite_eq_left hw] at found
+      obtain ⟨cs, hc, rfl⟩ := Option.map_eq_some_iff.mp found
+      obtain ⟨-, ms, rfl, ordered, mem⟩ := the_spec hv
+      refine ⟨ms, rfl, ordered, fun m hm => ?_⟩
+      obtain ⟨y, hy, e⟩ := (mem m).mp hm
+      obtain ⟨vs, hvs, e⟩ := Option.bind_eq_some_iff.mp e
+      rw [← Members.parts_eq, Members.parts_iff] at e
+      exact columns_fill hc (e ▸ fit.2.each (rows y hy.1) hvs)
+    next hw =>
+    rw [ite_eq_right hw] at found
+    split at hf
+    · next one =>
+      cases List.isEmpty_iff.mp one
+      cases js with
+      | cons _ _ => nomatch fit.2.2
+      | nil =>
+      obtain ⟨g, hg, rfl⟩ := Option.map_eq_some_iff.mp hf
       have m := of_lookup hg
       simp only [observing, List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at m
       rcases m with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
       · obtain ⟨_, -, h⟩ := the_spec hv
         obtain ⟨_, -, rfl⟩ := Option.map_eq_some_iff.mp h
-        exact join_holds hk (.inl (number_holds _))
+        exact join_holds found (.inl (number_holds _))
       · obtain ⟨_, -, h⟩ := the_spec hv
         obtain ⟨_, -, rfl⟩ := Option.map_eq_some_iff.mp h
-        exact join_holds hk (.inl (number_holds _))
+        exact join_holds found (.inl (number_holds _))
       · obtain ⟨_, rfl, -⟩ := the_spec hv
-        exact join_holds hk (.inl (number_holds _))
+        exact join_holds found (.inl (number_holds _))
       · obtain ⟨_, rfl, -⟩ := the_spec hv
-        exact join_holds hk (.inl (number_holds _))
-      · cases hk
-        obtain ⟨y, hy, -, he⟩ := the_spec hv
-        exact fit.2.1 (rows y hy.1) he
+        exact join_holds found (.inl (number_holds _))
+      · obtain ⟨y, hy, -, he⟩ := the_spec hv
+        exact join_holds (j := .nothing) found (.inr (fit.2.1 (rows y hy.1) he))
       · cases hv
-        exact join_holds hk (.inl (bit_holds _))
+        exact join_holds found (.inl (bit_holds _))
+    · contradiction
   · contradiction
 
 /-! ### The order of the names -/
@@ -657,8 +921,17 @@ theorem plain_holds {w : Nat} (y : Data) {xs : Items} {s : Scope} {k : Kind} {f 
       obtain ⟨j, hj, hk⟩ := Option.bind_eq_some_iff.mp hk
       obtain ⟨js, hjs, hk⟩ := Option.bind_eq_some_iff.mp hk
       exact operators_right ho _ _ _ _ _ hk hf ⟨one hj hg, many hjs hgs⟩ _ _ hx hv
-    · next ho =>
-      rw [ho, ite_eq_right (by simp)] at hk
+    · next p ho hp =>
+      rw [ho, hp, ite_eq_right nofun, ite_eq_left (by rfl)] at hk
+      obtain ⟨g, hg, hf⟩ := Option.bind_eq_some_iff.mp hf
+      obtain ⟨gs, hgs, rfl⟩ := Option.map_eq_some_iff.mp hf
+      obtain ⟨j, hj, hk⟩ := Option.bind_eq_some_iff.mp hk
+      obtain ⟨js, hjs, hk⟩ := Option.bind_eq_some_iff.mp hk
+      obtain ⟨vs, hvs, hv⟩ := Option.bind_eq_some_iff.mp hv
+      have fit : Fit _ (j :: js) (g :: gs) := ⟨one hj hg, many hjs hgs⟩
+      exact relations_hold hp hk (fit.each hx hvs) (the_spec hv)
+    · next ho hp =>
+      rw [ho, hp, ite_eq_right nofun, ite_eq_right nofun] at hk
       obtain ⟨F, -, hf⟩ := Option.bind_eq_some_iff.mp hf
       obtain ⟨vs, hvs, rfl⟩ := Option.map_eq_some_iff.mp hf
       obtain ⟨us, hu, hv⟩ := Option.bind_eq_some_iff.mp hv
@@ -676,7 +949,7 @@ theorem term_holds : (d : Data) → {s : Scope} → {k : Kind} → {f : Fun} →
   | .bool _, _, _, _, hk, hf, _, _, _, hv => by
     rw [kind] at hk; rw [term] at hf; cases hk; cases hf; cases hv; exact bit_holds _
   | .word _, _, _, _, hk, hf, _, _, _, hv => by
-    rw [kind] at hk; rw [term] at hf; cases hf; cases hv; exact ⟨hk, trivial⟩
+    rw [kind] at hk; rw [term] at hf; cases hf; cases hv; exact kind_holds hk trivial
   | .object _, _, _, _, _, hf, _, _, _, _ => by rw [term] at hf; contradiction
   | .list .nil, _, _, _, _, hf, _, _, _, _ => by rw [term] at hf; contradiction
   | .list (.cons (.word w) xs), _, _, _, hk, hf, _, _, hx, hv => by
@@ -702,7 +975,12 @@ theorem term_holds : (d : Data) → {s : Scope} → {k : Kind} → {f : Fun} →
 theorem operation_holds (w : Nat) : (xs : Items) → {s : Scope} → {k : Kind} → {f : Fun} →
     kindOf w xs s = some k → operation library w xs = some f →
     ∀ {x v}, s.Holds x → f x = some v → k.Holds v
-  | .nil, _, _, _, _, hf, _, _, _, _ => by rw [operation] at hf; contradiction
+  | .nil, _, _, _, hk, hf, _, _, _, hv => by
+    rw [kindOf] at hk
+    rw [operation] at hf
+    split at hf
+    · next hw => rw [ite_eq_left hw] at hk; cases hk; cases hf; cases hv; rfl
+    · contradiction
   | .cons (.object ds) xs, _, _, _, hk, hf, _, _, hx, hv => by
     rw [kindOf.eq_def] at hk
     rw [operation.eq_def] at hf
@@ -770,7 +1048,7 @@ theorem domain_holds : (d : Data) → {s : Scope} → {k : Kind} → {D : Env �
     obtain ⟨f, m, hv⟩ := hv
     obtain ⟨j, hj, holds⟩ := (terms_fit xs hks hfs).mem f m
     exact all_holds hk (.inr ⟨j, hj, holds hx hv⟩)
-  | .object (.cons n (.list xs) .nil), _, _, _, hk, hf, _, _, _, hv => by
+  | .object (.cons n (.list xs) .nil), _, _, _, hk, hf, _, _, hx, hv => by
     rw [valued] at hk
     rw [domain] at hf
     split at hf
@@ -786,13 +1064,42 @@ theorem domain_holds : (d : Data) → {s : Scope} → {k : Kind} → {D : Env �
     · next hn =>
       rw [ite_eq_right hn] at hk
       split at hf
-      · obtain ⟨⟨F, ys⟩, -, hf⟩ := Option.bind_eq_some_iff.mp hf
+      · next hm =>
+        subst hm
+        rw [ite_eq_right (by decide), ite_eq_right (by decide)] at hk
+        obtain ⟨⟨F, ys⟩, -, hf⟩ := Option.bind_eq_some_iff.mp hf
         obtain ⟨vs, hvs, rfl⟩ := Option.map_eq_some_iff.mp hf
         obtain ⟨us, hu, hv⟩ := hv
         split at hk
         · cases hk; exact results_hold hvs hu hv
         · contradiction
-      · contradiction
+      · split at hf
+        · next hs =>
+          rw [ite_eq_left hs] at hk
+          obtain ⟨cs, hc, hk⟩ := Option.bind_eq_some_iff.mp hk
+          obtain ⟨Ds, hD, rfl⟩ := Option.map_eq_some_iff.mp hf
+          obtain ⟨ms, rfl, ordered, across⟩ := hv
+          have fills := fun m hm => axes_fill xs hc hD hx (across m hm)
+          match cs, hk with
+          | c :: cs, hk => cases hk; exact ⟨ms, rfl, ordered, fills⟩
+        · next hs =>
+          rw [ite_eq_right hs] at hk
+          split at hf
+          · next hi =>
+            rw [ite_eq_left hi] at hk
+            obtain ⟨j, hj, hk⟩ := Option.bind_eq_some_iff.mp hk
+            obtain ⟨f, term_eq, rfl⟩ := Option.map_eq_some_iff.mp hf
+            obtain ⟨ms, a, hs, ha, rfl⟩ := hv
+            have holds := term_holds (.list xs) hj term_eq hx hs
+            split at hk
+            · cases hk
+              obtain ⟨_, ⟨⟩, -, fills⟩ := holds
+              have ⟨h, plain⟩ := (fills _ ha).1
+              exact kind_holds h plain
+            · cases holds; nomatch ha
+            · nomatch holds.1
+            · contradiction
+          · contradiction
   | .int _, _, _, _, _, hf, _, _, _, _ => by simp [domain] at hf
   | .bool _, _, _, _, _, hf, _, _, _, _ => by simp [domain] at hf
   | .object .nil, _, _, _, _, hf, _, _, _, _ => by simp [domain] at hf
@@ -801,6 +1108,35 @@ theorem domain_holds : (d : Data) → {s : Scope} → {k : Kind} → {D : Env �
   | .object (.cons _ (.bool _) _), _, _, _, _, hf, _, _, _, _ => by simp [domain] at hf
   | .object (.cons _ (.object _) _), _, _, _, _, hf, _, _, _, _ => by simp [domain] at hf
   | .object (.cons _ (.list _) (.cons _ _ _)), _, _, _, _, hf, _, _, _, _ => by simp [domain] at hf
+
+/-- A tuple with one value from each domain has the kinds of these domains. -/
+theorem axes_fill : (ds : Items) → {s : Scope} → {cs : List Column} →
+    {Ds : List (Env → Value → Prop)} → sides ds s = some cs → axes library ds = some Ds →
+    ∀ {x m}, s.Holds x → Across Ds x m → Fills cs m
+  | .nil, _, _, _, hk, hf, _, m, _, hm => by
+    rw [sides] at hk
+    rw [axes] at hf
+    cases hk
+    cases hf
+    cases m with
+    | nil => trivial
+    | cons _ _ => exact hm
+  | .cons (.word _) _, _, _, _, hk, _, _, _, _, _ => by rw [sides] at hk; contradiction
+  | .cons d ds, _, _, _, hk, hf, _, m, hx, hm => by
+    rw [sides] at hk
+    · rw [axes] at hf
+      obtain ⟨c, hc, hk⟩ := Option.bind_eq_some_iff.mp hk
+      obtain ⟨cs, hs, rfl⟩ := Option.map_eq_some_iff.mp hk
+      obtain ⟨k, hk, hc⟩ := Option.bind_eq_some_iff.mp hc
+      obtain ⟨D, hD, hf⟩ := Option.bind_eq_some_iff.mp hf
+      obtain ⟨Ds, hDs, rfl⟩ := Option.map_eq_some_iff.mp hf
+      cases m with
+      | nil => exact hm.elim
+      | cons a m =>
+        exact ⟨column_holds hc (domain_holds d hk hD hx hm.1), axes_fill ds hs hDs hx hm.2⟩
+    · rintro w rfl
+      rw [sides] at hk
+      contradiction
 
 /-- A row has a value for each name. It has the kind of the name's domain if the values that
 the domain mentions have theirs. -/
@@ -850,7 +1186,7 @@ theorem condition_decided {d : Data} {s : Scope} (ok : Kind.truth.is (kind d s) 
   | none => exact .inl rfl
   | some v =>
     have hl : Kind.all .truth [k] = some l := by rw [Kind.all, hl]; rfl
-    obtain ⟨b, rfl⟩ := (place_holds hl nofun k (.head _) (term_holds d hk hf hx hv)).truth
+    obtain ⟨b, rfl⟩ := (place_holds hl (.inr rfl) k (.head _) (term_holds d hk hf hx hv)).truth
     exact .inr ⟨b, rfl⟩
 
 /-- A cost and its parts, in one form for a number and for a tuple. -/
@@ -976,7 +1312,7 @@ theorem cost_defined {c : Data} (ha : a = .min c ∨ a = .max c)
   obtain ⟨ks, l, fs, hks, hl, hfs, rfl⟩ := cost_parts ok hg
   have numbers : ∀ f ∈ fs, ∀ v, f x = some v → ∃ q, v = .number q := fun f m v hv => by
     obtain ⟨k, hk, holds⟩ := (terms_fit _ hks hfs).mem f m
-    exact (place_holds hl nofun k hk (holds fits hv)).number
+    exact (place_holds hl (.inl rfl) k hk (holds fits hv)).number
   exact ⟨fs, _, hfs, hg, numbers, numbers_undefined numbers⟩
 
 /-- Two values in scope that are the same number are the same value. -/
@@ -992,6 +1328,22 @@ theorem equal_numbers (h : meaning library ⟨.named ds, rule, a⟩ = some m) {x
     obtain ⟨k, hk⟩ := Option.isSome_iff_exists.mp (known n hn)
     exact (fits n k v hk hv).one_form hq
   rw [one hx hv hq, one hy hw hr]
+
+/-- Two sets in scope that have the same members are the same value. -/
+theorem equal_sets (h : meaning library ⟨.named ds, rule, a⟩ = some m) {x y : Env}
+    (hx : m.inScope x) (hy : m.inScope y) {n p : Nat} {s t : List Tuple}
+    (hs : x.lookup n = some (.set s)) (ht : y.lookup p = some (.set t))
+    (same : ∀ m, m ∈ s ↔ m ∈ t) : s = t := by
+  have one {x n s} (hx : m.inScope x) (hs : x.lookup n = some (.set s)) : Ordered s := by
+    obtain ⟨c, _, _, _, -, fits, names, known, -⟩ := checked h hx
+    have hn : n ∈ Fields.names ds := names ▸ Decidable.byContradiction fun no => by
+      rw [lookup_none no] at hs; cases hs
+    obtain ⟨k, hk⟩ := Option.isSome_iff_exists.mp (known n hn)
+    have holds := fits n k _ hk hs
+    match k, holds with
+    | .set none, holds => cases holds; exact .nil
+    | .set (some _), ⟨_, e, ordered, _⟩ => cases e; exact ordered
+  exact ordered_unique (one hx hs) (one hy ht) same
 
 end
 

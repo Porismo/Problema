@@ -4,6 +4,37 @@ namespace Problema
 
 universe u v w
 
+/-- What stands at some place of a list is a member. This and the next two facts are in Lean's own
+library too, with proofs that need much more, and a certificate would have to carry it. -/
+theorem mem_at {α : Type u} {x : α} : {l : List α} → {i : Nat} → l[i]? = some x → x ∈ l
+  | [], _, h => by cases h
+  | _ :: _, 0, h => by cases h; exact .head _
+  | _ :: l, i+1, h => .tail _ (mem_at (l := l) (i := i) h)
+
+private theorem countdown {n : Nat} (x : Fin n) : (i : Nat) → (h : i ≤ n) → (l : List (Fin n)) →
+    (x ∈ Fin.foldr.loop n (fun i l => i :: l) i h l ↔ x.val < i ∨ x ∈ l)
+  | 0, _, _ => ⟨.inr, fun h => h.resolve_left (Nat.not_lt_zero _)⟩
+  | i+1, h, l => (countdown x i _ (⟨i, h⟩ :: l)).trans <| by
+    rw [List.mem_cons, Fin.ext_iff, ← or_assoc, Nat.lt_succ_iff, Nat.le_iff_lt_or_eq]
+
+private theorem countdown_once {n : Nat} : (i : Nat) → (h : i ≤ n) → (l : List (Fin n)) →
+    l.Nodup → (∀ x ∈ l, i ≤ x.val) → (Fin.foldr.loop n (fun i l => i :: l) i h l).Nodup
+  | 0, _, _, nd, _ => nd
+  | i+1, h, l, nd, low => by
+    refine countdown_once i _ (⟨i, h⟩ :: l)
+      (List.nodup_cons.mpr ⟨fun m => Nat.not_succ_le_self i (low _ m), nd⟩) fun x m => ?_
+    rcases List.mem_cons.mp m with rfl | m
+    · exact Nat.le_refl i
+    · exact Nat.le_of_succ_le (low x m)
+
+/-- `List.finRange n` has every number below `n`. -/
+theorem every_below {n : Nat} (x : Fin n) : x ∈ List.finRange n :=
+  (countdown x n _ []).mpr (.inl x.isLt)
+
+/-- `List.finRange n` has no number twice. -/
+theorem once_below (n : Nat) : (List.finRange n).Nodup :=
+  countdown_once n _ [] .nil (List.forall_mem_nil _)
+
 /-- A finite predicate with a complete enumeration and no duplicates. -/
 structure Domain (α : Type u) where
   holds : α → Prop

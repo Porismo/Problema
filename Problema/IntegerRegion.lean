@@ -502,6 +502,8 @@ inductive Query where
   | unrank (i : Cell) (axis : Nat)
   | extremum (greatest : Bool) (mask : List Bool)
 
+-- Points are compared by their decidable equality, without the order that comes with it.
+attribute [-instance] Int.instLinearOrderPackage in
 def observe (bs : Box) (l h : Int) : Query → Cell
   | .population => some (points bs l h).length
   | .position xs => do

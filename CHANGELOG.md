@@ -8,6 +8,32 @@ What changed, newest first. Dates are those of the merge.
 
 ### 2026-12-30
 
+- Finite sets and relations are values in
+  [the general language](docs/guide.md#sets-and-relations). A set can be the value of
+  an unknown, stand in a rule, a cost or a claim, come from a question about other
+  unknowns, and be the answer. Until now this language could only use the answers to
+  questions in the form with `"sets"`, which stays as it is.
+  - The domain `{"subset": [axis, …]}` has all sets of tuples with one value from each
+    axis, and `{"in": S}` has the members of a set. The new expressions are `set`,
+    `in`, `size`, `subset`, `union`, `intersection` and `difference`. A set can also
+    be collected from the solutions of an inner question.
+  - Sets with the same members are one value (`Collects.unique`). The definitions of
+    the operators contain no algorithm, and `Members.operators_right` proves that the
+    algorithms of the library calculate what they say.
+  - If the form with `"sets"` refuses a question that the general language can
+    answer, the message shows how.
+  - The search for the answer to a general question may visit 131,072 values instead
+    of 65,536.
+  - Questions without sets cost the two kernels about as much as before. Some older
+    proofs no longer need large parts of Lean's own library, which every certificate
+    carried.
+  - Lean compares values faster. A question with a list of 1,000 values ran into the
+    time limit. Now the two kernels take 19 seconds for it together.
+- Finite questions with a table of ten to twelve columns are certified also if they
+  have fewer than ten names. Until now Lean refused the proof.
+- If a question in the general language is not written right, the message shows how to
+  write it.
+
 - A question in the general language can use
   [the answer to any question of the dictionary](docs/guide.md#the-answer-to-any-question):
   `["answer", {question}]` is a value, also if the other question is about logic,
@@ -20,7 +46,7 @@ What changed, newest first. Dates are those of the merge.
     one expression can take the answers for many values, up to 32 questions in all.
 - The [questions that nobody here wrote](standard/outside/README.md) are asked
   again, now each as one question. Problema can state 1,355 of the 1,420 and
-  certifies 1,296, each with one certificate. Before, it stated 1,208 and certified
+  certifies 1,298, each with one certificate. Before, it stated 1,208 and certified
   1,172, and a script joined the answers to 314 of these in a step that nobody
   proved. No answer differs from the published one.
 - The search goes through a long range only as far as it has to. So

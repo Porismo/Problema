@@ -22,14 +22,14 @@ abbrev Kind.type : Kind → Type
   | .label => String
 
 instance : (k : Kind) → BEq k.type
-  | .integer => (inferInstance : BEq Int)
-  | .bit => (inferInstance : BEq Bool)
-  | .label => (inferInstance : BEq String)
+  | .integer => (instBEqOfDecidableEq : BEq Int)
+  | .bit => (instBEqOfDecidableEq : BEq Bool)
+  | .label => (instBEqOfDecidableEq : BEq String)
 
 instance : (k : Kind) → LawfulBEq k.type
-  | .integer => (inferInstance : LawfulBEq Int)
-  | .bit => (inferInstance : LawfulBEq Bool)
-  | .label => (inferInstance : LawfulBEq String)
+  | .integer => (instLawfulBEq : @LawfulBEq Int instBEqOfDecidableEq)
+  | .bit => (instLawfulBEq : @LawfulBEq Bool instBEqOfDecidableEq)
+  | .label => (instLawfulBEq : @LawfulBEq String instBEqOfDecidableEq)
 
 instance : (k : Kind) → DecidableEq k.type
   | .integer => (inferInstance : DecidableEq Int)

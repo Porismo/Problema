@@ -15,7 +15,7 @@ def beginnings : List (Nat × Nat) := [
   (w!"count", w!"the number of "), (w!"exists", w!"there is "), (w!"prove", w!"every "),
   (w!"sum", w!"the sum of "), (w!"product", w!"the product of "),
   (w!"min", w!"the least value of "), (w!"max", w!"the greatest value of "),
-  (w!"unique", w!"the value of ")]
+  (w!"unique", w!"the value of "), (w!"set", w!"the set of ")]
 
 def beginning (w : Nat) : List Nat := Word.bytes ((beginnings.lookup w).getD 0)
 
@@ -43,6 +43,9 @@ def expr : Data → List Nat
       40 :: (beginning w ++ (names true ds ++ (given r (expr r) ++ (t!" satisfies " ++ (expr e ++ [41])))))
     else 40 :: (beginning w ++ (expr e ++ (across w ++
       (names true ds ++ (given r (expr r) ++ [41])))))
+  | .list (.cons (.word w) (.cons (.object ds) (.cons r (.cons e es)))) =>
+    40 :: (beginning w ++ (t!"tuple(" ++ (expr e ++ (chain w!", " 41 false es ++ (across w ++
+      (names true ds ++ (given r (expr r) ++ [41])))))))
   | .list (.cons (.word f) xs) =>
     if f = w!"var" then Wording.name xs
     else if f = w!"table" then table xs
@@ -68,23 +71,36 @@ def names (first : Bool) : Fields → List Nat
 def values : Data → List Nat
   | .word w => if w = w!"integer" then integers else if w = w!"rational" then rationals else []
   | .list xs => 91 :: chain w!", " 93 true xs
-  | .object (.cons n d .nil) => if n = w!"from" then t!"the results of " ++ expr d else ends d
+  | .object (.cons n d .nil) =>
+    if n = w!"from" then t!"the results of " ++ expr d
+    else if n = w!"in" then t!"the members of " ++ expr d
+    else if n = w!"subset" then t!"the subsets of " ++ sides true d
+    else ends d
   | _ => []
 def ends : Data → List Nat
   | .list (.cons a (.cons b .nil)) => expr a ++ (t!".." ++ expr b)
   | _ => []
+/-- `1..3 x ["a", "b"]` -/
+def sides (first : Bool) : Data → List Nat
+  | .list xs => sidesOf first xs
+  | _ => []
+def sidesOf (first : Bool) : Items → List Nat
+  | .nil => []
+  | .cons d ds => (if first then [] else t!" x ") ++ (values d ++ sidesOf false ds)
 end
 
 mutual
 /-- The operators in an expression. `least` stands for a question about a least or a greatest
-value, and `range` for the values `a..b` of a name. -/
+value, `range` for the values `a..b` of a name, and `subsets` and `members` for all subsets of
+something and the members of a set as its values. -/
 def words : Data → List Nat
   | .list (.cons (.word w) (.cons (.object ds) xs)) =>
     if w = w!"answer" then [w] else
-      (if w = w!"min" || w = w!"max" then [w!"least"] else []) ++ (wordsIn ds ++ wordsOf xs)
+      (if w = w!"min" || w = w!"max" then [w!"least"] else if w = w!"set" then [w] else []) ++
+        (wordsIn ds ++ wordsOf xs)
   | .list (.cons (.word f) xs) =>
     if f = w!"table" then wordsAt xs
-    else if (operators.lookup f).isSome then f :: wordsOf xs
+    else if (operators.lookup f).isSome || (relations.lookup f).isSome then f :: wordsOf xs
     else []
   | _ => []
 def wordsAt : Items → List Nat
@@ -95,10 +111,19 @@ def wordsOf : Items → List Nat
   | .cons x xs => words x ++ wordsOf xs
 def wordsIn : Fields → List Nat
   | .nil => []
-  | .cons _ (.list xs) ds => wordsOf xs ++ wordsIn ds
-  | .cons _ (.object (.cons n (.list xs) .nil)) ds =>
-    (if n = w!"range" then n :: wordsOf xs else []) ++ wordsIn ds
-  | .cons _ _ ds => wordsIn ds
+  | .cons _ d ds => wordsFor d ++ wordsIn ds
+/-- The same in the values of a name. -/
+def wordsFor : Data → List Nat
+  | .list xs => wordsOf xs
+  | .object (.cons n (.list xs) .nil) =>
+    if n = w!"range" then n :: wordsOf xs
+    else if n = w!"subset" then w!"subsets" :: wordsAcross xs
+    else if n = w!"in" then w!"members" :: words (.list xs)
+    else []
+  | _ => []
+def wordsAcross : Items → List Nat
+  | .nil => []
+  | .cons d ds => wordsFor d ++ wordsAcross ds
 end
 
 /-- The operators in a question. -/
@@ -116,6 +141,16 @@ def notes : List (Nat × Nat) := [
     negative powers."),
   (w!"when", w!"when(c, e) is e if c is true. Otherwise it has no value."),
   (w!"least", w!"A least or a greatest value leaves out what has no value."),
+  (w!"set", w!"A set has each of its members once, in no particular order. It has no value if one \
+    of its members has none."),
+  (w!"in", w!"in(e, s) is true if e is a member of s. With more parts before s, their tuple is \
+    the member."),
+  (w!"size", w!"size(s) is the number of members of s."),
+  (w!"subset", w!"subset(s, t) is true if every member of s is a member of t."),
+  (w!"difference", w!"difference(s, t) has the members of s that are no members of t."),
+  (w!"subsets", w!"The subsets of A are all sets with members from A, also the empty set. A x B \
+    stands for the tuples with one part from A and one from B."),
+  (w!"members", w!"A name that ranges over the members of a set without a value has no values."),
   (w!"range", w!"a..b stands for the integers from a to b. It is empty if a or b has no value."),
   (w!"answer", w!"answer(...) is the answer to a question: a number, a truth value or the class \
     \"empty\", \"singleton\", \"boundedMany\" or \"unbounded\" of its solutions. If the question \
@@ -293,7 +328,7 @@ def inner (w : Nat) : Nat → List Nat → Option (Data × List Nat)
       let (ds, cs) ← binders true f (← strip (across w) cs)
       let (r, cs) ← condition f cs
       let cs ← strip [41] cs
-      some (.list (.cons (.word w) (.cons (.object ds) (.cons r (.cons e .nil)))), cs)
+      some (.list (.cons (.word w) (.cons (.object ds) (.cons r (costs e)))), cs)
 def condition : Nat → List Nat → Option (Data × List Nat)
   | 0, _ => none
   | f + 1, cs =>
@@ -330,10 +365,16 @@ def range : Nat → List Nat → Option (Data × List Nat)
       | none =>
       match strip t!"rational numbers" r with
       | some r => some (.word w!"rational", r)
+      | none =>
+      match strip t!"subsets of " r with
+      | some r => (across? f r).map fun (xs, r) => (.object (.cons w!"subset" (.list xs) .nil), r)
       | none => do
-        let (d, r) ← term f (← strip t!"results of " r)
+        let (n, r) ← match strip t!"members of " r with
+          | some r => some (w!"in", r)
+          | none => (strip t!"results of " r).map fun r => (w!"from", r)
+        let (d, r) ← term f r
         match d with
-        | .list xs => some (.object (.cons w!"from" (.list xs) .nil), r)
+        | .list xs => some (.object (.cons n (.list xs) .nil), r)
         | _ => none
     | none =>
       match strip [91] cs with
@@ -342,6 +383,14 @@ def range : Nat → List Nat → Option (Data × List Nat)
         let (a, cs) ← term f cs
         let (b, cs) ← term f (← strip t!".." cs)
         some (.object (.cons w!"range" (.list (.cons a (.cons b .nil))) .nil), cs)
+/-- Read `1..3 x ["a", "b"]`. -/
+def across? : Nat → List Nat → Option (Items × List Nat)
+  | 0, _ => none
+  | f + 1, cs => do
+    let (d, cs) ← range f cs
+    match strip t!" x " cs with
+    | some cs => (across? f cs).map fun (ds, cs) => (.cons d ds, cs)
+    | none => some (.cons d .nil, cs)
 end
 
 /-- Read the names and their values, up to and including `Require`. Lines before them only

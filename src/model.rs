@@ -134,6 +134,16 @@ pub(crate) fn predicate(e: &V) -> Result<String> {
     }
 }
 
+/// The number of columns in the widest table.
+fn widest(e: &V) -> usize {
+    let (columns, parts) = match op(e) {
+        Ok(("table", [V::Array(cols), _])) => (cols.len(), &cols[..]),
+        Ok((_, args)) => (0, args),
+        Err(_) => (0, &[][..]),
+    };
+    parts.iter().map(widest).fold(columns, usize::max)
+}
+
 pub(crate) fn expression(e: &V, vars: &Vars, ty: Ty) -> Result<String> {
     fn visit(v: &V, vars: &Vars, depth: usize, n: &mut usize) -> Result<(Ty, String)> {
         *n += 1;
@@ -432,9 +442,10 @@ impl Model {
             } else {
                 predicates.join(" ∧ ")
             };
-            // Equality of a row takes one instance for each axis. Lean stops at
-            // 128 nested goals, which ten axes exceed.
-            let instances = if m.axes.len() > 9 {
+            // Equality of a row takes one instance for each part. Lean stops at
+            // 128 nested goals, which ten parts exceed.
+            let tables = ["where", "cost", "claim"].map(|k| widest(&p[k]));
+            let instances = if tables.into_iter().fold(m.axes.len(), usize::max) > 9 {
                 "set_option synthInstance.maxSize 1024\n"
             } else {
                 ""

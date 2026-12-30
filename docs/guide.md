@@ -46,6 +46,7 @@ Each row runs from the repository root. Follow the link for the method, its limi
 | Combine families, conditions and other questions in [one question](#the-general-language) | `problema generate examples/general/joint.json` |
 | Minimize [any cost](#the-general-language), or one cost and then another | `problema generate examples/general/route.json` |
 | Test [any claim](#the-general-language) | `problema generate examples/general/euler.json` |
+| Choose [a set or a relation](#sets-and-relations) by any rule and cost | `problema generate examples/general/knapsack.json` |
 | Find where [a result changes](#compare-results) | `problema generate examples/general/changes.json` |
 | Bound the [length of every run](#bound-the-length-of-a-run) of a process | `problema generate examples/general/length.json` |
 | [Invert tests for a confidence set](#finite-hypothesis-tests-and-confidence-intervals) | `problema family examples/inference.json` |
@@ -542,9 +543,9 @@ older annotated certificates whose provenance omits a required theorem.
 ## The general language
 
 One question can combine everything on this page. An unknown is a number, a
-truth value or a label. The result of a family and the answer to a question
-about other unknowns are values too, so they can stand in a domain, in the
-rule, in a cost or in a claim.
+truth value, a label or a [finite set](#sets-and-relations) of these. The result
+of a family and the answer to a question about other unknowns are values too, so
+they can stand in a domain, in the rule, in a cost or in a claim.
 
 What is the greatest common divisor of 84 and 126, and how many divisors does
 it have? [One question](../examples/general/joint.json) asks for both numbers.
@@ -583,6 +584,9 @@ The answer is `{"g": 42, "n": 8}`, with one certificate for both numbers.
 | [primes](../examples/general/primes.json) | Which numbers up to 10, 30 and 50 are prime? A [grid](#generate-a-family) for `problema family` | 4, 10 and 15 primes |
 | [unit-fractions](../examples/general/unit-fractions.json) | Which integers $1\le x\le y\le z$ have $\frac1x+\frac1y+\frac1z=1$? | (2, 3, 6), (2, 4, 4) and (3, 3, 3) |
 | [circles](../examples/general/circles.json) | For which $n\le 40$ does $x^2+y^2=n$ have 8 integer solutions? | 5, 10, 13, 17, 20, 26, 29, 34, 37 and 40 |
+| [knapsack](../examples/general/knapsack.json) | Which of six things are worth most, if they may weigh 10 together? | `food`, `lamp`, `rope` and `stove` |
+| [transitive](../examples/general/transitive.json) | How many relations on three labels are transitive? | 171 |
+| [sum-free](../examples/general/sum-free.json) | What is the largest set of numbers up to 10 in which no sum $x+y$ of members is a member? | {1, 3, 5, 7, 9} |
 
 ### What an unknown can be
 
@@ -592,6 +596,7 @@ The answer is `{"g": 42, "n": 8}`, with one certificate for both numbers.
 | `{"range": [a, b]}` | The integers from `a` to `b` |
 | `{"from": family}` | The results of a [family](#find-a-task), written as in its `where` field |
 | `"integer"`, `"rational"` | Every integer, or every rational number |
+| `{"subset": [axis, …]}`, `{"in": S}` | [Sets](#sets-and-relations), or the members of a set |
 
 A domain can use the other unknowns. Their order does not matter, as long as
 they do not depend on each other in a circle.
@@ -625,7 +630,7 @@ of a polynomial with integer coefficients, and an exponent is at least 0. If a
 family cannot read its arguments for some values, such as −1 beads in a ring, the
 rule has to leave these out, with a condition on the names in the arguments.
 
-Numbers, conditions and labels do not mix. `["eq", ["divisors", ["coprime", a, b]], 1]`
+Numbers, conditions, labels and sets do not mix. `["eq", ["divisors", ["coprime", a, b]], 1]`
 is a condition, and `["divisors", ["coprime", a, b]]` is a number. A name has ASCII
 letters, digits and `_`.
 
@@ -640,9 +645,62 @@ such as `["div", 1, 0]`, and a value that a list repeats.
 A `cost` is a number or `["tuple", a, b, …]`, which compares `a` first and
 then `b`. A `claim` is any condition.
 
+### Sets and relations
+
+A set has finitely many members. A member is a number, a truth value or a label,
+or a tuple of these. So a relation is a set of pairs. Which things should go
+into [the bag](../examples/general/knapsack.json), if they may weigh 10 together?
+
+```json
+"domains": {"bag": {"subset": [["tent", "stove", "rope", "lamp", "food", "map"]]}},
+"where": ["le", ["sum", {"thing": {"in": ["var", "bag"]}, "weight": {"range": [1, 5]}},
+  ["table", [["var", "thing"], ["var", "weight"]], [["tent", 5], ["stove", 3], …]],
+  ["var", "weight"]], 10]
+```
+
+The answer is `{"bag": ["set", "food", "lamp", "rope", "stove"]}`. A set has two
+domains of its own.
+
+| Domain | Values |
+|---|---|
+| `{"subset": [axis]}` | All subsets of the values of this domain |
+| `{"subset": [axis, axis, …]}` | All sets of tuples with one value from each domain. [The relations on three labels](../examples/general/transitive.json) use the same list twice |
+| `{"in": S}` | The members of the set `S`, if they are single values |
+
+An axis is a list, a range, the results of a family or the members of a set. It can
+use the other unknowns, as in `{"subset": [{"range": [1, ["var", "n"]]}]}`.
+
+| Expression | Value |
+|---|---|
+| `["set", e, …]` | The set of these values. `["set"]` is empty, and `["set", ["tuple", a, b], …]` has pairs |
+| `["set", domains, rule, e, …]` | The set of `e`, or of the tuples of several expressions, at all solutions |
+| `["in", e, …, S]` | Whether this value or this tuple is a member |
+| `["size", S]` | The number of members |
+| `["subset", S, T]` | Whether every member of `S` is one of `T` |
+| `["union", S, T]`, `["intersection", S, T]` | The members of one or of all, also of more than two sets |
+| `["difference", S, T]` | The members of `S` that are not in `T` |
+
+`eq`, `ne`, `distinct`, `if`, `when` and `unique` work with sets too. Two sets are
+equal if they have the same members. The order and repetitions make no
+difference. An answer names each member once: numbers by size, then `false` and
+`true`, then labels by their letters. A set without a value for one of its
+members has no value.
+
+The members of a set have one kind and equally many parts. There are no sets of
+sets, and a cost or an argument of a family is no set. Use `["size", S]` or a
+`sum` over its members there.
+
+The search tries all subsets, so there is room for few members. 12 of them have
+4,096 subsets, and the rule can take a sum over each. With a short rule there is
+room for 13, and 15 are the limit in any case. So the relations on three labels,
+which have 9 pairs, are no problem, and four labels with 16 pairs are too many. A
+set that the search does not have to find can have up to 4,096 members. The
+[form with `"sets"`](#finite-sets-and-relations) finds subsets of larger bases.
+If it refuses a question that this language can answer, the message shows how.
+
 ### The answer to any question
 
-Sets, relations and systems of integers have [forms of their own](#find-a-task).
+Logic, large sets and systems of integers have [forms of their own](#find-a-task).
 `["answer", {…}]` stands for the answer to such a question. It can ask for
 `count`, `min`, `max`, `prove`, `prove-le` or `classify`, so that the answer is a
 number, a truth value or a label. With `min` or `max` it is the least or the greatest
@@ -715,12 +773,13 @@ least one.
 
 Problema chooses the unknowns one after another, as soon as their domains are
 known. It tests each part of an `and` as soon as the names in it have values, so
-add conditions that fail early. The search may visit 65,536 values and parts of
-expressions. Lean repeats all of them. A range can be longer if something in its
-first part settles the question, such as a small divisor of a number that is not
-prime. It can also be longer if other conditions limit the unknown, as they limit an
-`"integer"`. If $x^2=144$ and $x$ goes from 0 to $10^{12}$, the search needs only a
-few values.
+add conditions that fail early. The search may visit 131,072 values, members of sets
+and parts of expressions. Lean repeats all of them. To compare long lists or large sets,
+or to put many values in order, counts too. A range can be longer if something in its
+first part settles the question, such as a small divisor of a number that is not prime.
+It can also be longer if other conditions limit the unknown, as they limit an
+`"integer"`. If $x^2=144$ and $x$ goes from 0 to $10^{12}$, the search needs only a few
+values.
 
 `"integer"` and `"rational"` have no end, so the rule has to limit the unknown.
 Problema finds the limits itself. $x^2+y^2=25$ and $xy=12$ limit both unknowns, and
@@ -1034,6 +1093,10 @@ This smaller grid produces 12 instances. A concrete problem has one `where` and
 one `ask`, as in `{"where":["square",9],"ask":"all"}`.
 
 ## Finite sets and relations
+
+This is the short form for questions about sets alone. It finds subsets of large
+universes, and a `family` can use it. To combine sets with numbers, families and
+other questions, use them as values of [the general language](#sets-and-relations).
 
 Which subsets of three labels have at most two members?
 

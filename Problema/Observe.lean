@@ -15,6 +15,12 @@ theorem the_eq {p : Value → Prop} {v : Value} (h : p v) (u : ∀ w, p w → w 
   rw [the, dite_eq_left e]
   exact congrArg some (u _ e.choose_spec.1)
 
+theorem the_some {p : Value → Prop} {v : Value} (h : the p = some v) : p v := by
+  unfold the at h
+  split at h
+  · next e => cases h; exact e.choose_spec.1
+  · contradiction
+
 theorem the_none {p : Value → Prop} (h : ∀ v, ¬ p v) : the p = none := by
   rw [the, dite_eq_right]
   exact fun ⟨v, hv, _⟩ => h v hv
@@ -76,9 +82,59 @@ noncomputable def observers : List (Nat × (List (Option Value) → Option Value
   (w!"unique", fun | [v] => v | _ => none),
   (w!"prove", fun vs => some (.bit (vs.all yes)))]
 
+/-- The core library has this for every monad, with a proof that needs much more. -/
+theorem mapM_cons {α β : Type} (f : α → Option β) (x : α) (l : List α) :
+    (x :: l).mapM f = (f x).bind fun y => (l.mapM f).map (y :: ·) := by
+  have go : ∀ (l : List α) (done : List β),
+      List.mapM.loop f l done = (List.mapM.loop f l []).map (done.reverse ++ ·) := by
+    intro l
+    induction l with
+    | nil => exact fun done => congrArg some (List.append_nil _).symm
+    | cons x l ih =>
+      intro done
+      show (f x).bind (fun y => List.mapM.loop f l (y :: done)) =
+        ((f x).bind fun y => List.mapM.loop f l [y]).map _
+      cases f x with
+      | none => rfl
+      | some y =>
+        show List.mapM.loop f l (y :: done) = (List.mapM.loop f l [y]).map _
+        rw [ih (y :: done), ih [y], Option.map_map]
+        refine congrArg (Option.map · _) (funext fun ys => ?_)
+        show (y :: done).reverse ++ ys = done.reverse ++ ([y].reverse ++ ys)
+        rw [List.reverse_cons, List.append_assoc]
+        rfl
+  exact congrArg _ (funext fun y => go l [y])
+
+/-- Two lists without repetitions that have the same members are the same up to their order. -/
+theorem same_members {α : Type} : {xs ys : List α} → xs.Nodup → ys.Nodup →
+    (∀ x, x ∈ xs ↔ x ∈ ys) → xs.Perm ys
+  | [], [], _, _, _ => .nil
+  | [], y :: _, _, _, h => nomatch (h y).mpr (.head _)
+  | x :: xs, ys, hx, hy, h => by
+    obtain ⟨a, b, rfl⟩ := List.append_of_mem ((h x).mp (.head _))
+    have ⟨no, hx⟩ := List.nodup_cons.mp hx
+    have ⟨ha, hb, ne⟩ := List.pairwise_append.mp hy
+    have ⟨nb, hb⟩ := List.pairwise_cons.mp hb
+    have rest : (a ++ b).Nodup :=
+      List.pairwise_append.mpr ⟨ha, hb, fun y hy z hz => ne y hy z (.tail _ hz)⟩
+    refine (List.Perm.cons x (same_members hx rest fun y => ⟨fun m => ?_, fun m => ?_⟩)).trans
+      List.perm_middle.symm
+    · rcases List.mem_append.mp ((h y).mp (.tail _ m)) with m' | m'
+      · exact List.mem_append_left _ m'
+      · rcases List.mem_cons.mp m' with rfl | m'
+        · exact absurd m no
+        · exact List.mem_append_right _ m'
+    · have m' : y ∈ a ++ x :: b := (List.mem_append.mp m).elim (List.mem_append_left _) fun m =>
+        List.mem_append_right _ (.tail _ m)
+      refine (List.mem_cons.mp ((h y).mpr m')).resolve_left ?_
+      rintro rfl
+      rcases List.mem_append.mp m with m | m
+      · exact ne y m y (.head _) rfl
+      · exact nb y m rfl
+
 theorem Complete.perm {s : Env → Prop} {xs ys : List Env} (h : Complete s xs) (k : Complete s ys) :
     xs.Perm ys :=
-  (List.perm_ext_iff_of_nodup h.1 k.1).mpr fun x => (h.2 x).trans (k.2 x).symm
+  same_members h.1 k.1 fun x => (h.2 x).trans (k.2 x).symm
 
 theorem Listed.empty {ns : List Nat} {s : Env → Prop} {r : Env} {ys : List Env}
     (h : Listed ns s r ys) : ys.isEmpty = false ↔ ∃ x, s x := by
@@ -137,8 +193,8 @@ theorem total_perm {op : Rat → Rat → Rat} (swap : ∀ a b c, op (op a b) c =
 
 /-- A list of solutions, with the values of an expression at them. -/
 theorem Listed.observe {ns : List Nat} {s : Env → Prop} {r : Env} {ys : List Env}
-    (h : Listed ns s r ys) {e : Fun} (he : ∀ a b : Env, (∀ n, a.lookup n = b.lookup n) →
-      e a = e b) :
+    (h : Listed ns s r ys) {α : Type} {e : Env → α}
+    (he : ∀ a b : Env, (∀ n, a.lookup n = b.lookup n) → e a = e b) :
     (ys.map (arrange ns)).map (fun x => e (x ++ r)) = ys.map e := by
   rw [List.map_map]
   exact List.map_congr_left fun y hy => he _ _ (h.same y hy)

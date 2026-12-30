@@ -65,13 +65,28 @@ fn branches(expr: &V, path: &str, guards: &mut Vec<V>, out: &mut Vec<Branch>) ->
 /// Collect the conditions in the domains of some names.
 fn choices(domains: &V, path: &str, out: &mut Vec<Branch>) -> Result<()> {
     for (name, d) in obj(domains)? {
-        let (values, path) = match d.get("range") {
-            Some(ends) => (ends, format!("{path}/{name}/range")),
-            None => (d, format!("{path}/{name}")),
-        };
-        for (i, e) in values.as_array().into_iter().flatten().enumerate() {
-            branches(e, &format!("{path}/{i}"), &mut vec![], out)?;
+        values(d, &format!("{path}/{name}"), out)?;
+    }
+    Ok(())
+}
+
+/// Collect the conditions in one domain.
+fn values(d: &V, path: &str, out: &mut Vec<Branch>) -> Result<()> {
+    if let Some(e) = d.get("in") {
+        return branches(e, &format!("{path}/in"), &mut vec![], out);
+    }
+    if let Some(axes) = d.get("subset") {
+        for (i, axis) in array(axes)?.iter().enumerate() {
+            values(axis, &format!("{path}/subset/{i}"), out)?;
         }
+        return Ok(());
+    }
+    let (list, path) = match d.get("range") {
+        Some(ends) => (ends, format!("{path}/range")),
+        None => (d, path.to_owned()),
+    };
+    for (i, e) in list.as_array().into_iter().flatten().enumerate() {
+        branches(e, &format!("{path}/{i}"), &mut vec![], out)?;
     }
     Ok(())
 }

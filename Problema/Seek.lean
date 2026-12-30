@@ -270,7 +270,7 @@ noncomputable def after (b : Option Bool) (l : List (Option Env)) : List (Option
 noncomputable def forced {α : Type} (v : Value) (f : Value → α) : α :=
   v.rec (fun i => integer i fun i => f (.int i))
     (fun q => integer q.num fun n => natural q.den fun d => f (.ratio (mkRat n d)))
-    (fun b => f (.bit b)) fun w => f (.word w)
+    (fun b => f (.bit b)) (fun w => f (.word w)) (fun m => f (.tuple m)) fun ms => f (.set ms)
 
 /-- The names with a list of values that depends on none of the names in `ws`. -/
 noncomputable def listed (ws : List Nat) (is : List Item) :

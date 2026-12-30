@@ -70,7 +70,7 @@ fn replay_public_library_and_foundations() -> Result<()> {
         assert!(scope.is_empty());
     }
     names.sort();
-    assert_eq!(names.len(), 2371);
+    assert_eq!(names.len(), 2484);
     let r = replay::independent("Problema", &names, None)?;
     let deps = obj(&r["axioms"])?;
     let mut foundation = j!({});
@@ -880,6 +880,7 @@ fn finite_limits_and_empty_products() -> Result<()> {
         ones[format!("d{i}")] = j!(1);
         sum.push(j!(["var", format!("d{i}")]));
     }
+    let twelve = |x: V| vec![x; 12];
     let cases = [
         (
             j!({"domains":{"x":{"range":[1,4096]}},"where":true,"ask":"max","cost":["var","x"]}),
@@ -892,6 +893,11 @@ fn finite_limits_and_empty_products() -> Result<()> {
         (
             j!({"domains":digits,"where":true,"ask":"max","cost":sum}),
             ones,
+        ),
+        // A table can have more columns than the question has names.
+        (
+            j!({"domains":{"x":[0,1]},"where":["table",twelve(j!(["var","x"])),[twelve(j!(1))]],"ask":"all"}),
+            j!([{"x":1}]),
         ),
         (
             j!({"domains":{"x":{"range":[1,256]}},"where":true,"ask":"all"}),
