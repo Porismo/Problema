@@ -6,12 +6,7 @@ use crate::model::Model;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-struct Part {
-    id: String,
-    part: usize,
-    problem: V,
-}
-
+type Row = (String, V);
 type Results = Vec<(usize, V)>;
 type Group = (Vec<usize>, Vec<verify::Case>);
 
@@ -21,40 +16,25 @@ fn folder() -> Result<PathBuf> {
         .into())
 }
 
-fn parts() -> Result<Vec<Part>> {
+/// The questions that could be stated, with their identifiers.
+fn rows() -> Result<Vec<Row>> {
     let mut out = vec![];
     for line in fs::read_to_string(folder()?.join("stated.jsonl"))?.lines() {
-        let item = wire::decode(line)?;
-        let mut problems = vec![];
-        for form in item["parts"].as_array().into_iter().flatten() {
-            let mut form = form.clone();
-            // One question for every listed value, put in place of "$each".
-            match form.as_object_mut().and_then(|o| o.shift_remove("each")) {
-                None => problems.push(form),
-                Some(values) => {
-                    for value in array(&values)? {
-                        let mut problem = form.clone();
-                        replace(&mut problem, &|x| x == "$each", value);
-                        problems.push(problem);
-                    }
-                }
-            }
-        }
-        for (part, problem) in problems.into_iter().enumerate() {
-            let id = string(&item["id"])?.into();
-            out.push(Part { id, part, problem });
+        let mut item = wire::decode(line)?;
+        if let Some(problem) = item.as_object_mut().and_then(|o| o.remove("problem")) {
+            out.push((string(&item["id"])?.into(), problem));
         }
     }
     Ok(out)
 }
 
-/// Write one line for each part.
-fn record(name: &str, parts: &[Part], mut results: Results) -> Result<()> {
+/// Write one line for each question.
+fn record(name: &str, rows: &[Row], mut results: Results) -> Result<()> {
     results.sort_unstable_by_key(|(i, _)| *i);
-    ensure!(results.len() == parts.len(), "incomplete run");
+    ensure!(results.len() == rows.len(), "incomplete run");
     let mut text = String::new();
-    for ((_, result), p) in results.iter().zip(parts) {
-        text += &format!("{}\n", j!({"id":p.id,"part":p.part,"result":result}));
+    for ((_, result), (id, _)) in results.iter().zip(rows) {
+        text += &format!("{}\n", j!({"id":id,"result":result}));
     }
     Ok(fs::write(folder()?.join(name), text)?)
 }
@@ -131,11 +111,11 @@ fn replay((indices, mut cases): Group) -> std::result::Result<Results, (Group, V
 #[test]
 #[ignore = "needs OUTSIDE, the folder of stated.jsonl"]
 fn certifies_outside_questions() -> Result<()> {
-    let parts = parts()?;
+    let rows = rows()?;
     let (mut results, mut cases) = (vec![], vec![]);
-    let items = parts.iter().enumerate().collect();
+    let items = rows.iter().enumerate().collect();
     for (i, case) in share(items, || {
-        Ok(|(i, p): (usize, &Part)| (i, prepare(i, &p.problem)))
+        Ok(|(i, (_, p)): (usize, &Row)| (i, prepare(i, p)))
     })? {
         match case {
             Ok((case, volume)) => cases.push((i, case, volume)),
@@ -160,22 +140,22 @@ fn certifies_outside_questions() -> Result<()> {
             Err(((indices, _), reason)) => results.push((indices[0], reason)),
         }
     }
-    record("certified.jsonl", &parts, results)
+    record("certified.jsonl", &rows, results)
 }
 
 #[cfg(feature = "manifest")]
 #[test]
 #[ignore = "needs OUTSIDE and NIETSLOV, the path of its executable"]
 fn gives_a_second_opinion_on_outside_questions() -> Result<()> {
-    let parts = parts()?;
-    let items = parts.iter().enumerate().collect();
+    let rows = rows()?;
+    let items = rows.iter().enumerate().collect();
     let results = share(items, || {
         let mut solve = tests::nietslov()?;
-        Ok(move |(i, p): (usize, &Part)| match solve(&p.problem) {
+        Ok(move |(i, (_, p)): (usize, &Row)| match solve(p) {
             Ok(None) => (i, j!("unknown")),
             Ok(Some(answer)) => (i, j!({"answer":answer})),
             Err(error) => (i, failure("declined", &error)),
         })
     })?;
-    record("nietslov.jsonl", &parts, results)
+    record("nietslov.jsonl", &rows, results)
 }

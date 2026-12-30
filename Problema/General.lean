@@ -213,13 +213,58 @@ def fills (r : Env) : Items → Option Items
   | .cons x xs => (fill r x).bind fun x => (fills r xs).map fun xs => .cons x xs
 end
 
+/-- The question in `["answer", {…}]`. -/
+def asked : Items → Option Fields
+  | .cons (.word w) (.cons (.object fs) .nil) => if w = w!"answer" then some fs else none
+  | _ => none
+
+/-- The name `n` that `"$n"` stands for in such a question. -/
+def pointer (w : Nat) : Option Nat := if w % 256 = 36 then some (w / 256) else none
+
+mutual
+/-- The names around a question that it uses as `"$n"`. -/
+def pointers : Data → List Nat
+  | .word w => (pointer w).toList
+  | .list xs => pointersOf xs
+  | .object fs => pointersIn fs
+  | _ => []
+def pointersOf : Items → List Nat
+  | .nil => []
+  | .cons x xs => pointers x ++ pointersOf xs
+def pointersIn : Fields → List Nat
+  | .nil => []
+  | .cons _ x fs => pointers x ++ pointersIn fs
+end
+
+mutual
+/-- Write the integers with these names into a question. -/
+def point (r : Env) : Data → Option Data
+  | .word w =>
+    match pointer w with
+    | some n => match r.lookup n with
+      | some (.int i) => some (.int i)
+      | _ => none
+    | none => some (.word w)
+  | .list xs => (pointOf r xs).map .list
+  | .object fs => (pointIn r fs).map .object
+  | d => some d
+def pointOf (r : Env) : Items → Option Items
+  | .nil => some .nil
+  | .cons x xs => (point r x).bind fun x => (pointOf r xs).map fun xs => .cons x xs
+def pointIn (r : Env) : Fields → Option Fields
+  | .nil => some .nil
+  | .cons n x fs => (point r x).bind fun x => (pointIn r fs).map fun fs => .cons n x fs
+end
+
 mutual
 /-- The names that an expression mentions, including those of its inner questions. -/
 def mentions : Data → List Nat
   | .list xs =>
     match name xs with
     | some n => [n]
-    | none => mentioned xs
+    | none => match asked xs with
+      | some fs => pointersIn fs
+      | none => mentioned xs
   | .object fs => mentionedIn fs
   | _ => []
 def mentioned : Items → List Nat
@@ -244,12 +289,50 @@ def only : List Value → Option Value
   | [] => none
   | v :: vs => if vs.all fun w => decide (w = v) then some v else none
 
-/-! ### Questions about other unknowns -/
-
 open Classical in
 /-- The only value with a property. -/
 noncomputable def the (p : Value → Prop) : Option Value :=
   if h : ∃ v, p v ∧ ∀ w, p w → w = v then some h.choose else none
+
+/-! ### Answers
+
+A question of the dictionary is a value too, if its answer is one number, a truth value or a
+label. -/
+
+/-- The class of a set of solutions, as an answer says it. -/
+def label : Ask.Shape → Nat
+  | .empty => w!"empty"
+  | .singleton => w!"singleton"
+  | .boundedMany => w!"boundedMany"
+  | .unbounded => w!"unbounded"
+
+/-- The cost `c` is an integer or a rational number in the usual order, and `v` is its value. -/
+inductive Number : (C : Type) → LE C → C → Value → Prop
+  | int (i : Int) : Number Int inferInstance i (.int i)
+  | rational (q : Rat) : Number Rat inferInstance q (.number q)
+
+/-- `v` answers a question about the rows `p`: the number of solutions if it is finite, the
+truth of the claim, the class of the solutions, or the least or the greatest cost. -/
+def Answers {X A : Type} (p : X → Prop) : Question X A → Value → Prop
+  | .count, v => ∃ n : Nat, (Ask.count p).valid (some n) ∧ v = .int n
+  | .prove claim, v => ∃ b : Bool, (b = true ↔ ∀ x, p x → claim x) ∧ v = .bit b
+  | .classify, v => ∃ s, (Domain.classify p).valid s ∧ v = .word (label s)
+  | .classifySize, v => ∃ s, (classifySize p).valid s ∧ v = .word (label s)
+  | .classifyInt, v => ∃ s, (Ask.classify p).valid s ∧ v = .word (label s)
+  | @Question.min _ C i f, v => ∃ x, (Ask.optimize p f).valid x ∧ Number C i (f x) v
+  | @Question.max _ C i _ f, v => ∃ x, (Ask.greatest p f).valid x ∧ Number C i (f x) v
+  | .one, _ | .unique, _ | .all, _ => False
+
+/-- The answer to a question of the dictionary. -/
+noncomputable def worth (q : Statement) : Option Value :=
+  the fun v => ∃ r, @Problema.meaning ⟨[]⟩ q = some r ∧
+    Answers r.meaning.feasible r.meaning.question v
+
+/-- The value of `["answer", {…}]`. -/
+noncomputable def reply (fs : Fields) : Fun := fun r =>
+  ((pointIn r fs).bind fun fs => Statement.ofJson (.object fs)).bind worth
+
+/-! ### Questions about other unknowns -/
 
 /-- `q` is the value of `e` at a solution. -/
 def Attained (s : Env → Prop) (e : Fun) (q : Rat) : Prop :=
@@ -330,7 +413,11 @@ noncomputable def term : Data → Option Fun
 /-- A question about other unknowns, a table, an operator or a family. -/
 noncomputable def operation (w : Nat) : Items → Option Fun
   | .nil => none
-  | .cons (.object ds) xs => (frame ds).bind fun row => (terms xs).bind fun fs => ask w row fs
+  | .cons (.object ds) xs =>
+    if w = w!"answer" then match xs with
+      | .nil => some (reply ds)
+      | _ => none
+    else (frame ds).bind fun row => (terms xs).bind fun fs => ask w row fs
   | .cons x xs =>
     if w = w!"table" then
       match x, xs with
@@ -446,6 +533,16 @@ def answered (w : Nat) : List Kind → Option Kind
     else Kind.join .number e
   | _ => none
 
+/-- The kind of the answer to a question of the dictionary. -/
+def replied (fs : Fields) : Option Kind :=
+  match fs.get w!"ask" with
+  | some (.word w) =>
+    if w = w!"count" || w = w!"min" || w = w!"max" then some .number
+    else if w = w!"prove" || w = w!"prove-le" then some .truth
+    else if w = w!"classify" then some .label
+    else none
+  | _ => none
+
 /-- Every value in a row of a table has the kind of its column. -/
 def fitting : List Kind → List Value → Bool
   | [], [] => true
@@ -508,7 +605,12 @@ termination_by structural d => d
 in them are numbers. -/
 def kindOf (w : Nat) : Items → Scope → Option Kind
   | .nil, _ => none
-  | .cons (.object ds) xs, s => (s.inner (entries ds)).bind fun s => (kinds xs s).bind (answered w)
+  | .cons (.object ds) xs, s =>
+    if w = w!"answer" then match xs with
+      | .nil => if (pointersIn ds).all fun n => Kind.number.is (s.known.lookup n) then replied ds
+        else none
+      | _ => none
+    else (s.inner (entries ds)).bind fun s => (kinds xs s).bind (answered w)
   | .cons x xs, s =>
     if w = w!"table" then
       match x, xs with
@@ -568,9 +670,12 @@ def declared (ds : Fields) (rule : Data) (a : Request) : Bool :=
   | none => false
 
 mutual
-/-- The families in an expression with their arguments, from left to right. -/
+/-- The families in an expression with their arguments, and the questions of the dictionary, from
+left to right. -/
 def calls : Data → List Data
-  | .list (.cons (.word _) (.cons (.object ds) xs)) => callsIn ds ++ callsOf xs
+  | .list (.cons (.word w) (.cons (.object ds) xs)) =>
+    if w = w!"answer" then [.list (.cons (.word w) (.cons (.object ds) xs))]
+    else callsIn ds ++ callsOf xs
   | .list (.cons (.word f) xs) =>
     if f = w!"var" then []
     else if f = w!"table" then callsAt xs
@@ -591,7 +696,7 @@ def callsIn : Fields → List Data
   | .cons _ _ ds => callsIn ds
 end
 
-/-- All families in a question. -/
+/-- All families and questions of the dictionary in a question. -/
 def used (ds : Fields) (rule : Data) (a : Request) : List Data :=
   callsIn ds ++ (calls rule ++ match a with
     | .min c | .max c => callsOf (costs c)
@@ -601,11 +706,14 @@ def used (ds : Fields) (rule : Data) (a : Request) : List Data :=
 /-- Every name has a number. -/
 def numeric (r : Env) : Bool := r.all fun x => x.2.rational.isSome
 
-/-- With some numbers for the names in them, a family can read its arguments. `results` looks
-at arguments without names. -/
+/-- With some numbers for the names in them, a family can read its arguments and a question of the
+dictionary has a meaning. `results` looks at arguments without names. -/
 def Readable : Data → Prop
   | .list (.cons (.word w) xs) =>
-    mentioned xs = [] ∨ ∃ f r, family library w = some f ∧ numeric r = true ∧
+    match asked (.cons (.word w) xs) with
+    | some fs => ∃ r d q, numeric r = true ∧ pointIn r fs = some d ∧
+      Statement.ofJson (.object d) = some q ∧ (@Problema.meaning ⟨[]⟩ q).isSome
+    | none => mentioned xs = [] ∨ ∃ f r, family library w = some f ∧ numeric r = true ∧
       ((fills r xs).bind f.read).isSome
   | _ => False
 

@@ -8,6 +8,26 @@ What changed, newest first. Dates are those of the merge.
 
 ### 2026-12-30
 
+- A question in the general language can use
+  [the answer to any question of the dictionary](docs/guide.md#the-answer-to-any-question):
+  `["answer", {question}]` is a value, also if the other question is about logic,
+  sets, all integers or a family with parameters. Several answers can so be combined
+  in one certificate, which until now took a step outside Lean that nobody proved.
+  - The certificate holds the certificates of the other questions under `given`.
+    Lean checks them all, and `General.Fact` says why an answer may be used.
+  - `"$n"` in the other question stands for a name of the question around it. So
+    one expression can take the answers for many values, up to 32 questions in all.
+- The [questions that nobody here wrote](standard/outside/README.md) are asked
+  again, now each as one question. Problema can state 1,355 of the 1,420 and
+  certifies 1,296, each with one certificate. Before, it stated 1,208 and certified
+  1,172, and a script joined the answers to 314 of these in a step that nobody
+  proved. No answer differs from the published one.
+- The search goes through a long range only as far as it has to. So
+  `["exists", {"d": {"range": [2, 17568538]}}, …]` is quickly true if a small number
+  will do. Until now such a range was refused at once.
+- Lean reads the JSON answer of a question in the general language too. The theorem
+  `answered` in its certificate quotes the text and proves that it is the answer that
+  the other theorems are about.
 - The commands `compress`, `orbits` and `relate` are gone, with the library modules
   `problema::compression`, `problema::orbits` and `problema::relate`. Ordinary
   questions now do their work, so their results can stand in other questions too.
@@ -21,8 +41,8 @@ What changed, newest first. Dates are those of the merge.
     [bound the length of all runs](docs/guide.md#bound-the-length-of-a-run).
     `Runs.length_walks` proves that the bound holds for all processes.
   - Questions about two values of a parameter [compare results](docs/guide.md#compare-results).
-    `relate` could also compare questions of the form `sets`, which cannot stand in
-    another question. Infinite counts need the family `projections`.
+    For questions of the form `sets`, take [their answers](docs/guide.md#the-answer-to-any-question).
+    Infinite counts need the family `projections`.
   - The Lean modules `Compression`, `Orbit`, `Ranking` and `Relation` are gone.
     [Problema-research](https://github.com/Porismo/Problema-research) still has the
     three commands. Check old reports there. Only a report of `relate` about a design

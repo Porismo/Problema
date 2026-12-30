@@ -150,7 +150,8 @@ the numbers that `$n` stands for, and the theorem holds for every number.
 
 Not covered yet: a family without a topic, such as one added after this
 dictionary, is certified as before, and its status says `UNPROVED wording`. Lean
-does not read the text of the answer.
+reads the text of the answer only for a question in the
+[general language](#the-general-language).
 
 ### The general language
 
@@ -179,7 +180,7 @@ An expression has a value in a row, or it has none. Constants and
 Any other operation has no value if one of its parts has none. A condition
 without a value does not hold.
 
-Two more things are values, so they can stand in expressions too.
+Three more things are values, so they can stand in expressions too.
 
 - **A question about other unknowns.** `["count", domains, rule]` is the number of
   solutions, and `["exists", domains, rule]` says whether there is one. With an
@@ -197,6 +198,15 @@ Two more things are values, so they can stand in expressions too.
   The [guide](guide.md) says what suits each family. For example, a field takes a
   root only of a polynomial with integer coefficients. No certificate rests on this
   last rule, as explained below.
+- **The answer to a question of the dictionary.** `["answer", {…}]` is the value that
+  answers this question. The question asks for `count`, `min`, `max`, `prove`,
+  `prove-le` or `classify`. The value is the number of solutions, the extreme cost,
+  the truth of the claim or the class as a label. [`Answers.one`](../Problema/Answers.lean)
+  proves that there is at most one, although several solutions can have the least
+  cost. In the question, a text `"$n"` stands for the integer that the name `n` around it
+  has. There is no value if `n` is no integer, if the solutions are infinitely many,
+  or if no solution has the extreme cost. With some integers for these names, the
+  question has to have a meaning.
 
 A domain is a set of values: `{"range": [a, b]}` with the integers from `a` to
 `b`, a list of expressions, `{"from": [family, …]}` with the defined results of a
@@ -263,22 +273,29 @@ solution is found, and only once, unless something stays open. The limits of an 
 the names around it.
 
 **Three outcomes.** An expression has a value in a row, it has none, or the
-calculation does not settle it. Two things are not settled: a question about names
-without limits, and a family that cannot read its arguments in that row. They never
+calculation does not settle it. Three things are not settled: a question about
+names without limits, a family that cannot read its arguments in that row, and
+an answer to a question of the dictionary without a certificate. They never
 count as "no value" or "no solutions". An expression with such a part is not
-settled either, except where the other parts decide: a false part decides `and`, a
-true part decides `or`, one part can decide `implies`, and `if` and `when` need
-only the part that the condition selects. In the same way, one false condition
-excludes a row, whatever other conditions are not settled there. The search tests a
-condition as soon as its names have values. So a condition on the arguments of a
-family can leave out the values that it cannot read, also if a later name ranges
-over its results. `run_correct` proves that every settled value
-is the one that `General.meaning` gives the expression.
+settled either, except where the other parts decide: a false part decides `and`,
+a true part decides `or`, one part can decide `implies`, and `if` and `when`
+need only the part that the condition selects. In the same way, one false
+condition excludes a row, whatever other conditions are not settled there. The
+search tests a condition as soon as its names have values. So a condition on the
+arguments of a family or of a question can leave out the values that it cannot
+read, also if a later name ranges over its results. `run_correct` proves that
+every settled value is the one that `General.meaning` gives the expression.
 
 **Optima and claims.** A minimum is right if no solution costs less. The search
 uses this as one more condition, so its limits can be enough: the least $m\ge 1$
 that 12 and 18 divide is 36, although the rule has no greatest $m$. `max` works in
 the same way, and `prove` with the condition that the claim is not true.
+
+`check` searches no answers to questions of the dictionary. A certificate brings
+them as facts. A `Fact` has a question, values for the names around it and the
+answer, with a proof that this is what the question means. `Fact.answer` and
+`Fact.nothing` take this proof from the certificate of the question. No certificate
+fits a row in which `"$n"` is no integer, so the rule has to leave out such rows.
 
 `General.whole` is the meaning of every question: of a well-formed question with
 named unknowns its general meaning, and of any other question the meaning in the
@@ -286,7 +303,9 @@ dictionary. [`Posed`](../Problema/Posed.lean) says that both texts of a certific
 ask the same question and that this is what it means. `Library` defines what each
 family means, and `Solver` adds the calculation to it. A certificate states the
 first for all families and brings the second only for those that the question
-uses. `topic_eq` proves that the others change nothing.
+uses. `topic_eq` proves that the others change nothing. `Answered` says which answer
+a JSON text gives, so a certificate also proves that the quoted answer is the one
+that is right.
 
 The controlled English of a general question starts with the line "Choose a value
 for each name." and the rules about missing values that hold for every question.

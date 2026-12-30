@@ -12,8 +12,9 @@ fn branches(expr: &V, path: &str, guards: &mut Vec<V>, out: &mut Vec<Branch>) ->
         return Ok(());
     }
     let (op, args) = op(expr)?;
-    if fractions::known(op) {
-        // The arguments of a family have no conditions.
+    if fractions::known(op) || op == "answer" {
+        // The arguments of a family have no conditions, and those of another
+        // question are checked with that question.
         return Ok(());
     }
     if let [domains, rest @ ..] = args

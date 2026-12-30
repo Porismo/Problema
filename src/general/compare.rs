@@ -82,7 +82,7 @@ pub(crate) fn compare(left: &V, right: &V, emit: Option<&Path>) -> Result<V> {
     );
     let mut open = None;
     for rule in [true, false] {
-        for x in rows(left, rule)?.iter().chain(&rows(right, rule)?) {
+        for x in rows(left, &l, rule)?.iter().chain(&rows(right, &r, rule)?) {
             // Nothing can be said about a row that is not settled.
             let views = match sight(&l, x).and_then(|a| Ok([a, sight(&r, x)?])) {
                 Ok(views) => views,
@@ -96,13 +96,19 @@ pub(crate) fn compare(left: &V, right: &V, emit: Option<&Path>) -> Result<V> {
             };
             let mut source = replay::HEADER.to_owned();
             let mut targets = vec![];
-            for (i, p) in [left, right].into_iter().enumerate() {
+            // Only the answers for this row are needed.
+            l.given.forget();
+            r.given.forget();
+            sight(&l, x)?;
+            sight(&r, x)?;
+            let text = row(&l, x)?;
+            for (i, (p, q)) in [(left, l), (right, r)].into_iter().enumerate() {
                 let bundle = j!({"problem":p});
-                let case = verify::prepare_model(p, model(p)?, bundle, Judgment::Fidelity, i)?;
+                let case = verify::prepare_model(p, whole(q), bundle, Judgment::Fidelity, i)?;
                 source += &case.code;
                 targets.extend(case.targets);
             }
-            source += &format!("def point : General.Env := {}\n", row(&l, x)?);
+            source += &format!("def point : General.Env := {text}\n");
             let mut all = vec![];
             if key == "cost" {
                 all.push((

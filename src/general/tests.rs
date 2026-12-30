@@ -382,7 +382,8 @@ fn limits_leave_out_no_solution() -> Result<()> {
         let domains = names.iter().map(|n| ((*n).into(), j!("integer")));
         let domains = V::Object(domains.collect());
         let ask = |rule: V| j!({"domains": domains, "where": rule, "ask": "all"});
-        let search = search::Search::new(usize::MAX);
+        let given = given::Given::default();
+        let search = search::Search::new(&given, usize::MAX);
         let row = |f: &mut dyn FnMut(usize) -> i64| -> Vec<_> {
             let value = |i| (i < n).then(|| Atom::integer(f(i)));
             (0..NAMES).map(value).collect()
@@ -409,7 +410,7 @@ fn limits_leave_out_no_solution() -> Result<()> {
         }
         let p = ask(V::Array(parts));
         let q = Question::new(&p)?;
-        let Ok(found) = q.all(&[]) else {
+        let Ok(found) = q.all(&[], search::WORK) else {
             continue;
         };
         settled += 1;
@@ -569,6 +570,8 @@ fn examples_and_their_answers() -> Result<()> {
         ("odd-sums", j!(true)),
         ("route", j!({"hour":6,"route":"north"})),
         ("half", j!({"x":["div",3,2]})),
+        ("stamps", j!({"n":7,"ways":0})),
+        ("hand", j!({"chance":["div",3,5]})),
         ("reserve", j!({"load":5,"reserve":9})),
         ("length", j!({"d":7})),
         ("changes", j!(changes)),
@@ -921,6 +924,7 @@ fn judgments_and_texts() -> Result<()> {
     for (a, b) in [
         ("1..$g with", "1..$n with"),
         ("gcd(84, 126)", "gcd(84, 128)"),
+        (r#"{\"g\":42,"#, r#"{\"g\":24,"#),
     ] {
         assert!(case.code.contains(a));
         reject_lean(&case.code.replace(a, b), &case.targets);
@@ -928,6 +932,12 @@ fn judgments_and_texts() -> Result<()> {
     let mut other = b;
     other["fidelity"] = j!(write(&example("route"))?);
     assert!(verify::prepare(&p, other, Judgment::Fidelity, 0).is_err());
+    // An answer can name its values and list its rows in any order.
+    let p = j!({"domains":{"b":{"range":[1,2]},"a":[3,4]},"where":["ne",["var","b"],["sub",["var","a"],2]],"ask":"all"});
+    let mut b = proposal(&p, 0)?.0;
+    assert_eq!(b["answer"], j!([{"a":3,"b":2},{"a":4,"b":1}]));
+    b["answer"] = j!([{"b":1,"a":4},{"b":2,"a":3}]);
+    assert!(!verify::verify(&p, &b, Check::default())?.refuted());
     Ok(())
 }
 
@@ -944,6 +954,31 @@ fn questions_without_names() -> Result<()> {
     assert_eq!(generate::propose(&p)?["answer"], j!({}));
     let p = j!({"domains":{"n":{"range":[1,3]}},"where":["and",["lt",2,1],["lt",["neg",["var","n"]],0]],"ask":"count"});
     assert_eq!(generate::propose(&p)?["answer"], 0);
+    Ok(())
+}
+
+/// A search goes through a long range only until something is settled.
+#[test]
+fn long_ranges() -> Result<()> {
+    let far = 10i64.pow(12);
+    let x = || j!(["var", "x"]);
+    let factor = j!(["exists", {"d":{"range":[2,17_568_538]}}, ["eq", ["mod", 17_568_539, ["var", "d"]], 0]]);
+    for (domains, rule, answer) in [
+        (
+            j!({"x":{"range":[1,far]}}),
+            j!(["eq", ["mul", x(), x()], 1_000_000]),
+            j!(1000),
+        ),
+        (j!({"x":[factor]}), j!(true), j!(true)),
+    ] {
+        let p = j!({"domains":domains,"where":rule,"ask":"one"});
+        let (b, ..) = proposal(&p, 0)?;
+        assert_eq!(b["answer"]["x"], answer);
+        assert!(!verify::verify(&p, &b, Check::default())?.refuted());
+    }
+    let p = j!({"domains":{"x":{"range":[1,far]}},"where":["eq",["mod",x(),2],0],"ask":"count"});
+    let error = generate::propose(&p).unwrap_err().to_string();
+    assert!(error.contains("the search is too long"), "{error}");
     Ok(())
 }
 
@@ -1100,5 +1135,225 @@ fn refused_questions() -> Result<()> {
         let error = generate::propose(&p).expect_err(reason);
         assert!(format!("{error:#}").contains(reason), "{error:#}");
     }
+    Ok(())
+}
+
+/// Lean takes these answers from the certificates of the questions.
+#[test]
+fn answers_of_other_questions() -> Result<()> {
+    let free = |ask: &str| j!(["answer", {"where":["free"],"ask":ask}]);
+    let size = j!({"sets":{"universes":{"u":["a","b","c"]},"variables":[["s","u"]]},
+        "where":["subset",["set","u","a","b"],["var","s"]],"ask":"min","cost":["size",["var","s"]]});
+    let bits = j!({"booleans":["a","b"],"where":["or",["var","a"],["var","b"]],"ask":"max","cost":["weights",-3,2]});
+    let line = j!({"integers":["x","y"],"where":["eq",["add",["mul",3,["var","x"]],["mul",5,["var","y"]]],"$n"],
+        "ask":"classify"});
+    let mut cheap = line.clone();
+    cheap["where"] = j!([
+        "and",
+        line["where"],
+        ["ge", ["var", "x"], 0],
+        ["ge", ["var", "y"], -1]
+    ]);
+    cheap["ask"] = j!("min");
+    cheap["cost"] = j!(["add", ["var", "x"], ["var", "y"]]);
+    let named = j!({"domains":{"k":{"range":[1,3]}},"where":["le",["var","k"],"$n"],"ask":"max","cost":["mul",2,["var","k"]]});
+    let mut source = replay::HEADER.to_owned();
+    let mut targets = vec![];
+    let cases = [
+        (j!({"where":["square","$n"],"ask":"count"}), 9, ".int 2"),
+        (
+            j!({"where":["square","$n"],"ask":"classify"}),
+            0,
+            ".word w!\"singleton\"",
+        ),
+        (
+            j!({"where":["values",3,["div",1,"$n"]],"ask":"min"}),
+            2,
+            ".ratio (mkRat 1 2)",
+        ),
+        (
+            j!({"where":["values",3,["div",1,"$n"]],"ask":"max"}),
+            2,
+            ".int 3",
+        ),
+        (
+            j!({"where":["values",3,["div",1,"$n"]],"ask":"classify"}),
+            2,
+            ".word w!\"boundedMany\"",
+        ),
+        (
+            j!({"where":["le",1,"$n"],"ask":"prove-le","bound":4}),
+            4,
+            ".bit true",
+        ),
+        (
+            j!({"where":["le",1,"$n"],"ask":"prove-le","bound":4}),
+            5,
+            ".bit false",
+        ),
+        (size, 0, ".int 2"),
+        (bits, 0, ".int 2"),
+        (line, 1, ".word w!\"unbounded\""),
+        (cheap, 4, ".int 2"),
+        (named.clone(), 2, ".int 4"),
+    ];
+    let mut i = 0;
+    let mut add = |q: V, n: i64, value: &str| -> Result<()> {
+        let p = j!({"domains":{"n":[n]},"where":["eq",["answer",q],["answer",q]],"ask":"one"});
+        let question = Question::new(&p)?;
+        let b = propose(&p, &question)?;
+        search::explore(&p, &question, &b)?;
+        let (code, facts, _) = question.given.code()?;
+        assert_eq!(facts, ["given0"]);
+        source += &format!(
+            "namespace Case{i}\n{code}theorem right : given0.value = {value} := rfl\nend Case{i}\n"
+        );
+        targets.push(format!("Case{i}.right"));
+        i += 1;
+        Ok(())
+    };
+    for (q, n, value) in cases {
+        add(q, n, &format!("some ({value})"))?;
+    }
+    for (q, n) in [
+        (free("count")[1].clone(), 0),
+        (free("min")[1].clone(), 0),
+        (free("max")[1].clone(), 0),
+        (named, 0),
+    ] {
+        add(q, n, "none")?;
+    }
+    replay::check(&source, &targets)?;
+    Ok(())
+}
+
+/// A certificate has the answers that Lean needs and no others.
+/// The same value with the fields of every object in the opposite order.
+fn turned(v: &V) -> V {
+    match v {
+        V::Array(xs) => xs.iter().map(turned).collect(),
+        V::Object(o) => {
+            let xs = o.iter().rev().map(|(k, x)| (k.clone(), turned(x)));
+            V::Object(xs.collect())
+        }
+        _ => v.clone(),
+    }
+}
+
+#[test]
+fn certificates_of_other_questions() -> Result<()> {
+    let ways = |rule: V| j!(["answer", {"where":rule,"ask":"count"}]);
+    let square = j!(["eq", ways(j!(["square", "$n"])), 2]);
+    let p = j!({"domains":{"n":{"range":[2,5]},"b":[true]},"where":square,"ask":"unique"});
+    let b = proposal(&p, 0)?.1.bundle;
+    assert_eq!(array(&b["given"])?.len(), 4, "{b}");
+    let check = |b: &V, only| {
+        let options = Check {
+            only,
+            ..Check::default()
+        };
+        verify::verify(&p, b, options).map(|o| o.certificate)
+    };
+
+    // The fields can stand in any order.
+    let full = check(&turned(&b), Judgment::All)?;
+    assert_eq!(array(&full["given"])?.len(), 4, "{full}");
+    // The answers for a missing coverage are found again.
+    let bare =
+        j!({"problem":p,"answer":b["answer"],"coherence":b["coherence"],"validity":b["validity"]});
+    let covered = check(&bare, Judgment::Coverage)?;
+    assert_eq!(covered["coverage"]["status"], "inhabited", "{covered}");
+
+    // A certificate of something that is no question is refused.
+    let inner = |cost: V| j!({"domains":{"x":[1]},"where":true,"ask":"min","cost":cost});
+    for cost in [j!(["sub"]), j!([]), j!(["mod", 1, 0]), j!({}), V::Null] {
+        let mut bad = b.clone();
+        bad["given"] = j!([{"problem":inner(cost.clone()),"answer":{"x":1}}]);
+        assert!(check(&bad, Judgment::Coverage).is_err(), "{cost}");
+    }
+
+    // The message gives the reason.
+    let wide = j!({"domains":{"x":{"range":[0,99]},"y":{"range":[0,99]}},
+        "where":["le",["var","x"],"$n"],"ask":"count"});
+    for (rule, reason) in [
+        (j!(["ge", ["answer", wide], 1]), "belongs in brackets"),
+        (j!(["ge", ways(j!(["squares", "$n"])), 1]), "squares"),
+    ] {
+        let p = j!({"domains":{"n":{"range":[1,3]}},"where":rule,"ask":"count"});
+        let error = generate::propose(&p).expect_err(reason);
+        assert!(format!("{error:#}").contains(reason), "{error:#}");
+    }
+    let question = Question::new(&p)?;
+    question
+        .given
+        .spent
+        .set(std::time::Duration::from_secs(301));
+    let error = propose(&p, &question).unwrap_err();
+    assert!(format!("{error:#}").contains("five minutes"), "{error:#}");
+
+    // In a grid, a parameter and a name around the question differ.
+    let mut grid = j!({"parameters":{"m":[3,5]},"domains":{"n":{"range":[0,"$m"]}},
+        "where":["eq",ways(j!(["square","$n"])),ways(j!(["values","$m",1]))],"questions":[{"ask":"count"}]});
+    let [three, five] = &family::expand(&grid)?[..] else {
+        bail!("expected two questions")
+    };
+    assert_eq!(three["domains"]["n"]["range"], j!([0, 3]));
+    assert_eq!(five["where"][1][1]["where"], j!(["square", "$n"]));
+    assert_eq!(five["where"][2][1]["where"], j!(["values", 5, 1]));
+    grid["parameters"] = j!({"m":[3],"n":[1]});
+    let error = family::expand(&grid).unwrap_err();
+    assert!(format!("{error:#}").contains("Rename"), "{error:#}");
+    Ok(())
+}
+
+#[test]
+fn answers_for_endless_names() -> Result<()> {
+    let square = j!(["eq", ["answer", {"where":["square","$n"],"ask":"count"}], 2]);
+    let above = |k: i64| j!(["gt", ["var", "n"], k]);
+    let mut wanted = [
+        (
+            j!({"domains":{"n":"integer"},"where":["and",square,above(1)],"ask":"min","cost":["var","n"]}),
+            j!({"n":4}),
+            vec![2, 3, 4],
+        ),
+        (
+            j!({"domains":{"n":"integer"},"where":["and",square,above(20)],"ask":"one"}),
+            j!({"n":25}),
+            vec![25],
+        ),
+        // No certificate fits a half. The other condition leaves it out.
+        (
+            j!({"domains":{"n":[["div",1,2],4,9]},"where":["and",square,above(1)],"ask":"count"}),
+            j!(2),
+            vec![4, 9],
+        ),
+        (
+            j!({"domains":{"n":{"range":[10,24]}},"where":["le",["var","n"],12],"ask":"prove","claim":["not",square]}),
+            j!(true),
+            vec![10, 11, 12],
+        ),
+    ];
+    let cases = wanted.iter().enumerate();
+    let done = release(collect(cases.map(|(i, (p, ..))| Ok(proposal(p, i)?.1)))?)?;
+    for (b, (p, answer, numbers)) in done.iter().zip(&mut wanted) {
+        assert_eq!(b["answer"], *answer, "{p}");
+        let given = array(&b["given"])?
+            .iter()
+            .map(|b| int(&b["problem"]["where"][1]));
+        let mut given = collect(given)?;
+        given.sort();
+        assert_eq!(
+            given,
+            numbers.iter().map(|n| Z::from(*n)).collect::<Vec<_>>(),
+            "{p}"
+        );
+    }
+    let p = &mut wanted[2].0;
+    p["where"][2] = j!(true);
+    let error = generate::candidate(p, &model(p)?).unwrap_err();
+    assert!(
+        format!("{error:#}").contains("stands for an integer"),
+        "{error:#}"
+    );
     Ok(())
 }

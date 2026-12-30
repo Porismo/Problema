@@ -81,10 +81,15 @@ theorem operation_within (within : Within small large) (w : Nat) : (xs : Items) 
     operation large w xs = some f
   | .nil, _, h => by rw [operation] at h; contradiction
   | .cons (.object ds) xs, _, h => by
-    rw [operation] at h ⊢
-    obtain ⟨row, hr, h⟩ := Option.bind_eq_some_iff.mp h
-    obtain ⟨fs, hf, h⟩ := Option.bind_eq_some_iff.mp h
-    rw [frame_within within ds hr, Option.bind_some, terms_within within xs hf]; exact h
+    rw [operation.eq_def] at h ⊢
+    dsimp only at h ⊢
+    split at h
+    · next hw => rw [ite_eq_left hw]; exact h
+    · next hw =>
+      rw [ite_eq_right hw]
+      obtain ⟨row, hr, h⟩ := Option.bind_eq_some_iff.mp h
+      obtain ⟨fs, hf, h⟩ := Option.bind_eq_some_iff.mp h
+      rw [frame_within within ds hr, Option.bind_some, terms_within within xs hf]; exact h
   | .cons (.word a) xs, _, h => plain_within within (.word a) xs h nofun (term_within within _)
       (terms_within within xs) nofun
   | .cons (.int a) xs, _, h => plain_within within (.int a) xs h nofun (term_within within _)
@@ -176,7 +181,9 @@ theorem readable_within (within : Within small large) {c : Data} (h : Readable s
     Readable large c := by
   unfold Readable at h ⊢
   split at h
-  · exact h.imp id fun ⟨f, r, hf, h⟩ => ⟨f, r, within _ _ hf, h⟩
+  · split at h
+    · exact h
+    · exact h.imp id fun ⟨f, r, hf, h⟩ => ⟨f, r, within _ _ hf, h⟩
   · exact h
 
 /-- What a question means in a small library, it means in a larger one. -/
@@ -442,6 +449,46 @@ theorem Posed.intro {json text : String} (k : known library samples q = true) {p
 
 end
 
+/-! ### The text of an answer -/
+
+/-- A value in an answer. A fraction is in lowest terms, so each value has one form. -/
+def Value.ofJson : Data → Option Value
+  | .int i => some (.int i)
+  | .bool b => some (.bit b)
+  | .word w => some (.word w)
+  | .list (.cons (.word w) (.cons (.int n) (.cons (.int (.ofNat d)) .nil))) =>
+    if w = w!"div" && Nat.blt 1 d && Nat.beq (n.natAbs.gcd d) 1 then some (.ratio (mkRat n d)) else none
+  | _ => none
+
+/-- A solution: the names with their values. -/
+def solution : Fields → Option Env
+  | .nil => some []
+  | .cons n d fs => (Value.ofJson d).bind fun v => (solution fs).map fun r => (n, v) :: r
+
+def solutionsIn : Items → Option (List Env)
+  | .nil => some []
+  | .cons (.object fs) xs => (solution fs).bind fun r => (solutionsIn xs).map fun rs => r :: rs
+  | _ => none
+
+/-- Read an answer to a question with this request. -/
+def Answer.ofJson : (a : Request) → Data → Option (Answer a)
+  | .one, .object fs | .unique, .object fs | .min _, .object fs | .max _, .object fs => solution fs
+  | .all, .list xs => solutionsIn xs
+  | .count, .int (.ofNat n) => some (some n)
+  | .classify, .word w =>
+    [Ask.Shape.empty, .singleton, .boundedMany, .unbounded].find? fun s => Nat.beq (label s) w
+  | .prove _, .bool true => some ()
+  | _, _ => none
+
+/-- The JSON text of an answer says `a`. -/
+def Answered (text : String) {r : Request} (a : Answer r) : Prop :=
+  (Json.read text).bind (Answer.ofJson r) = some a
+
+theorem Answered.intro {text : String} {r : Request} {a : Answer r} (data : Data)
+    (written : text = String.ofList (Print.json false data [])) (plain : Print.ascii data = true)
+    (read : Answer.ofJson r data = some a) : Answered text a := by
+  rw [Answered, Print.read_json written plain]; exact read
+
 /-! ### One row -/
 
 /-- What can be seen at one row: whether its values are in the domains, whether the rule is
@@ -543,7 +590,7 @@ elab "question% " text:str : term => do
   let some q := Json.question text.getString | throwError "the text asks no question"
   return q.expr
 
-/-- The words of the families that a closed list names. -/
+/-- The words of the families that a closed list or library names. -/
 private partial def words (library : Lean.Expr) : MetaM (List String) := do
   match library with
   | .letE _ _ value body _ => words (body.instantiate1 value)
@@ -551,6 +598,7 @@ private partial def words (library : Lean.Expr) : MetaM (List String) := do
     let some value := (← getConstInfo name).value? | throwError "expected a list of families"
     words value
   | _ => match library.getAppFnArgs with
+    | (``Tools.mk, #[solvers, _]) => words solvers
     | (``List.nil, _) => return []
     | (``List.cons, #[_, .const (.str _ word) _, rest]) => return word :: (← words rest)
     | _ => throwError "expected a list of families"
@@ -583,6 +631,20 @@ elab "posed " sensible:ident : tactic => liftMetaTactic fun goal => goal.withCon
     toExpr places,
     same 1 (mkApp (mkConst ``List [0]) (mkConst ``Family)) (mkApp (mkConst ``families) library),
     data.expr, same 1 (mkConst ``String) json, yes, found, yes, found]
+  return []
+
+/-- Prove `Answered "json" answer`. The kernel does the work. -/
+elab "answered" : tactic => liftMetaTactic fun goal => goal.withContext do
+  let target ← instantiateMVars (← goal.getType)
+  let (``Answered, #[text, request, answer]) := target.getAppFnArgs
+    | throwError "expected a goal of the form Answered json answer"
+  let .lit (.strVal s) := text | throwError "expected the JSON text"
+  let some data := Json.read s | throwError "the JSON text is not in its canonical form"
+  let same (type value : Lean.Expr) := mkApp2 (mkConst ``Eq.refl [1]) type value
+  goal.assign <| mkAppN (mkConst ``Answered.intro) #[text, request, answer, data.expr,
+    same (mkConst ``String) text, same (mkConst ``Bool) (toExpr true),
+    same (mkApp (mkConst ``Option [0]) (mkApp (mkConst ``Answer) request))
+      (mkApp2 (mkConst ``Option.some [0]) (mkApp (mkConst ``Answer) request) answer)]
   return []
 
 end Problema.General

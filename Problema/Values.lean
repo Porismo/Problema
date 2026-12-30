@@ -777,7 +777,7 @@ theorem simple_right {w : Nat} (x : Data) {xs : Items} {l : Look}
         (right : v.Right f) (sound : Guess.Sound G f) :
         ∃ f, operation (families library) w (.cons x xs) = some f ∧
           (Look.about (mentioned (.cons x xs)) v G).Right f :=
-      ⟨f, e, Look.about_right right sound (operation_agree w _ e)⟩
+      ⟨f, e, Look.about_right right sound (mentionedBy_plain hx ▸ operation_agree w _ e)⟩
     split at h
     · next op ho =>
       obtain ⟨l, hl, h⟩ := Option.bind_eq_some_iff.mp h
@@ -814,11 +814,34 @@ theorem simple_right {w : Nat} (x : Data) {xs : Items} {l : Look}
 
 /-! ### Domains -/
 
+theorem mem_upward {v : Value} : (n : Nat) → (l : Int) →
+    (v ∈ upward n l ↔ ∃ i, v = .int i ∧ l ≤ i ∧ i < l + n)
+  | 0, l => by simp only [upward, List.not_mem_nil, false_iff]; rintro ⟨i, -, _, _⟩; omega
+  | n + 1, l => by
+    rw [upward, integer_eq, List.mem_cons, mem_upward n (l + 1)]
+    constructor
+    · rintro (rfl | ⟨i, rfl, _, _⟩)
+      · exact ⟨l, rfl, by omega, by omega⟩
+      · exact ⟨i, rfl, by omega, by omega⟩
+    · rintro ⟨i, rfl, _, _⟩
+      by_cases e : i = l
+      · exact .inl (congrArg _ e)
+      · exact .inr ⟨i, rfl, by omega, by omega⟩
+
+theorem nodup_upward : (n : Nat) → (l : Int) → (upward n l).Nodup
+  | 0, _ => .nil
+  | n + 1, l => by
+    rw [upward, integer_eq, List.nodup_cons, mem_upward]
+    refine ⟨?_, nodup_upward n (l + 1)⟩
+    rintro ⟨i, e, _, _⟩
+    have := Value.int.inj e
+    omega
+
 theorem mem_ints {l h : Int} {v : Value} : v ∈ ints l h ↔ ∃ i, v = .int i ∧ l ≤ i ∧ i ≤ h := by
-  simp only [ints, List.mem_map, List.mem_range]
+  rw [ints, mem_upward]
   constructor
-  · rintro ⟨i, hi, rfl⟩; exact ⟨_, rfl, by omega, by omega⟩
-  · rintro ⟨i, rfl, _, _⟩; exact ⟨(i - l).toNat, by omega, by congr; omega⟩
+  · rintro ⟨i, rfl, _, _⟩; exact ⟨i, rfl, by omega, by omega⟩
+  · rintro ⟨i, rfl, _, _⟩; exact ⟨i, rfl, by omega, by omega⟩
 
 theorem mem_span {a b : Option Value} {v : Value} : v ∈ span a b ↔ Between a b v := by
   unfold span Between
@@ -838,10 +861,7 @@ theorem mem_span {a b : Option Value} {v : Value} : v ∈ span a b ↔ Between a
 theorem nodup_span (a b : Option Value) : (span a b).Nodup := by
   unfold span
   split
-  · refine List.Pairwise.map _ ?_ List.nodup_range
-    intro i j ne e
-    have := Value.int.inj e
-    omega
+  · exact nodup_upward _ _
   · exact .nil
 
 /-- What a domain needs so that a search can use it. -/
@@ -1039,6 +1059,16 @@ theorem gather_right {L : List (Look × Fun)} (hL : ∀ p ∈ L, p.1.Right p.2) 
     simpa [List.filterMap_map, Function.comp_def] using congrArg (List.filterMap id) this
   · nomatch h
 
+/-- A search answers questions about other unknowns, not questions of the dictionary. -/
+theorem ask_word {w : Nat} {row : Env → Env → Prop} {fs : List Fun} {f : Fun}
+    (h : ask w row fs = some f) : w ≠ w!"answer" := by
+  rintro rfl
+  unfold ask at h
+  split at h
+  · simp [counting, List.lookup] at h
+  · simp [observing, List.lookup] at h
+  · contradiction
+
 mutual
 /-- What `run` finds is the value that is meant. -/
 theorem run_right : (d : Data) → {l : Look} → run library d = some l →
@@ -1064,7 +1094,16 @@ theorem run_right : (d : Data) → {l : Look} → run library d = some l →
 theorem compute_right (w : Nat) : (xs : Items) → {l : Look} → compute library w xs = some l →
     ∃ f, operation (families library) w xs = some f ∧ l.Right f
   | .nil, _, h => by rw [compute] at h; contradiction
-  | .cons (.object _) .nil, _, h => by simp [compute] at h
+  | .cons (.object fs) .nil, l, h => by
+    rw [compute] at h
+    split at h
+    · next hw =>
+      cases h
+      have e : operation (families library) w (.cons (.object fs) .nil) = some (reply fs) := by
+        rw [operation.eq_def]; exact ite_eq_left hw
+      exact ⟨_, e, Look.about_right (fun _ _ => given_correct) (nothing_sound _)
+        reply_agree⟩
+    · contradiction
   | .cons (.object ds) (.cons d xs), l, h => by
     rw [compute] at h
     obtain ⟨us, hu, h⟩ := Option.bind_eq_some_iff.mp h
@@ -1078,9 +1117,12 @@ theorem compute_right (w : Nat) : (xs : Items) → {l : Look} → compute librar
     rw [hm] at hv
     obtain ⟨g, hg, right⟩ := reckon_right hL hM hE all hv
     have e : operation (families library) w (.cons (.object ds) (.cons d xs)) = some g := by
-      rw [operation, hf, terms, ht, hs]
+      rw [operation.eq_def]
+      dsimp only
+      rw [ite_eq_right (ask_word hg), hf, terms, ht, hs]
       exact hg
-    exact ⟨g, e, Look.about_right right (nothing_sound g) (operation_agree w _ e)⟩
+    exact ⟨g, e, Look.about_right right (nothing_sound g)
+      (mentionedBy_inner (ask_word hg) ▸ operation_agree w _ e)⟩
   | .cons (.word w) xs, _, h => simple_right (.word w) h nofun (fun h => run_right _ h)
     (fun h => runs_right xs h) nofun
   | .cons (.int w) xs, _, h => simple_right (.int w) h nofun (fun h => run_right _ h)
@@ -1232,7 +1274,9 @@ theorem pool_right : (d : Data) → {p : Pool} → pool library d = some p →
           rfl
         refine ⟨_, e, from_right all (results_numbers hg) fun k => ?_⟩
         rw [mentions, mentionedIn, mentionedIn] at k
-        exact results_agree hg (source_mentions hs ▸ k.left.entries)
+        cases plain : asked xs with
+        | none => exact results_agree hg (source_mentions hs ▸ k.left.entries plain)
+        | some fs => exact results_asked hg hs plain _ _
       · contradiction
   | .int _, _, h => by simp [pool] at h
   | .bool _, _, h => by simp [pool] at h

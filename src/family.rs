@@ -91,14 +91,70 @@ fn visit(v: &V, bind: &mut impl FnMut(&str) -> Result<V>) -> Result<V> {
         _ => v.clone(),
     })
 }
+/// The names that a question in the general language gives values to.
+fn names<'a>(v: &'a V, out: &mut Set<&'a str>) {
+    if let Some([V::String(tag), V::Object(o), ..]) = v.as_array().map(Vec::as_slice)
+        && tag != "answer"
+    {
+        out.extend(o.keys().map(String::as_str));
+    }
+    match v {
+        V::Array(xs) => xs.iter().for_each(|x| names(x, out)),
+        V::Object(o) => o.values().for_each(|x| names(x, out)),
+        _ => (),
+    }
+}
+/// Replace the parameters. In `["answer", {…}]`, `"$n"` can also stand for a name
+/// around that question. Then it stays, and no parameter can have this name.
 fn instantiate(v: &V, values: &Map<String, V>, used: &mut Set<String>) -> Result<V> {
-    visit(v, &mut |name| {
-        used.insert(name.to_owned());
-        values
-            .get(name)
-            .cloned()
-            .with_context(|| format!("unbound parameter {name}"))
-    })
+    fn fill(
+        v: &V,
+        inside: bool,
+        own: &Set<&str>,
+        values: &Map<String, V>,
+        used: &mut Set<String>,
+    ) -> Result<V> {
+        Ok(match v {
+            V::Object(o) => {
+                let mut out = j!({});
+                for (k, x) in o {
+                    out[k] = fill(x, inside, own, values, used)?;
+                }
+                out
+            }
+            V::Array(xs) => {
+                let inside =
+                    inside || matches!(&xs[..], [V::String(t), V::Object(_)] if t == "answer");
+                let xs = xs.iter().map(|x| fill(x, inside, own, values, used));
+                V::Array(collect(xs)?)
+            }
+            V::String(s) if s.starts_with('$') => {
+                let name = &s[1..];
+                let known = values.get(name);
+                if inside && own.contains(name) {
+                    ensure!(
+                        known.is_none(),
+                        "\"${name}\" stands for a parameter and for a name of the question. Rename one of them"
+                    );
+                    return Ok(v.clone());
+                }
+                used.insert(name.to_owned());
+                known
+                    .cloned()
+                    .with_context(|| format!("unbound parameter {name}"))?
+            }
+            _ => v.clone(),
+        })
+    }
+    let mut own = Set::new();
+    own.extend(
+        v["domains"]
+            .as_object()
+            .into_iter()
+            .flat_map(|o| o.keys().map(String::as_str)),
+    );
+    names(v, &mut own);
+    fill(v, false, &own, values, used)
 }
 
 /// Instantiate a bounded grid of questions. Use `certify` for verified results.

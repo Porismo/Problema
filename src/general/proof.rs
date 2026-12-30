@@ -3,13 +3,21 @@
 use super::*;
 use verify::{Judgment, Proofs};
 
-fn atom(v: &Atom) -> String {
+pub(super) fn atom(v: &Atom) -> String {
     match v {
         Atom::Number(Fraction(n, d)) if d.is_one() => format!(".int ({n})"),
         Atom::Number(Fraction(n, d)) => format!(".ratio (mkRat ({n}) {d})"),
         Atom::Truth(b) => format!(".bit {b}"),
         Atom::Label(s) => format!(".word w!{}", reference::literal(s)),
     }
+}
+
+/// A solution with its names in dictionary order. It can name them in any order.
+fn tidy(q: &Question, x: &V) -> Result<V> {
+    let names: Vec<_> = q.names.keys().map(String::as_str).collect();
+    fields(x, &names)?;
+    let row = names.iter().map(|n| (n.to_string(), x[n].clone()));
+    Ok(V::Object(row.collect()))
 }
 
 /// A row with every name, in dictionary order.
@@ -33,6 +41,56 @@ pub(crate) fn stated(p: &V, text: &str) -> String {
         reference::literal(&p.to_string()),
         reference::literal(text)
     )
+}
+
+/// Write the question into the model. The library lists only the families that
+/// it uses and the answers that it needs. The samples show that both can be read.
+pub(crate) fn define(p: &V, b: &mut V, m: &mut Model, only: Judgment) -> Result<()> {
+    let q = m.general.as_ref().context("expected a general question")?;
+    let answers = q.open.iter().any(|(e, _)| given::asked(e).is_some());
+    ensure!(
+        answers || !has(b, "given"),
+        "this question needs no answers"
+    );
+    if has(b, "given") {
+        q.given.submit(&b["given"])?;
+    }
+    // The facts for a missing coverage are among those that Lean needs.
+    if matches!(only, Judgment::All | Judgment::Coverage) && !has(b, "coverage") {
+        b["coverage"] = generate::support(p, m)?;
+    }
+    if answers && only != Judgment::Fidelity {
+        search::explore(p, q, b)?;
+    }
+    let (code, facts, given) = q.given.code()?;
+    if answers && only != Judgment::Fidelity {
+        b["given"] = given;
+    }
+    // Lean reads the text of the answer. Its names have to be in dictionary
+    // order, and a list in the order of the search.
+    match p["ask"].as_str() {
+        _ if !has(b, "answer") => (),
+        Some("one" | "unique" | "min" | "max") => b["answer"] = tidy(q, &b["answer"])?,
+        Some("all") => {
+            let xs = collect(array(&b["answer"])?.iter().map(|x| tidy(q, x)))?;
+            b["answer"] = V::Array(search::arrange(q, xs)?);
+        }
+        _ => (),
+    }
+    let samples = search::samples(p, q)?;
+    let families: Vec<_> = q
+        .families
+        .iter()
+        .map(|w| format!("General.Solver.{w}"))
+        .collect();
+    m.defs = format!(
+        "{code}set_option maxRecDepth 32768\nset_option maxHeartbeats 1500000\ndef question : Statement := question% {}\nnoncomputable def library : General.Tools := ⟨[{}], [{}]⟩\ndef samples : List General.Env := [{}]\ntheorem known : General.known library samples question = true := by decide +kernel\nnoncomputable def reference := General.sense known\nnoncomputable def compiled := reference\n",
+        reference::literal(&p.to_string()),
+        families.join(", "),
+        facts.join(", "),
+        samples.join(", ")
+    );
+    Ok(())
 }
 
 /// The witness of the coverage and the proof that it is right.
@@ -96,6 +154,10 @@ pub(crate) fn proofs(p: &V, b: &V, m: &mut Model, only: Judgment) -> Result<Proo
     let given = if let Some(a) = answer {
         m.defs += &format!("def answer : General.Answer question.request := {a}\n");
         proofs.answer = "answer.means".into();
+        if only != Coherence {
+            let text = reference::literal(&b["answer"].to_string());
+            proofs.answered = Some(format!("General.Answered {text} answer"));
+        }
         "(some answer)"
     } else {
         "none"
@@ -162,6 +224,7 @@ fn solution(p: &V, q: &Question, b: &V) -> Result<String> {
         ("classify", Ok(("empty", []))) if a == "empty" => "Ask.Shape.empty".into(),
         ("classify", Ok(("unique", []))) if a == "singleton" => "Ask.Shape.singleton".into(),
         ("classify", Ok(("two", [_, _]))) if a == "boundedMany" => "Ask.Shape.boundedMany".into(),
+        // `define` has put the list into the order of the search.
         ("all", rule) => {
             ensure!(
                 wrong
@@ -171,7 +234,7 @@ fn solution(p: &V, q: &Question, b: &V) -> Result<String> {
             );
             let xs = array(a)?;
             ensure!(xs.len() <= limits::STATES, "too many answers");
-            let xs = collect(search::arrange(q, xs)?.into_iter().map(|x| row(q, x)))?;
+            let xs = collect(xs.iter().map(|x| row(q, x)))?;
             format!("([{}] : List General.Env)", xs.join(", "))
         }
         _ => bail!("invalid validity rule"),

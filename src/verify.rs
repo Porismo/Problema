@@ -55,6 +55,8 @@ pub(crate) struct Proofs {
     pub(crate) coherence: String,
     pub(crate) answer: String,
     pub(crate) validity: String,
+    /// That the JSON text of the answer says this answer, if Lean reads it.
+    pub(crate) answered: Option<String>,
 }
 pub(crate) fn common_answer(q: &str, a: &V) -> Result<String> {
     Ok(match q {
@@ -124,6 +126,15 @@ pub(crate) fn fidelity_proof(m: &Model, p: &V) -> &'static str {
         "⟨rfl, rfl, rfl, rfl⟩"
     }
 }
+/// Join a theorem with what Lean has read from the texts.
+fn joint(read: &[(&str, String)], goal: &str, proof: &str) -> (String, String) {
+    let goals = read.iter().map(|(_, g)| g.as_str()).chain([goal]);
+    let proofs = read.iter().map(|(name, _)| *name).chain([proof]);
+    (
+        goals.collect::<Vec<_>>().join(" ∧ "),
+        format!("⟨{}⟩", proofs.collect::<Vec<_>>().join(", ")),
+    )
+}
 pub(crate) struct Case {
     pub code: String,
     pub targets: Vec<String>,
@@ -154,7 +165,7 @@ pub(crate) fn prepare_model(
         && obj(&b)?.keys().all(|k| {
             matches!(
                 k.as_str(),
-                "problem" | "fidelity" | "provenance" | "coverage"
+                "problem" | "fidelity" | "provenance" | "coverage" | "given"
             )
         });
     let mut keys = vec!["problem"];
@@ -177,8 +188,8 @@ pub(crate) fn prepare_model(
             keys.push("normal");
         }
     }
-    for k in ["fidelity", "provenance", "coverage"] {
-        if has(&b, k) {
+    for k in ["fidelity", "provenance", "coverage", "given"] {
+        if has(&b, k) && (k != "given" || m.kind == Kind::General) {
             keys.push(k);
         }
     }
@@ -189,6 +200,9 @@ pub(crate) fn prepare_model(
     );
     if has(&b, "fidelity") {
         string(&b["fidelity"])?;
+    }
+    if m.kind == Kind::General {
+        general::define(p, &mut b, &mut m, only)?;
     }
     if matches!(only, All | Coverage) && !has(&b, "coverage") {
         b["coverage"] = generate::support(p, &m)?;
@@ -252,7 +266,8 @@ pub(crate) fn prepare_model(
         targets.push(format!("{prefix}.counted"));
     }
     let mut proofs_code = vec![];
-    let mut stated: Option<String> = None;
+    // What Lean has read from the texts.
+    let mut read: Vec<(&str, String)> = vec![];
     let mut unread = false;
     let mut add = |name: &str, goal: String, proof: &str| {
         targets.push(format!("{prefix}.{name}"));
@@ -281,7 +296,7 @@ pub(crate) fn prepare_model(
         if m.kind == Kind::General {
             let goal = general::stated(p, string(&b["fidelity"])?);
             add("stated", goal.clone(), "by posed known");
-            stated = Some(goal);
+            read.push(("stated", goal));
         } else if let Some(topic) = reference::topic(p) {
             let goal = format!(
                 "Stated Topic.{topic} {} {} reference",
@@ -289,7 +304,7 @@ pub(crate) fn prepare_model(
                 reference::literal(string(&b["fidelity"])?)
             );
             add("stated", goal.clone(), "by stated");
-            stated = Some(goal);
+            read.push(("stated", goal));
         } else {
             unread = true;
         }
@@ -314,12 +329,10 @@ pub(crate) fn prepare_model(
         "VERIFIED fidelity".into()
     } else if negative {
         add("refuted", format!("¬ {stmt}.coherent"), &proofs.coherence);
-        if let Some(s) = &stated {
-            add(
-                "refused",
-                format!("{s} ∧ Faithful reference compiled {stmt} ∧ ¬ {stmt}.coherent"),
-                "⟨stated, faithful, refuted⟩",
-            );
+        if !read.is_empty() {
+            let goal = format!("Faithful reference compiled {stmt} ∧ ¬ {stmt}.coherent");
+            let (goal, proof) = joint(&read, &goal, "faithful, refuted");
+            add("refused", goal, &proof);
         }
         "REFUTED coherence".into()
     } else {
@@ -328,33 +341,26 @@ pub(crate) fn prepare_model(
             add("coherent", format!("{stmt}.coherent"), &proofs.coherence);
         }
         if only != Coherence {
+            if let Some(goal) = &proofs.answered {
+                add("answered", goal.clone(), "by answered");
+                read.push(("answered", goal.clone()));
+            }
             if counter {
                 add("incorrect", format!("¬ {stmt}.valid {a}"), &proofs.validity);
-                if let Some(s) = &stated {
-                    add(
-                        "rebutted",
-                        format!("{s} ∧ Faithful reference compiled {stmt} ∧ ¬ {stmt}.valid {a}"),
-                        "⟨stated, faithful, incorrect⟩",
-                    );
+                if !read.is_empty() {
+                    let goal = format!("Faithful reference compiled {stmt} ∧ ¬ {stmt}.valid {a}");
+                    let (goal, proof) = joint(&read, &goal, "faithful, incorrect");
+                    add("rebutted", goal, &proof);
                 }
             } else {
                 add("correct", format!("{stmt}.valid {a}"), &proofs.validity);
             }
         }
         if only == All && !counter {
-            let released = format!("Released reference compiled {stmt} {a} ∧ {support}");
-            match &stated {
-                Some(s) => add(
-                    "released",
-                    format!("{s} ∧ {released}"),
-                    "⟨stated, ⟨faithful, coherent, correct⟩, coverage⟩",
-                ),
-                None => add(
-                    "released",
-                    released,
-                    "⟨⟨faithful, coherent, correct⟩, coverage⟩",
-                ),
-            }
+            let goal = format!("Released reference compiled {stmt} {a} ∧ {support}");
+            let proof = "⟨faithful, coherent, correct⟩, coverage";
+            let (goal, proof) = joint(&read, &goal, proof);
+            add("released", goal, &proof);
         }
         match (only, counter) {
             (Coherence, _) => "VERIFIED coherence",

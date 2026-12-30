@@ -92,13 +92,56 @@ theorem operators_local {w : Nat} {op} (h : operators.lookup w = some op) : Loca
   exact all _ (of_lookup h)
 
 mutual
+theorem point_agree {a b : Env} : (d : Data) → Agree (pointers d) a b → point a d = point b d
+  | .word w, h => by
+    rw [pointers] at h
+    rw [point, point]
+    split
+    · next n e => rw [e] at h; rw [h n (by simp)]
+    · rfl
+  | .list xs, h => by rw [pointers] at h; rw [point, point, pointOf_agree xs h]
+  | .object fs, h => by rw [pointers] at h; rw [point, point, pointIn_agree fs h]
+  | .int _, _ => rfl
+  | .bool _, _ => rfl
+theorem pointOf_agree {a b : Env} : (xs : Items) → Agree (pointersOf xs) a b →
+    pointOf a xs = pointOf b xs
+  | .nil, _ => rfl
+  | .cons x xs, h => by
+    rw [pointersOf] at h
+    rw [pointOf, pointOf, point_agree x h.left, pointOf_agree xs h.right]
+theorem pointIn_agree {a b : Env} : (fs : Fields) → Agree (pointersIn fs) a b →
+    pointIn a fs = pointIn b fs
+  | .nil, _ => rfl
+  | .cons n x fs, h => by
+    rw [pointersIn] at h
+    rw [pointIn, pointIn, point_agree x h.left, pointIn_agree fs h.right]
+end
+
+theorem reply_agree {fs : Fields} {a b : Env} (h : Agree (pointersIn fs) a b) :
+    reply fs a = reply fs b := by
+  rw [reply, reply, pointIn_agree fs h]
+
+/-- A question of the dictionary is not filled in like the arguments of a family. -/
+theorem asked_fills {xs : Items} {fs : Fields} (h : asked xs = some fs) (r : Env) :
+    fills r xs = some xs := by
+  unfold asked at h
+  split at h
+  · simp [fills, fill]
+  · contradiction
+
+mutual
 theorem fill_agree {a b : Env} : (d : Data) → Agree (mentions d) a b → fill a d = fill b d
   | .list xs, h => by
     rw [mentions] at h
     rw [fill, fill]
     split
     · next n e => rw [e] at h; rw [h n (.head _)]
-    · next e => rw [e] at h; rw [fills_agree xs h]
+    · next e =>
+      rw [e] at h
+      dsimp only at h
+      split at h
+      · next fs e => rw [asked_fills e, asked_fills e]
+      · rw [fills_agree xs h]
   | .word _, _ => rfl
   | .int _, _ => rfl
   | .bool _, _ => rfl
@@ -137,12 +180,38 @@ theorem ask_agree {w : Nat} {row : Env → Env → Prop} {fs : List Fun} {f : Fu
   · contradiction
 
 /-- The names in an operation. -/
+def mentionedBy (w : Nat) (xs : Items) : List Nat :=
+  match asked (.cons (.word w) xs) with
+  | some fs => pointersIn fs
+  | none => mentioned xs
+
 theorem mentions_operation {w : Nat} (hw : w ≠ w!"var") (xs : Items) :
-    mentions (.list (.cons (.word w) xs)) = mentioned xs := by
+    mentions (.list (.cons (.word w) xs)) = mentionedBy w xs := by
   have : name (.cons (.word w) xs) = none := by
     unfold name
     split <;> simp_all
-  simp [mentions, this, mentioned]
+  rw [mentions, this, mentionedBy]
+  cases asked (.cons (.word w) xs) with
+  | none => simp [mentioned, mentions]
+  | some fs => rfl
+
+theorem mentionedBy_plain {w : Nat} {x : Data} {xs : Items} (hx : ∀ ds, x ≠ .object ds) :
+    mentionedBy w (.cons x xs) = mentioned (.cons x xs) := by
+  have : asked (.cons (.word w) (.cons x xs)) = none := by
+    unfold asked
+    split
+    · next fs e => cases e; exact absurd rfl (hx fs)
+    · rfl
+  rw [mentionedBy, this]
+
+theorem mentionedBy_inner {w : Nat} (hw : w ≠ w!"answer") {ds : Fields} {xs : Items} :
+    mentionedBy w (.cons (.object ds) xs) = mentioned (.cons (.object ds) xs) := by
+  have : asked (.cons (.word w) (.cons (.object ds) xs)) = none := by
+    unfold asked
+    split
+    · next e => cases e; exact ite_eq_right hw
+    · rfl
+  rw [mentionedBy, this]
 
 theorem unknown_agree {xs : Items} {f : Fun} (h : unknown xs = some f) {a b : Env}
     (e : Agree (mentions (.list (.cons (.word w!"var") xs))) a b) : f a = f b := by
@@ -159,8 +228,8 @@ theorem table_agree {fs : List Fun} (rs) {a b : Env} (e : ∀ f ∈ fs, f a = f 
 variable {library : List Family}
 
 /-- The names in the entries of a list are names in the list. -/
-theorem Agree.entries {es : Items} {a b : Env} (h : Agree (mentions (.list es)) a b) :
-    Agree (mentioned es) a b := by
+theorem Agree.entries {es : Items} {a b : Env} (h : Agree (mentions (.list es)) a b)
+    (plain : asked es = none) : Agree (mentioned es) a b := by
   rw [mentions] at h
   split at h
   · next n e =>
@@ -168,7 +237,15 @@ theorem Agree.entries {es : Items} {a b : Env} (h : Agree (mentions (.list es)) 
     split at e
     · simp [Agree, mentioned, mentions]
     · contradiction
-  · exact h
+  · rw [plain] at h; exact h
+
+/-- Expressions do not look like a question of the dictionary. -/
+theorem asked_terms {es : Items} {fs : List Fun} (h : terms library es = some fs) :
+    asked es = none := by
+  unfold asked
+  split
+  · simp [terms, term] at h
+  · rfl
 
 /-- The operations whose first argument does not declare names. -/
 theorem plain_agree {w : Nat} (x : Data) {xs : Items} {f : Fun}
@@ -189,7 +266,7 @@ theorem plain_agree {w : Nat} (x : Data) {xs : Items} {f : Fun}
     · split at h
       · obtain ⟨fs, hf, h⟩ := Option.bind_eq_some_iff.mp h
         obtain ⟨rs, -, rfl⟩ := Option.map_eq_some_iff.mp h
-        exact table_agree rs (row _ rfl hf e.left.entries)
+        exact table_agree rs (row _ rfl hf (e.left.entries (asked_terms hf)))
       · contradiction
     · split at h
       · next op ho =>
@@ -212,6 +289,27 @@ theorem source_mentions {xs ys : Items} {F : Family} (h : source library xs = so
     simp [mentioned, mentions]
   · contradiction
 
+/-- A family gets the same arguments in every row if they are an object. -/
+theorem results_asked {xs ys : Items} {F : Family} {read} {f} (h : results read ys = some f)
+    (hs : source library xs = some (F, ys)) {fs : Fields} (plain : asked xs = some fs) (a b : Env) :
+    f a = f b := by
+  have same (r : Env) : fills r ys = some ys := by
+    have := asked_fills plain r
+    unfold source at hs
+    split at hs
+    · obtain ⟨G, -, e⟩ := Option.map_eq_some_iff.mp hs
+      cases e
+      rw [fills, show fill r (.word _) = some (.word _) from rfl, Option.bind_some] at this
+      obtain ⟨zs, hz, e⟩ := Option.map_eq_some_iff.mp this
+      cases e
+      exact hz
+    · contradiction
+  unfold results at h
+  split at h
+  · obtain ⟨vs, -, rfl⟩ := Option.map_eq_some_iff.mp h
+    rfl
+  · cases h; simp only [same]
+
 mutual
 theorem term_agree : (d : Data) → {f : Fun} → term library d = some f → {a b : Env} →
     Agree (mentions d) a b → f a = f b
@@ -231,22 +329,35 @@ theorem term_agree : (d : Data) → {f : Fun} → term library d = some f → {a
   | .list (.cons (.object _) _), _, h, _, _, _ => by simp [term] at h
 
 theorem operation_agree (w : Nat) : (xs : Items) → {f : Fun} → operation library w xs = some f →
-    {a b : Env} → Agree (mentioned xs) a b → f a = f b
+    {a b : Env} → Agree (mentionedBy w xs) a b → f a = f b
   | .nil, _, h, _, _, _ => by rw [operation] at h; contradiction
   | .cons (.object ds) xs, f, h, a, b, e => by
-    rw [operation] at h
-    obtain ⟨row, hr, h⟩ := Option.bind_eq_some_iff.mp h
-    obtain ⟨fs, hf, h⟩ := Option.bind_eq_some_iff.mp h
-    rw [mentioned, mentions] at e
-    exact ask_agree h (fun x => congrFun (frame_agree ds hr (e.left.append x)) x)
-      fun g hg x => terms_agree xs hf (e.right.append x) g hg
-  | .cons (.word w) xs, _, h, _, _, e => plain_agree (.word w) h nofun e
+    rw [operation.eq_def] at h
+    dsimp only at h
+    split at h
+    · next hw =>
+      split at h
+      · cases h
+        subst hw
+        exact reply_agree e
+      · contradiction
+    · next hw =>
+      obtain ⟨row, hr, h⟩ := Option.bind_eq_some_iff.mp h
+      obtain ⟨fs, hf, h⟩ := Option.bind_eq_some_iff.mp h
+      rw [mentionedBy_inner hw, mentioned, mentions] at e
+      exact ask_agree h (fun x => congrFun (frame_agree ds hr (e.left.append x)) x)
+        fun g hg x => terms_agree xs hf (e.right.append x) g hg
+  | .cons (.word v) xs, _, h, _, _, e => plain_agree (.word v) h nofun
+    (mentionedBy_plain (x := .word v) nofun ▸ e)
     (fun h => term_agree _ h) (fun h => terms_agree xs h) nofun
-  | .cons (.int w) xs, _, h, _, _, e => plain_agree (.int w) h nofun e
+  | .cons (.int v) xs, _, h, _, _, e => plain_agree (.int v) h nofun
+    (mentionedBy_plain (x := .int v) nofun ▸ e)
     (fun h => term_agree _ h) (fun h => terms_agree xs h) nofun
-  | .cons (.bool w) xs, _, h, _, _, e => plain_agree (.bool w) h nofun e
+  | .cons (.bool v) xs, _, h, _, _, e => plain_agree (.bool v) h nofun
+    (mentionedBy_plain (x := .bool v) nofun ▸ e)
     (fun h => term_agree _ h) (fun h => terms_agree xs h) nofun
-  | .cons (.list es) xs, _, h, _, _, e => plain_agree (.list es) h nofun e
+  | .cons (.list es) xs, _, h, _, _, e => plain_agree (.list es) h nofun
+    (mentionedBy_plain (x := .list es) nofun ▸ e)
     (fun h => term_agree _ h) (fun h => terms_agree xs h)
     fun _ he _ hf => by cases he; exact terms_agree es hf
 
@@ -274,7 +385,7 @@ theorem domain_agree : (d : Data) → {D : Env → Value → Prop} → domain li
   | .list xs, D, h, a, b, e => by
     rw [domain] at h
     obtain ⟨fs, hf, rfl⟩ := Option.map_eq_some_iff.mp h
-    have same := terms_agree xs hf e.entries
+    have same := terms_agree xs hf (e.entries (asked_terms hf))
     funext v
     refine propext ⟨?_, ?_⟩ <;> rintro ⟨f, m, h⟩
     · exact ⟨f, m, same f m ▸ h⟩
@@ -284,7 +395,7 @@ theorem domain_agree : (d : Data) → {D : Env → Value → Prop} → domain li
     rw [mentions, mentionedIn, mentionedIn] at e
     split at h
     · obtain ⟨fs, hf, h⟩ := Option.bind_eq_some_iff.mp h
-      have same := terms_agree xs hf e.left.entries
+      have same := terms_agree xs hf (e.left.entries (asked_terms hf))
       split at h
       · cases h
         simp only [same _ (.head _), same _ (.tail _ (.head _))]
@@ -292,7 +403,9 @@ theorem domain_agree : (d : Data) → {D : Env → Value → Prop} → domain li
     · split at h
       · obtain ⟨⟨F, ys⟩, hs, h⟩ := Option.bind_eq_some_iff.mp h
         obtain ⟨vs, hv, rfl⟩ := Option.map_eq_some_iff.mp h
-        simp only [results_agree hv (source_mentions hs ▸ e.left.entries)]
+        cases plain : asked xs with
+        | none => simp only [results_agree hv (source_mentions hs ▸ e.left.entries plain)]
+        | some fs => simp only [results_asked hv hs plain a b]
       · contradiction
   | .int _, _, h, _, _, _ => by simp [domain] at h
   | .bool _, _, h, _, _, _ => by simp [domain] at h

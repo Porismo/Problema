@@ -1,8 +1,10 @@
+import Problema.Answers
 import Problema.Observe
 /-!
 The computation of values. `run` finds the value of an expression by calculation and by search. It
-can leave something open: a question about names without limits, or a family that cannot read its
-arguments. `Problema.Values` proves that all it finds is right.
+can leave something open: a question about names without limits, a family that cannot read its
+arguments, or a question of the dictionary whose answer no certificate proves. `Problema.Values`
+proves that all it finds is right.
 -/
 
 namespace Problema.General
@@ -11,11 +13,17 @@ open Bounds (natural integer)
 
 /-! ### The values of expressions -/
 
+/-- The first `n` integers from `l` on. The kernel writes down only as many of them as a search
+looks at. -/
+noncomputable def upward : Nat → Int → List Value
+  | 0, _ => []
+  | n + 1, l => integer l fun l => .int l :: upward n (l + 1)
+
 /-- The integers from `l` to `h`. -/
-def ints (l h : Int) : List Value := (List.range (h - l + 1).toNat).map fun i : Nat => .int (l + i)
+noncomputable def ints (l h : Int) : List Value := upward (h - l + 1).toNat l
 
 /-- The integers from one number up to another. -/
-def span (a b : Option Value) : List Value :=
+noncomputable def span (a b : Option Value) : List Value :=
   match a.bind Value.rational, b.bind Value.rational with
   | some l, some h => ints l.ceil h.floor
   | _, _ => []
@@ -195,16 +203,19 @@ structure Solver extends Family where
   run : Items → Option Reading.Values
   exact : read = run
 
-/-- What a calculation can use. -/
-abbrev Tools := List Solver
+/-- What a calculation can use: families with their calculations, and questions of the dictionary
+with the answers that certificates prove. -/
+structure Tools where
+  solvers : List Solver
+  facts : List Fact
 
 /-- What the solvers are about. -/
-def families (library : Tools) : List Family := library.map Solver.toFamily
+def families (library : Tools) : List Family := library.solvers.map Solver.toFamily
 
 variable (library : Tools)
 
 /-- The solver for a family. -/
-def solver (w : Nat) : Option Solver := library.find? fun f => f.word == w
+def solver (w : Nat) : Option Solver := library.solvers.find? fun f => f.word == w
 
 /-- The solver for the family in `{"from": [family, …]}` and the arguments. -/
 def supply : Items → Option (Solver × Items)
@@ -271,7 +282,10 @@ noncomputable def compute (w : Nat) : Items → Option Look
     (pieces xs).bind fun es =>
       (reckon w us ((split d).getD [⟨mentions d, rule⟩]) es).map fun v =>
         .about (mentioned (.cons (.object ds) (.cons d xs))) v fun _ _ => .nothing
-  | .cons (.object _) .nil => none
+  | .cons (.object fs) .nil =>
+    if w = w!"answer" then
+      some (.about (pointersIn fs) (.open (given library.facts fs)) fun _ _ => .nothing)
+    else none
   | .cons x xs =>
     if w = w!"table" then
       match x, xs with

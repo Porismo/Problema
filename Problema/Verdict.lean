@@ -246,16 +246,21 @@ noncomputable def judge (ns : List Nat) (s : Space) (w : Option Env) (hints : Li
     | some b => ⟨s.covers w, some b, a.map fun _ => b⟩
     | none => ⟨s.covers w, none, none⟩
 
-/-- A family can read its arguments with the numbers in one of the `samples`. -/
-def readable (samples : List Env) : Data → Bool
+/-- With the numbers in one of the `samples`, a family can read its arguments and a question of
+the dictionary has a meaning. -/
+noncomputable def readable (samples : List Env) : Data → Bool
   | .list (.cons (.word w) xs) =>
-    (mentioned xs).isEmpty || (solver library w).any fun f =>
+    match asked (.cons (.word w) xs) with
+    | some fs => samples.any fun r => numeric r &&
+      ((pointIn r fs).any fun ds => (Statement.ofJson (.object ds)).any fun q =>
+        (@Problema.meaning ⟨[]⟩ q).isSome)
+    | none => (mentioned xs).isEmpty || (solver library w).any fun f =>
       samples.any fun r => numeric r && ((fills r xs).bind f.run).isSome
   | _ => false
 
 /-- Settle a question: test the witness, find out whether there is an answer and check the
-given one. For each family with names in its arguments, `samples` has a row that makes them
-readable. -/
+given one. For each family with names in its arguments and for each question of the dictionary,
+`samples` has a row that makes them readable. -/
 noncomputable def check (samples : List Env) (q : Statement) (w : Option Env)
     (a : Option (Answer q.request)) (hints : List Env) : Option Verdict :=
   match q.scope with
@@ -974,12 +979,23 @@ theorem readable_correct {samples : List Env} {c : Data} (h : readable library s
   unfold readable at h
   unfold Readable
   split at h
-  · rcases Bool.or_eq_true _ _ |>.mp h with h | h
-    · exact .inl (List.isEmpty_iff.mp h)
-    · obtain ⟨f, hf, h⟩ := Option.any_eq_true _ _ |>.mp h
+  · dsimp only
+    split at h
+    · next fs e =>
+      rw [e]
       obtain ⟨r, -, h⟩ := List.any_eq_true.mp h
-      have h := Bool.and_eq_true_iff.mp h
-      exact .inr ⟨f.toFamily, r, by rw [family_solver, hf]; rfl, h.1, by rw [f.exact]; exact h.2⟩
+      obtain ⟨num, h⟩ := Bool.and_eq_true_iff.mp h
+      obtain ⟨ds, hd, h⟩ := Option.any_eq_true _ _ |>.mp h
+      obtain ⟨q, hq, h⟩ := Option.any_eq_true _ _ |>.mp h
+      exact ⟨r, ds, q, num, hd, hq, h⟩
+    · next e =>
+      rw [e]
+      rcases Bool.or_eq_true _ _ |>.mp h with h | h
+      · exact .inl (List.isEmpty_iff.mp h)
+      · obtain ⟨f, hf, h⟩ := Option.any_eq_true _ _ |>.mp h
+        obtain ⟨r, -, h⟩ := List.any_eq_true.mp h
+        have h := Bool.and_eq_true_iff.mp h
+        exact .inr ⟨f.toFamily, r, by rw [family_solver, hf]; rfl, h.1, by rw [f.exact]; exact h.2⟩
   · contradiction
 
 theorem entries_names : (ds : Fields) → (entries ds).map Entry.name = Fields.names ds

@@ -103,4 +103,5 @@ import Problema.Kinds
 import Problema.Phrase
 import Problema.Library
 import Problema.Posed
+import Problema.Answers
 import Problema.Agree
