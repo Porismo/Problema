@@ -2295,7 +2295,8 @@ expensive [walk](#weighted-walks) in a graph tells. Let $N$ be the number of nod
 - Let $d$ be the greatest cost of a walk with $N-1$ moves from $s$.
 
 Then a run has at most $Nn+d$ steps, by `Runs.length_walks` in
-[Lean](../Problema/Length.lean). Steps that $s$ does not lead to do no harm.
+[Lean](../Problema/Length.lean). Leave out nodes that $s$ does not lead to. The bound
+holds with them too, but it is larger.
 
 ```json
 {

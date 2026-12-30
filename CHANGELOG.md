@@ -25,7 +25,8 @@ What changed, newest first. Dates are those of the merge.
     another question. Infinite counts need the family `projections`.
   - The Lean modules `Compression`, `Orbit`, `Ranking` and `Relation` are gone.
     [Problema-research](https://github.com/Porismo/Problema-research) still has the
-    three commands. Check old reports there.
+    three commands. Check old reports there. Only a report of `relate` about a design
+    that was made with the version of 2026-12-29 has to be made again.
 - A new family, [`runs`](docs/guide.md#processes-with-a-reserve), decides whether a
   process with a reserve can run forever, and from which reserve. A process is a
   list of steps between nodes. Each step takes from the reserve and then adds to it.
@@ -75,10 +76,9 @@ What changed, newest first. Dates are those of the merge.
   proof is about, for every value of the parameters. In a design it quotes the
   generated question, and `seeded` the one from which the design starts. Until now
   only Rust had read these texts, and the command said `UNPROVED wording`. Reports
-  have the new theorems, so make those that you replay with `--check` again. This
-  includes reports of `relate` about designs. A few templates close to the limits
-  of 64 KiB and 90 seconds no longer fit, above all if a parameter has a name with
-  letters beyond ASCII.
+  have the new theorems, so make those that you replay with `--check` again. A few
+  templates close to the limits of 64 KiB and 90 seconds no longer fit, above all if
+  a parameter has a name with letters beyond ASCII.
 - The Lean library has one [general language](docs/specification.md#the-general-language)
   for questions with named unknowns. Domains, rules, costs and claims are
   expressions with exact numbers, truth values and labels. A question about other

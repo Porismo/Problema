@@ -2190,8 +2190,10 @@ their length by the most expensive walk in a graph. Let $N$ be the number of nod
 step costs $N(g-t)+1$, and each node has a free move to itself. Let $d$ be the greatest
 cost of a walk with $N-1$ moves from $s$. A run of $k$ steps from the reserve $n$ to
 $n'$ costs $N(n'-n)+k$. If $k\ge N$, it contains a circuit of at most $N$ steps. This
-circuit loses reserve, or it could be repeated forever. So it costs at most $-N+N=0$,
-and the walk without it costs no less. Hence $N(n'-n)+k\le d$ and $k\le Nn+d$. The
+circuit loses reserve, or it could be repeated forever. So it costs at most $-N+N=0$.
+Without it, the run costs no less. It is still a run, because it has more reserve
+from there on. So all circuits can be left out until fewer than $N$ steps remain.
+Hence $N(n'-n)+k\le d$ and $k\le Nn+d$. The
 [guide](guide.md#bound-the-length-of-a-run) finds $d$ with a question.
 
 The [Rust solver](../src/runs.rs) repeats the calculation and counts the table
