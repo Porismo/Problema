@@ -78,7 +78,7 @@ Change `ask` in a problem file to request `one`, `unique`, `all`, `count`, `min`
 
 One question can combine numbers, conditions, labels, 57 families of mathematical results and other questions. [The general language](docs/guide.md#the-general-language) has examples.
 
-The guide has [a worked example for each of 75 tasks](docs/guide.md#find-a-task), from finite sums to differential equations.
+The guide has [a worked example for each of 74 tasks](docs/guide.md#find-a-task), from finite sums to differential equations.
 
 **Full documentation:** [Guide](docs/guide.md) · [Reference](docs/reference.md) · [All pages](docs/README.md)
 

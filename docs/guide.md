@@ -46,15 +46,14 @@ Each row runs from the repository root. Follow the link for the method, its limi
 | Combine families, conditions and other questions in [one question](#the-general-language) | `problema generate examples/general/joint.json` |
 | Minimize [any cost](#the-general-language), or one cost and then another | `problema generate examples/general/route.json` |
 | Test [any claim](#the-general-language) | `problema generate examples/general/euler.json` |
+| Find where [a result changes](#compare-results) | `problema generate examples/general/changes.json` |
+| Bound the [length of every run](#bound-the-length-of-a-run) of a process | `problema generate examples/general/length.json` |
 | [Invert tests for a confidence set](#finite-hypothesis-tests-and-confidence-intervals) | `problema family examples/inference.json` |
 | [Sum a polynomial over an arithmetic grid](#finite-sums) | `problema family examples/summation.json` |
 | [Intersect lines and certify nearest points](#coordinate-geometry) | `problema family examples/coordinate.json` |
 | [Compute matrix powers and inverses](#rational-matrices) | `problema family examples/matrices.json` |
 | [Test exact multivariate identities](#multivariate-polynomial-identities) | `problema family examples/polynomial.json` |
-| [Vary one parameter, locate changes and certify transfers](#design-matched-problems) | `problema relate examples/relate/count.json` |
-| [Rank a loop or construct an infinite run](#inductive-proofs-for-repeated-processes) | `problema orbits examples/orbits/resource.json` |
 | [Decide whether a process can run forever, and from which reserve](#processes-with-a-reserve) | `problema family examples/runs.json` |
-| [Count paths, certify extrema and recover a ranked witness](#compressing-a-search) | `problema compress examples/compression/routing.json` |
 | [Count and price the walks in a graph, and find one by its number](#weighted-walks) | `problema family examples/walks.json` |
 | [Jump to a term of an affine recurrence](#affine-recurrences) | `problema family examples/recurrence.json` |
 | [Count words that hit overlapping groups](#counting-by-inclusion-exclusion) | `problema family examples/counting.json` |
@@ -574,6 +573,8 @@ The answer is `{"g": 42, "n": 8}`, with one certificate for both numbers.
 | [half](../examples/general/half.json) | Is there a positive rational $x$ with $4x^2=9$? | 3/2 |
 | [routing](../examples/general/routing.json) | Which moves does walk number $10^{19}$ make in a [graph with costs](#weighted-walks)? | 64 moves |
 | [reserve](../examples/general/reserve.json) | What is the greatest load up to 40 with which a [process](#processes-with-a-reserve) can run forever, and which reserve does it need? | 5 and 9 |
+| [length](../examples/general/length.json) | How long can a [run of a process](#bound-the-length-of-a-run) with the reserve $n$ be, if every run ends? | At most $3n+7$ steps |
+| [changes](../examples/general/changes.json) | For which $a<b$ in a list does $x^2=b$ have more solutions than $x^2=a$? | 9 pairs |
 | [primes](../examples/general/primes.json) | Which numbers up to 10, 30 and 50 are prime? A [grid](#generate-a-family) for `problema family` | 4, 10 and 15 primes |
 | [unit-fractions](../examples/general/unit-fractions.json) | Which integers $1\le x\le y\le z$ have $\frac1x+\frac1y+\frac1z=1$? | (2, 3, 6), (2, 4, 4) and (3, 3, 3) |
 | [circles](../examples/general/circles.json) | For which $n\le 40$ does $x^2+y^2=n$ have 8 integer solutions? | 5, 10, 13, 17, 20, 26, 29, 34, 37 and 40 |
@@ -632,6 +633,38 @@ such as `["div", 1, 0]`, and a value that a list repeats.
 
 A `cost` is a number or `["tuple", a, b, …]`, which compares `a` first and
 then `b`. A `claim` is any condition.
+
+### Compare results
+
+A question about two values of a parameter shows where a result changes.
+[This one](../examples/general/changes.json) takes $a<b$ from a list and asks when
+$x^2=b$ has more solutions than $x^2=a$.
+
+```json
+{
+  "domains": {
+    "a": [-1, 0, 1, 2, 4, 9],
+    "b": [-1, 0, 1, 2, 4, 9],
+    "m": [["count", {"x": "integer"}, ["eq", ["mul", ["var", "x"], ["var", "x"]], ["var", "a"]]]],
+    "n": [["count", {"x": "integer"}, ["eq", ["mul", ["var", "x"], ["var", "x"]], ["var", "b"]]]]
+  },
+  "where": ["and", ["lt", ["var", "a"], ["var", "b"]], ["lt", ["var", "m"], ["var", "n"]]],
+  "ask": "all"
+}
+```
+
+The answer has nine pairs, each with both counts. With `eq` in place of the last
+`lt` it has the pairs with equal counts, although their solutions can differ. For
+neighbors in a range, let `b` be `[["add", ["var", "a"], 1]]`.
+
+Promises can be compared in the same way. `["eq", ["count", …], 1]` says that a
+question has exactly one solution, and `["prove", …]` that a claim holds.
+
+An inner question needs [limits](#what-the-search-can-settle) for its unknowns. For
+conditions on one integer that infinitely many numbers can meet, use the family
+[`projections`](#quantified-integer-projections). `possible` says whether there is a
+solution, and `size` and `least` have no result if there are infinitely many or no
+least one.
 
 ### What the search can settle
 
@@ -2194,87 +2227,6 @@ ring multiplications and key comparisons, and a functional identity to
 12 s of CPU. Rational functions, power series and localizations such
 as $\mathbb{Z}[1/2]$ are not available.
 
-## Design matched problems
-
-Use `problema relate` to design problems and solutions together with a
-specified relationship. Replay needs both the original request and report.
-The Rust entry point is `problema::relate::certify`.
-
-```sh
-problema relate examples/relate/count.json > report.json
-problema relate examples/relate/count.json --check report.json --emit Pairs.lean
-problema relate examples/relate/promises.json
-```
-
-In the [count design](../examples/relate/count.json), vary $n$ in $x^2=n$.
-For $-1,0,1,2,4,9$ the counts are $0,1,2,0,2,2$. Request every increase.
-The boundary list also shows where the count drops. The last two problems
-share the answer two even though they have different roots.
-
-| Field | Contract |
-|---|---|
-| `family` | Ordinary family template. Each parameter list has distinct values. |
-| `vary` | One parameter with at least two values. Keep all other parameter positions and the question slot fixed. |
-| `observe` | `coherence` (question promise holds), `coverage` (a feasible point exists), or `count` (all questions must ask for counts). |
-| `pairs` | `adjacent` or `all`, from earlier to later in the supplied list. |
-| `outcome` | `same`, `different`, `increase`, `decrease` or `any`. Booleans use 0 and 1. Infinite counts exceed every finite count. |
-
-Indices start at zero in `answer.cases`, ordered by parameter declaration
-with the question slot varying fastest. `values` gives the observations.
-`pairs` contains every requested match. An empty list certifies absence
-on this grid. Independently, `boundaries` contains every adjacent change
-and `transfer` every pair with interchangeable **observed** answers.
-Adjacency only concerns supplied samples. A failed promise has a checked
-refutation. [The promise example](../examples/relate/promises.json) compares
-uniqueness and an upper bound separately.
-
-Each case retains its own proofs under `Case0`, `Case1`, etc. The report
-lists dependencies for these and the joint `Matched` theorems. Supplied
-reformulation steps also retain their symbolic checks. One release fits
-one batch of up to 32 cases, 4,096 combined states and 64 KiB each for
-request, generated proof source and report including provenance.
-
-## Inductive proofs for repeated processes
-
-`problema orbits` generates a problem and its checked answer together.
-Use `--check` with the original request to replay an answer. Use
-`--emit` with a new filename to keep the Lean source. The Rust API is
-`problema::orbits::certify`. Every report lists the dependencies of
-`faithful`, `coherent`, `correct`, `released` and the supporting theorems.
-Lean and Nanoda must accept every target. The usual 64 KiB limits and
-90-second checker timeouts apply. Failed proof search leaves the question open.
-
-### Discover a ranking function or an infinite run
-
-```sh
-problema orbits examples/orbits/resource.json
-problema orbits examples/orbits/pump.json
-```
-
-Use `states` from 1 through 32 with controls numbered from zero, a
-`start` control and up to 128 `edges` of the form
-`[source,target,take,give]`. A step consumes `take` reserve units and
-then adds `give`, both unsigned 32-bit amounts. Insufficient reserve
-disables the edge. The initial reserve can be any natural number.
-
-An edge escaping the current set of controls forces a new control.
-An edge violating strict descent forces a larger offset at its source.
-`discovery` records the former witnesses. `repairs_reverse` keeps the
-final necessary offset updates in reverse order. A successful rank
-`scale*reserve + offsets[control]` bounds the length of every run from
-the start. The [resource example](../examples/orbits/resource.json) gives
-$4n+9$ steps for initial reserve $n$, even though one action increases
-the reserve and an unreachable control loops forever. The offsets are
-pointwise least on the invariant at the reported scale.
-
-An [infinite run](../examples/orbits/pump.json) gives a sufficient initial
-reserve, a path to the loop, its entry state, a nonempty circuit and
-the reserve gained per lap. The proof constructs a single infinite
-execution from that initial state. Other runs can still terminate.
-
-See [the mathematical specification](specification.md#inductive-orbit-certificates)
-for the ranking proofs.
-
 ## Processes with a reserve
 
 A machine takes two steps in turn. The first needs 4 units of a reserve,
@@ -2333,60 +2285,46 @@ It also limits the work, because Lean and Nanoda repeat the calculation. One
 Larger processes often do. `endless` needs far less work than `least`. List
 the steps in the order in which a run takes them, because that saves rounds.
 
+### Bound the length of a run
+
+If every run from node $s$ with the reserve $n$ ends, how long can it be? The most
+expensive [walk](#weighted-walks) in a graph tells. Let $N$ be the number of nodes.
+
+- Each step `["step",a,b,t,g]` is a move from $a$ to $b$ that costs $N(g-t)+1$.
+- Each node has a free move to itself, and every node is an end.
+- Let $d$ be the greatest cost of a walk with $N-1$ moves from $s$.
+
+Then a run has at most $Nn+d$ steps, by `Runs.length_walks` in
+[Lean](../Problema/Length.lean). Leave out nodes that $s$ does not lead to. The bound
+holds with them too, but it is larger.
+
+```json
+{
+  "domains": {"d": {"from": ["walks",
+    ["moves", ["move", 0, 1, ["add", ["mul", 3, ["sub", 3, 1]], 1]],
+      ["move", 1, 2, ["add", ["mul", 3, ["sub", 0, 2]], 1]],
+      ["move", 2, 0, ["add", ["mul", 3, ["sub", 0, 1]], 1]],
+      ["move", 0, 0, 0], ["move", 1, 1, 0], ["move", 2, 2, 0]],
+    ["ends", 0, 1, 2], 0, 2, ["greatest"]]}},
+  "where": ["not", ["exists", {"n": {"from": ["runs",
+    ["steps", ["step", 0, 1, 1, 3], ["step", 1, 2, 2, 0], ["step", 2, 0, 1, 0]],
+    ["least", 0]]}}, true]],
+  "ask": "unique"
+}
+```
+
+[This question](../examples/general/length.json) is about the steps
+`["step",0,1,1,3]`, `["step",1,2,2,0]` and `["step",2,0,1,0]`. It has a solution only
+if every run from node 0 ends. The answer is $d=7$, so a run from node 0 with the
+reserve $n$ has at most $3n+7$ steps, although the first step earns more than it takes.
+
+### Limits and declarations
+
 A [declaration](#manifest) for Nietslov contains every way through the steps up
 to the first node that it visits again. Nietslov decides which circuits lose
 and which way needs the least. The pinned version solves nearly all processes
 with up to five nodes. Long ways need definitions for their parts, and it leaves
 most of these declarations open. Larger processes can have too many ways.
-
-## Compressing a search
-
-`problema compress` counts and prices the paths of a weighted machine.
-Supply `--check` to replay a report against its original input and
-`--emit` to save the checked Lean source to a new file.
-
-### Paths with prices
-
-```sh
-q=examples/compression/routing.json
-problema compress "$q" > paths.json
-problema compress "$q" --check paths.json --emit Routes.lean
-```
-
-The [routing example](../examples/compression/routing.json) has exactly
-18,446,744,073,709,551,616 accepting paths of length 64. Their prices
-range from 64 to 571. The path at zero-based rank
-10,000,000,000,000,000,000 costs 435. The solver uses one nonempty
-shared state per layer and reconstructs the paths in the original machine.
-
-A small input with two distinct paths of the same price is
-
-```json
-{"states":[[true,[[0,7],[0,7]]]],"start":0,"steps":1,"rank":"1"}
-```
-
-A state is an acceptance flag and an ordered list of edges. Each edge
-contains a destination state and a nonnegative price. States and edges
-are indexed from zero. A word gives the outgoing edge index at each
-step. Acceptance is tested only at the end. Rank is optional and uses
-lexicographic order of words. Counts and ranks use canonical decimal
-strings so that large integers round-trip. Here the second word is
-`[1]`, the count is `"2"` and both prices are 7. A rank outside the
-solution set fails. Without a rank an empty answer has count zero and
-null extrema.
-
-The report lists layers from one remaining step up to the requested
-horizon. Each reference gives a block index and a price offset.
-Block zero is empty. At depth zero block one accepts the empty word.
-Each later block contains a multiset of edges to previous blocks.
-The solver removes dead continuations and shares rows after subtracting
-the common minimum price and sorting. Repetition matters. Equal total
-counts alone would be insufficient to share a block.
-
-The limits are 64 states, 256 edges, 128 steps and prices up to
-4,294,967,295. Steps times the sum of states and edges must fit 4,096.
-The 64 KiB wire and generated source limits and the usual proof checker
-timeouts can require smaller requests.
 
 ## Weighted walks
 

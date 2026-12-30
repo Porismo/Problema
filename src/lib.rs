@@ -5,7 +5,6 @@
 //! The feature `measure` adds the coverage standard.
 #![forbid(unsafe_code)]
 mod arithmetic;
-pub mod compression;
 mod diagnostics;
 mod exact;
 pub mod family;
@@ -21,11 +20,9 @@ mod logic;
 #[cfg(feature = "manifest")]
 mod manifest;
 mod model;
-pub mod orbits;
 mod ratios;
 mod reference;
 pub mod reformulation;
-pub mod relate;
 mod replay;
 #[cfg(feature = "measure")]
 pub mod standard;

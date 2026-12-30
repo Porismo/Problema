@@ -19,9 +19,6 @@ Every command reads JSON files and prints its report. `problema COMMAND --help` 
 | `manifest FILE` | Export a declaration without solving it | `--family`, `--series`, `--count`, `--start`, `--formula`, `--parts`, `--answer` |
 | `synthesize FORMULA` | Construct and certify a problem from a counting formula | |
 | `reformulate PROBLEM` | Compare certified solution strategies | `--runs`, `--baseline` |
-| `compress REQUEST` | Prove shared continuation counts and recover optimal paths | `--check`, `--emit` |
-| `relate REQUEST` | Generate matched problems, exact boundaries and transfers | `--check`, `--emit` |
-| `orbits REQUEST` | Rank a loop with a resource counter, or construct an infinite run | `--check`, `--emit` |
 | `measure` | Replay the coverage standard, in a build with [the `measure` switch](#build-switches) | `--check`, `--write`, `--json`, `--summary` |
 
 `--check FILE` replays an earlier report against the request before anything is released. `--emit FILE` writes the checked Lean source to a new path, and only on success. `--only` accepts `all`, `fidelity`, `coverage`, `coherence` or `validity`.

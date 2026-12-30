@@ -2068,6 +2068,14 @@ example (n : Nat) : ¬Runs.Endless losing (0,n) := by
     (Runs.exact ..).trans (by decide +kernel)
   exact (Runs.least_undefined losing 0).mp (List.cons.inj none).1 n
 
+-- A run from node 0 with the reserve n has at most 2 n + 11 steps.
+example (n k : Nat) (path : Nat → Runs.State) (first : path 0 = (0,n))
+    (run : ∀ i < k,Runs.Next losing (path i) (path (i + 1))) : (k : Rat) ≤ 2 * n + 11 := by
+  have none : Runs.reading (losing.map some) [.least 0] = [none] :=
+    (Runs.exact ..).trans (by decide +kernel)
+  exact Runs.length_walks (nodes := [0,1]) ((Runs.least_undefined losing 0).mp (List.cons.inj none).1 n)
+    (by decide) (by decide) (by decide +kernel) first run
+
 #guard Runs.solve (even.map some) sample.queries == [some 0,some 1,some 9]
 #guard Runs.solve (losing.map some) [.endless 0 (some (10^30)),.least 0,.least 7] ==
   [some 0,none,none]
@@ -2091,34 +2099,3 @@ example : Verified (decorate.design (Processes.reference sample)) result :=
 
 end ProcessTests
 
-namespace CompressionChecks
-open Problema.Compression
-
--- Both transitions reach the same state and have the same price.
--- They must still contribute two different words.
-def graph : Machine := [(true,[(0,7),(0,7)])]
-def good : Layer := ⟨[(1,7)],[[],[(1,0),(1,0)]]⟩
-example : check graph [good] := by decide
-example : result graph [good] 0 = (2,7,7) := by decide
-example : ¬ check graph [⟨[(1,7)],[[],[(1,0)]]⟩] := by decide
-example : ¬ check graph [⟨[(1,6)],good.rows⟩] := by decide
-example : ordinal graph 0 [0] = 0 ∧ ordinal graph 0 [1] = 1 := by decide
-
--- A common offset can hide a permutation. A single altered cost breaks it.
-def reordered : Machine := [(true,[(0,2),(1,3)]),(true,[(1,5),(0,4)])]
-def shifted : Layer := ⟨[(1,2),(1,4)],[[],[(1,0),(1,1)]]⟩
-example : check reordered [shifted] := by decide
-example : ¬ check reordered [⟨[(1,2),(1,3)],shifted.rows⟩] := by decide
-
-end CompressionChecks
-
-namespace OrbitChecks
--- Strictness excludes an equal-price circuit. An inductive invariant
--- cannot simply hide a reachable control.
-open Problema.Ranking
-example : ¬ passes [0] [⟨0,1,1,0⟩] 1 (fun _ => 0) := by decide
-example : ¬ passes [0] [⟨0,0,1,1⟩] 1 (fun _ => 0) := by decide
-example : passes [0] [⟨0,0,2,1⟩,⟨1,1,0,1⟩] 1 (fun _ => 0) := by decide
-example : follow [⟨0,0,3,4⟩] (0,2) [⟨0,0,3,4⟩] = none := by decide
-
-end OrbitChecks

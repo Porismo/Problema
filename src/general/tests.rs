@@ -545,6 +545,14 @@ fn advice_for_narrow_forms() -> Result<()> {
 #[test]
 fn examples_and_their_answers() -> Result<()> {
     let half = j!(["div", 1, 2]);
+    let squares = [-1, 0, 1, 2, 4, 9];
+    let roots = |a: i32| (-9..=9).filter(|x| x * x == a).count();
+    let mut changes = vec![];
+    for (a, b) in squares.iter().flat_map(|a| squares.map(|b| (*a, b))) {
+        if a < b && roots(a) < roots(b) {
+            changes.push(j!({"a":a,"b":b,"m":roots(a),"n":roots(b)}));
+        }
+    }
     // Half of the walks begin with each useful move of a node. So walk number 10^19 follows the
     // binary digits of this number, and the digit 1 leads to the other node.
     let mut node = 0;
@@ -562,6 +570,8 @@ fn examples_and_their_answers() -> Result<()> {
         ("route", j!({"hour":6,"route":"north"})),
         ("half", j!({"x":["div",3,2]})),
         ("reserve", j!({"load":5,"reserve":9})),
+        ("length", j!({"d":7})),
+        ("changes", j!(changes)),
         ("euler", j!(["counterexample", {"n":40,"v":1681}])),
         ("routing", j!(steps)),
         (
