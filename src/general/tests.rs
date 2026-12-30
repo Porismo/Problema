@@ -41,6 +41,8 @@ struct Random {
     /// The names that have a value here, with their types.
     scope: Vec<(String, Type)>,
     names: usize,
+    /// Whether some ranges are long.
+    far: bool,
 }
 
 impl Random {
@@ -49,6 +51,7 @@ impl Random {
             state: seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 1,
             scope: vec![],
             names: 0,
+            far: false,
         };
         (0..4).for_each(|_| _ = r.below(2));
         r
@@ -208,7 +211,7 @@ impl Random {
     fn limit(&mut self, name: &str) -> V {
         let x = j!(["var", name]);
         let (a, b) = (self.leaf(Type::Number), self.leaf(Type::Number));
-        match self.below(8) {
+        match self.below(10) {
             0 => j!(["le", ["abs", x], a]),
             1 => j!(["eq", ["mul", x, x], a]),
             2 => j!(["and", ["ge", x, a], ["lt", x, ["add", a, 3]]]),
@@ -216,6 +219,8 @@ impl Random {
             4 => j!(["le", ["add", ["mul", x, x], ["mul", x, a]], 6]),
             5 => j!(["table", [x], [[1], [3], [-2]]]),
             6 => j!(["or", ["eq", x, a], ["eq", ["sub", x, 1], b]]),
+            7 => j!(["eq", ["mul", ["sub", ["mul", 2, x], a], ["add", x, b]], 0]),
+            8 => j!(["eq", ["add", ["mul", x, x], x], ["add", a, b]]),
             _ => j!(["not", ["or", ["gt", x, 3], ["lt", ["add", x, a], b]]]),
         }
     }
@@ -224,7 +229,7 @@ impl Random {
     fn rule(&mut self, domains: &V, depth: usize) -> V {
         let mut parts = vec![j!("and")];
         for (name, d) in domains.as_object().unwrap() {
-            if d.is_string() && self.below(5) > 0 {
+            if (d.is_string() || self.far && has(d, "range")) && self.below(5) > 0 {
                 parts.push(self.limit(name));
             }
         }
@@ -267,7 +272,16 @@ impl Random {
                     } else {
                         j!(b)
                     };
-                    j!({"range": [a, b]})
+                    if !self.far || self.below(3) == 0 {
+                        j!({"range": [a, b]})
+                    } else {
+                        let far = [100, 10_000, 1_000_000_000_000i64][self.below(3)];
+                        match self.below(3) {
+                            0 => j!({"range": [a, ["add", b, far]]}),
+                            1 => j!({"range": [["sub", a, far], b]}),
+                            _ => j!({"range": [-far, far]}),
+                        }
+                    }
                 }
                 (Type::Number, 3) => j!({"from": self.family()}),
                 _ => {
@@ -371,29 +385,55 @@ impl Random {
 #[test]
 fn limits_leave_out_no_solution() -> Result<()> {
     let mut random = Random::new(3);
-    let (mut settled, mut solutions) = (0, 0);
+    let (mut settled, mut solutions, mut rational) = (0, 0, 0);
     while settled < 500 {
         let n = 1 + random.below(3);
         let names = &["x", "y", "z"][..n];
-        random.scope = names
-            .iter()
-            .map(|n| ((*n).to_owned(), Type::Number))
-            .collect();
-        let domains = names.iter().map(|n| ((*n).into(), j!("integer")));
-        let domains = V::Object(domains.collect());
+        random.scope.clear();
+        let mut domains = Map::new();
+        for name in names {
+            let d = match random.below(6) {
+                0 => j!("rational"),
+                1 if !domains.is_empty() => j!([random.number(1)]),
+                _ => j!("integer"),
+            };
+            domains.insert(*name, d);
+            random.scope.push(((*name).to_owned(), Type::Number));
+        }
         let ask = |rule: V| j!({"domains": domains, "where": rule, "ask": "all"});
         let given = given::Given::default();
         let search = search::Search::new(&given, usize::MAX);
-        let row = |f: &mut dyn FnMut(usize) -> i64| -> Vec<_> {
-            let value = |i| (i < n).then(|| Atom::integer(f(i)));
-            (0..NAMES).map(value).collect()
+        // A division by the literal 0 is refused.
+        let Ok(start) = Question::new(&ask(j!(true))) else {
+            continue;
+        };
+        // The names without a definition get these numbers.
+        let row = |f: &mut dyn FnMut(usize) -> i64| -> Result<Option<Vec<_>>> {
+            let mut row = vec![None; NAMES];
+            for (i, name) in names.iter().enumerate() {
+                let k = f(i);
+                let item = start.plan.items.iter().find(|item| item.place == i);
+                row[i] = match &item.context("no such name")?.values {
+                    Values::List(es) => search.eval(&es[0], &mut row)?,
+                    Values::Rationals => {
+                        let part = Fraction::new(k.into(), (1 + k.rem_euclid(3)).into());
+                        Some(Atom::Number(part.context(*name)?))
+                    }
+                    _ => Some(Atom::integer(k)),
+                };
+                if row[i].is_none() {
+                    return Ok(None);
+                }
+            }
+            Ok(Some(row))
         };
         // Every part is true in one row, so that there is a solution.
-        let mut one = row(&mut |_| random.below(9) as i64 - 3);
+        let Some(mut one) = row(&mut |_| random.below(9) as i64 - 3)? else {
+            continue;
+        };
         let mut parts = vec![j!("and")];
         while parts.len() < n + 3 {
             let e = random.fact(2);
-            // A division by the literal 0 is refused.
             let Ok(q) = Question::new(&ask(e.clone())) else {
                 continue;
             };
@@ -403,9 +443,22 @@ fn limits_leave_out_no_solution() -> Result<()> {
                 None => (),
             }
         }
-        for name in names {
-            if random.below(2) == 0 {
-                parts.push(j!(["le", ["abs", ["var", name]], 5 + random.below(20)]));
+        for (i, name) in names.iter().enumerate() {
+            let x = j!(["var", name]);
+            if domains[name] == "rational" {
+                // The polynomial has the same value as in this row.
+                let (a, b) = (random.below(7) as i64 - 3, random.below(4) as i64);
+                let side = |x: &V| {
+                    j!([
+                        "add",
+                        ["mul", a, ["pow", x, 3]],
+                        ["mul", ["sub", x, a], ["add", ["mul", b, x], 1]]
+                    ])
+                };
+                let v = one[i].as_ref().context(*name)?.json();
+                parts.push(j!(["eq", side(&x), side(&v)]));
+            } else if domains[name] == "integer" && random.below(2) == 0 {
+                parts.push(j!(["le", ["abs", x], 5 + random.below(20)]));
             }
         }
         let p = ask(V::Array(parts));
@@ -414,17 +467,26 @@ fn limits_leave_out_no_solution() -> Result<()> {
             continue;
         };
         settled += 1;
+        rational += usize::from(domains.values().any(|d| d == "rational"));
+        for row in &found {
+            let holds = search.eval(&q.rule, &mut row.clone())?;
+            assert_eq!(holds, Some(Atom::Truth(true)), "{p} at {row:?}");
+        }
         let found: Set<_> = found.into_iter().collect();
         let size = [40i64, 10, 4][n - 1];
         for i in 0..(2 * size + 1).pow(n as u32) {
-            let mut row = row(&mut |k| i / (2 * size + 1).pow(k as u32) % (2 * size + 1) - size);
+            let place = |k: usize| i / (2 * size + 1).pow(k as u32) % (2 * size + 1) - size;
+            let Some(mut row) = row(&mut { place })? else {
+                continue;
+            };
             let holds = search.eval(&q.rule, &mut row)? == Some(Atom::Truth(true));
             solutions += usize::from(holds);
             assert_eq!(holds, found.contains(&row), "{p} at {row:?}");
         }
-        assert!(found.contains(&one));
+        assert!(found.contains(&one), "{p} at {one:?}");
     }
     assert!(solutions > 10_000, "{solutions}");
+    assert!(rational > 50, "{rational}");
     Ok(())
 }
 
@@ -448,6 +510,95 @@ fn random_questions() -> Result<()> {
     }
     // Every request, and a refutation of each that can fail.
     assert_eq!(seen.len(), 8 + 5);
+    release(cases)?;
+    Ok(())
+}
+
+/// Write each range as an integer with two conditions.
+fn respell(v: &V) -> V {
+    let mut v = match v {
+        V::Array(xs) => xs.iter().map(respell).collect(),
+        V::Object(o) => V::Object(o.iter().map(|(k, x)| (k.clone(), respell(x))).collect()),
+        _ => v.clone(),
+    };
+    let (names, rule) = if has(&v, "domains") {
+        ("/domains", "/where")
+    } else if v.pointer("/1").is_some_and(V::is_object) {
+        ("/1", "/2")
+    } else {
+        return v;
+    };
+    let mut parts = vec![j!("and")];
+    for (name, d) in v.pointer_mut(names).unwrap().as_object_mut().unwrap() {
+        if let Some([a, b]) = d["range"].as_array().map(Vec::as_slice) {
+            let x = j!(["var", name]);
+            parts.extend([j!(["le", a, x]), j!(["le", x, b])]);
+            *d = j!("integer");
+        }
+    }
+    if parts.len() > 1 {
+        let rule = v.pointer_mut(rule).unwrap();
+        parts.push(rule.take());
+        *rule = V::Array(parts);
+    }
+    v
+}
+
+/// A range is an integer with two limits, so the answers are the same.
+#[test]
+fn two_spellings_of_a_range() -> Result<()> {
+    let mut random = Random::new(5);
+    random.far = true;
+    let (mut cases, mut same) = (vec![], 0);
+    // Both kernels check the answers that need limits for a range.
+    while same < 100 || cases.len() < 24 {
+        let p = random.question();
+        let other = respell(&p);
+        if p == other {
+            continue;
+        }
+        let (Ok(q), Ok(r)) = (Question::new(&p), Question::new(&other)) else {
+            continue;
+        };
+        let (a, b) = match (search::propose(&p, &q), search::propose(&other, &r)) {
+            (Ok(a), Ok(b)) => (a, b),
+            (Err(e), Ok(_)) => bail!("only the integers are settled: {e:#}\n{p}"),
+            // Some ranges can be searched without other limits.
+            (_, Err(_)) => continue,
+        };
+        same += 1;
+        assert_eq!(a["refutation"][0], b["refutation"][0], "{p}");
+        assert_eq!(a["coverage"]["status"], b["coverage"]["status"], "{p}");
+        let sorted = |b: &V| -> Set<String> {
+            let rows = b["answer"].as_array().unwrap().iter();
+            rows.map(V::to_string).collect()
+        };
+        match string(&p["ask"])? {
+            _ if !has(&a, "answer") => (),
+            "one" => (),
+            "all" => assert_eq!(sorted(&a), sorted(&b), "{p}"),
+            "min" | "max" => {
+                let a = search::sight(q.chosen(&p), &a["answer"]);
+                let b = search::sight(r.chosen(&other), &b["answer"]);
+                match (a, b) {
+                    (Ok(a), Ok(b)) => assert_eq!(a, b, "{p}"),
+                    // A search with candidates can take more work for one row.
+                    (a, b) => [a.err(), b.err()]
+                        .iter()
+                        .flatten()
+                        .for_each(|e| assert!(e.to_string().contains("too long"), "{e:#}")),
+                }
+            }
+            _ => assert_eq!(a["answer"], b["answer"], "{p}"),
+        }
+        if q.chosen.get().is_some_and(Option::is_some) {
+            let (_, case, size) = proposal(&p, cases.len())?;
+            // The kernels get short ones, because several share a process.
+            if size <= limits::STATES / 8 {
+                cases.push(case);
+            }
+        }
+    }
     release(cases)?;
     Ok(())
 }
@@ -733,6 +884,20 @@ fn names_without_an_end() -> Result<()> {
             r#"{"domains":{"x":"rational"},"where":["eq",["mul",2,["var","x"]],3],"ask":"unique"}"#,
             j!({"x":["div",3,2]}),
         ),
+        // An equation in one name gives its rational values, and a name can stand
+        // for an expression.
+        (
+            r#"{"domains":{"x":"rational"},"where":["eq",["add",["mul",6,["var","x"],["var","x"]],1],["mul",5,["var","x"]]],"ask":"all"}"#,
+            j!([{"x":["div",1,2]},{"x":["div",1,3]}]),
+        ),
+        (
+            r#"{"domains":{"x":"rational","y":"rational"},"where":["and",["eq",["add",["mul",["var","x"],["var","x"]],2],["mul",3,["var","x"]]],["eq",["mul",["var","y"],["var","y"]],["mul",["var","x"],["var","y"]]]],"ask":"all"}"#,
+            j!([{"x":1,"y":0},{"x":1,"y":1},{"x":2,"y":0},{"x":2,"y":2}]),
+        ),
+        (
+            r#"{"domains":{"x":"integer","y":[["sub",10,["var","x"]]]},"where":["eq",["mul",["var","x"],["var","y"]],21],"ask":"all"}"#,
+            j!([{"x":3,"y":7},{"x":7,"y":3}]),
+        ),
         // Operators that limit something.
         (
             r#"{"domains":{"x":"integer"},"where":["or",["eq",["pow",["var","x"],3],-27],["not",["or",["lt",["var","x"],1],["ge",["abs",["var","x"]],4]]]],"ask":"all"}"#,
@@ -795,6 +960,8 @@ fn false_answers() -> Result<()> {
     let small = |ask: &str| endless(j!(["le", ["mul", x(), x()], 2]), ask);
     let mut least = endless(j!(["ge", ["mul", 2, x()], -5]), "min");
     least["cost"] = x();
+    let sides = [j!(["add", ["mul", 6, x(), x()], 1]), j!(["mul", 5, x()])];
+    let parts = j!({"domains":{"x":"rational"},"where":["eq", sides[0], sides[1]],"ask":"all"});
     let edits: Vec<(V, &str, V)> = vec![
         (ask("count"), "answer", j!(3)),
         (ask("all"), "answer", j!([{"x":2}])),
@@ -821,6 +988,7 @@ fn false_answers() -> Result<()> {
             j!([{"x":-1},{"x":0},{"x":1},{"x":2}]),
         ),
         (least, "answer", j!({"x":-1})),
+        (parts, "answer", j!([{"x":["div",1,2]}])),
         // Without limits, nothing shows that there is no solution.
         (
             endless(j!(["gt", x(), 5]), "one"),
@@ -896,7 +1064,7 @@ fn candidates_take_little_time() -> Result<()> {
         "cost":x(),
     });
     let e = format!("{:#}", generate::propose(&p).unwrap_err());
-    assert!(e.contains("$x or $y"), "{e}");
+    assert!(e.contains("$x, $y"), "{e}");
     let p = j!({"domains":{"x":"integer"},"where":["gt",x(),0],"ask":"max","cost":x()});
     let e = format!("{:#}", generate::propose(&p).unwrap_err());
     assert!(e.contains("better solution") && e.contains("$x"), "{e}");
@@ -979,6 +1147,276 @@ fn long_ranges() -> Result<()> {
     let p = j!({"domains":{"x":{"range":[1,far]}},"where":["eq",["mod",x(),2],0],"ask":"count"});
     let error = generate::propose(&p).unwrap_err().to_string();
     assert!(error.contains("the search is too long"), "{error}");
+    let square = || j!(["mul", x(), x()]);
+    let divisor = j!(["eq", ["mod", 17_568_539, x()], 0]);
+    let inner = j!(["count", {"x":{"range":[0,far]}}, ["eq", square(), ["var", "n"]]]);
+    // Rings with -1 beads are not settled. The rule leaves them out through `z`.
+    let rings = j!({"k":{"range":[-1,3]},"x":{"from":["symmetry",["necklaces",["var","k"],2]]},"z":[["var","k"]]});
+    let wanted = [
+        (
+            j!({"x":{"range":[0,far]}}),
+            j!(["eq", square(), 144]),
+            "all",
+            j!([{"x":12}]),
+        ),
+        (j!({"x":{"range":[2,far]}}), divisor, "min", j!({"x":67})),
+        (
+            j!({"x":{"range":[5,far]}}),
+            j!(["lt", x(), 3]),
+            "count",
+            j!(0),
+        ),
+        (
+            j!({"x":{"range":[1,far]}}),
+            j!(["eq", ["mod", square(), 1009], 5]),
+            "one",
+            j!({"x":244}),
+        ),
+        (
+            j!({"x":{"range":[1,far]}}),
+            j!(["eq", ["mod", x(), 1000], 7]),
+            "max",
+            j!({"x":far - 993}),
+        ),
+        (j!({"n":[1,4,5]}), j!(["eq", inner, 1]), "count", j!(2)),
+        (rings, j!(["ge", ["var", "z"], 0]), "count", j!(4)),
+    ];
+    let cases = wanted.iter().enumerate();
+    let cases = collect(cases.map(|(i, (domains, rule, ask, _))| {
+        let mut p = j!({"domains":domains,"where":rule,"ask":ask});
+        if matches!(*ask, "min" | "max") {
+            p["cost"] = x();
+        }
+        Ok(proposal(&p, i)?.1)
+    }))?;
+    for (b, (.., answer)) in release(cases)?.iter().zip(&wanted) {
+        assert_eq!(b["answer"], *answer, "{}", b["problem"]);
+    }
+    Ok(())
+}
+
+#[test]
+fn other_ways_to_search() -> Result<()> {
+    let far = 10i64.pow(12);
+    let var = |n: &str| j!(["var", n]);
+    let ask = |domains: V, rule: V, ask: &str| j!({"domains":domains,"where":rule,"ask":ask});
+    let square = |n: &str| j!(["mul", var(n), var(n)]);
+    let factor = |n: &str, last: V| j!(["exists", {"d":{"range":[2,last]}}, ["eq", ["mod", var(n), var("d")], 0]]);
+    // Names that build on each other. The expression for the last one would have
+    // thousands of parts.
+    let chain = |steps: usize, next: &dyn Fn(V) -> V| {
+        let mut domains = j!({"a00":"integer"});
+        for i in 1..=steps {
+            domains[format!("a{i:02}")] = j!([next(var(&format!("a{:02}", i - 1)))]);
+        }
+        domains
+    };
+    let halves = |n: V| {
+        j!([
+            "if",
+            ["eq", ["mod", n, 2], 0],
+            ["div", n, 2],
+            ["add", ["mul", 3, n], 1]
+        ])
+    };
+    let start =
+        |low: i64, high: i64| j!(["and", ["ge", var("a00"), low], ["le", var("a00"), high]]);
+    let residue = j!(["add", square("x"), ["mul", 6, var("x")], 44]);
+    // The tenth number of a sequence like that of Fibonacci. It limits the first two.
+    let mut sequence = j!({"f01":"integer","f02":"integer"});
+    for i in 3..=10 {
+        let before = |k: usize| var(&format!("f{:02}", i - k));
+        sequence[format!("f{i:02}")] = j!([["add", before(1), before(2)]]);
+    }
+    let known = |i: usize, square: i64| {
+        j!([
+            "eq",
+            ["mul", var(&format!("x{i}")), var(&format!("x{i}"))],
+            square
+        ])
+    };
+    let long = j!({"range":[2,far]});
+    // Two ways to search need many candidates here.
+    let mut costly = ask(
+        j!({"x":{"range":[0,1_000_000_000]},"t":{"range":[0,13]},"n":"integer"}),
+        j!([
+            "and",
+            ["ge", var("n"), 1],
+            [
+                "eq",
+                ["mod", ["add", square("x"), ["mul", 7, var("x")], 3], 997],
+                16
+            ]
+        ]),
+        "min",
+    );
+    costly["cost"] = var("n");
+    let wanted = [
+        (
+            ask(
+                sequence,
+                j!([
+                    "and",
+                    ["ge", var("f01"), 0],
+                    ["ge", var("f02"), 0],
+                    ["eq", var("f10"), 55]
+                ]),
+                "count",
+            ),
+            j!(1),
+        ),
+        // Conditions limit four ranges, but nothing limits `d`.
+        (
+            ask(
+                j!({"x0":long,"x1":long,"x2":long,"x3":long}),
+                j!([
+                    "and",
+                    known(0, 308_653_562_594_521),
+                    known(1, 999_966_000_289),
+                    known(2, 1_524_180_368_929),
+                    known(3, 58_588_629_971_041),
+                    factor("x0", j!(["sub", var("x0"), 1]))
+                ]),
+                "count",
+            ),
+            j!(1),
+        ),
+        (
+            ask(
+                chain(8, &halves),
+                j!(["and", start(1, 30), ["eq", var("a08"), 1]]),
+                "count",
+            ),
+            j!(3),
+        ),
+        (
+            ask(
+                chain(12, &|n| j!(["add", n, n])),
+                j!(["and", start(-5, 5), ["ge", var("a12"), 0]]),
+                "count",
+            ),
+            j!(6),
+        ),
+        (costly, j!({"n":1,"t":0,"x":426})),
+        // The search tries many values of `x` before it finds one, and `a` has no end.
+        (
+            ask(
+                j!({"x":{"range":[-3,1_000_000]},"s":{"range":[1,9]},"a":"integer"}),
+                j!([
+                    "and",
+                    ["ge", var("a"), var("s")],
+                    ["eq", ["mod", residue, 9973], 16],
+                    factor("x", j!(["sub", var("x"), 1]))
+                ]),
+                "one",
+            ),
+            j!({"a":1,"s":1,"x":4634}),
+        ),
+        // Conditions limit `x`, but nothing limits `d`.
+        (
+            ask(
+                j!({"x":{"range":[2,far]}}),
+                j!([
+                    "and",
+                    factor("x", j!(["sub", var("x"), 1])),
+                    ["eq", square("x"), 308_653_562_594_521i64]
+                ]),
+                "all",
+            ),
+            j!([{"x":17_568_539}]),
+        ),
+        // Two ranges for the same name: one for each way.
+        (
+            ask(
+                j!({"n":[17_568_539]}),
+                j!(["and", factor("n", j!(17_568_538)),
+                    ["eq", ["count", {"d":{"range":[0,far]}}, ["eq", square("d"), 144]], 1]]),
+                "count",
+            ),
+            j!(1),
+        ),
+        (
+            ask(
+                j!({"x":"rational"}),
+                j!([
+                    "eq",
+                    ["mul", ["pow", var("x"), 1], var("x")],
+                    ["mul", 2, var("x"), ["pow", ["add", var("x"), 1], 0]]
+                ]),
+                "count",
+            ),
+            j!(2),
+        ),
+        (
+            ask(
+                j!({"x":"rational"}),
+                j!([
+                    "eq",
+                    ["mul", 1 << 26, square("x")],
+                    ["mul", 1 << 26, var("x")]
+                ]),
+                "all",
+            ),
+            j!([{"x":0},{"x":1}]),
+        ),
+    ];
+    let cases = wanted.iter().enumerate();
+    let cases = collect(cases.map(|(i, (p, _))| Ok(proposal(p, i)?.1)))?;
+    for (b, (p, answer)) in release(cases)?.iter().zip(&wanted) {
+        assert_eq!(b["answer"], *answer, "{p}");
+    }
+    // The last expression in the chain waits if it has thousands of parts. Lean turns
+    // all names with the same domain, so it waits in the second question too.
+    let twice = |parts: usize, steps: usize| {
+        let domains = chain(steps, &|n| j!(["add", n, n]));
+        let last = || var(&format!("a{steps:02}"));
+        let mut sum = vec![j!("add")];
+        sum.resize(parts + 1, var("x"));
+        let mut other = domains.clone();
+        other["a00"] = j!([sum]);
+        other["x"] = j!("integer");
+        let first = j!([
+            "count",
+            other,
+            ["and", ["le", ["abs", var("x")], 3], ["ge", last(), 0]]
+        ]);
+        let second = j!(["count", domains, ["le", ["abs", last()], 5 << (steps - 1)]]);
+        ask(
+            j!({"n":[0]}),
+            j!(["eq", ["add", first, second], ["add", 9, var("n")]]),
+            "count",
+        )
+    };
+    for parts in [2, 40] {
+        assert_eq!(generate::propose(&twice(parts, 1))?["answer"], 1);
+    }
+    let error = generate::propose(&twice(40, 7)).unwrap_err();
+    assert!(format!("{error:#}").contains("$a00"), "{error:#}");
+    // The reason names what is too large.
+    let many = 21_621_600;
+    let coefficients = j!(["sub", ["mul", many, square("x")], many]);
+    for (a, b, end) in [
+        (
+            coefficients,
+            j!(["mul", 7, var("x")]),
+            "Use an equation with smaller coefficients, or fewer values of the other names",
+        ),
+        // These two numbers have few divisors in common, so there are many fractions.
+        (
+            j!(["sub", ["mul", 572_605_033, square("x")], 466_560_000]),
+            j!(["mul", 7, var("x")]),
+            "Use an equation with smaller coefficients, or fewer values of the other names",
+        ),
+        (
+            j!(["pow", var("x"), 9]),
+            square("x"),
+            "with small coefficients and exponents up to 8",
+        ),
+    ] {
+        let p = ask(j!({"x":"rational"}), j!(["eq", a, b]), "all");
+        let error = generate::propose(&p).unwrap_err().to_string();
+        assert!(error.ends_with(end), "{error}");
+    }
     Ok(())
 }
 
@@ -992,7 +1430,9 @@ fn comparisons() -> Result<()> {
     };
     let claim = |c: V| j!({"domains":{"x":"rational"},"where":["gt",["var","x"],0],"ask":"prove","claim":c});
     let square = |tag: &str| claim(j!([tag, ["mul", ["var", "x"], ["var", "x"]], ["var", "x"]]));
+    let far = |n: i64| j!({"domains":{"x":{"range":[0,10i64.pow(12)]}},"where":["eq",["mul",["var","x"],["var","x"]],n],"ask":"count"});
     for (left, right, field) in [
+        (far(10i64.pow(10)), far(9 * 10i64.pow(10)), "rule"),
         (p.clone(), edit("/domains/hour/range/1", j!(10)), "scope"),
         (p.clone(), edit("/where/0", j!("and")), "rule"),
         (p.clone(), edit("/cost/1/2", j!(6)), "cost"),
@@ -1101,7 +1541,14 @@ fn refused_questions() -> Result<()> {
         ),
         (
             ask(j!({"x":"rational"}), j!(["le", ["abs", x()], 1])),
-            "no list of values",
+            "no list of values for the rational number $x",
+        ),
+        (
+            ask(
+                j!({"x":"rational","y":"rational"}),
+                j!(["eq", ["add", x(), ["var", "y"]], 10]),
+            ),
+            r#"define the others, such as "y": [["sub", 10, ["var", "x"]]]"#,
         ),
         (
             ask(j!({"x":"integer"}), j!(["le", ["abs", x()], 1000000])),

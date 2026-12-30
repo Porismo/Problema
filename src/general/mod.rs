@@ -5,6 +5,7 @@
 use super::*;
 use fractions::Fraction;
 use model::{Kind, Model};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::sync::{Arc, OnceLock};
 mod advice;
 mod bounds;
@@ -26,6 +27,10 @@ pub(crate) use search::{propose, support};
 const NODES: usize = 1024;
 const DEPTH: usize = 40;
 const NAMES: usize = 32;
+/// The size of an expression with a name into which a search does not look at
+/// first, and of one into which it never looks.
+const LARGE: usize = 64;
+const HUGE: usize = 4096;
 
 /// Questions in brackets: without and with an expression for each solution.
 const COUNTING: [&str; 2] = ["count", "exists"];
@@ -159,6 +164,18 @@ impl Expr {
         }
     }
 
+    /// What there is to look at if some names stand for expressions of these
+    /// sizes.
+    fn size(&self, sizes: &Map<usize, usize>) -> usize {
+        let all = |xs: &[Expr]| -> usize { xs.iter().map(|x| x.size(sizes)).sum() };
+        match self {
+            Expr::Name(i) => sizes.get(i).copied().unwrap_or(1),
+            Expr::Table(xs, rows) => 1 + all(xs) + xs.len() * rows.len(),
+            Expr::Apply(_, xs) => 1 + all(xs),
+            _ => 1,
+        }
+    }
+
     /// Whether two factors are the same.
     fn alike(&self, other: &Self) -> bool {
         let all = |xs: &[Expr], ys: &[Expr]| {
@@ -234,6 +251,14 @@ impl Values {
         }
     }
 
+    /// The only value.
+    fn definition(&self) -> Option<&Expr> {
+        match self {
+            Values::List(xs) if xs.len() == 1 => xs.first(),
+            _ => None,
+        }
+    }
+
     /// The values that need no calculation. Of a range, the ends.
     fn constants(&self) -> Vec<Atom> {
         let constant = |e: &Expr| match e {
@@ -286,13 +311,36 @@ impl Call {
     }
 }
 
+/// A name and the text of its domain.
+type Key = (String, String);
+
 /// A name with its place in a row, the names on which its values depend and
-/// the values.
+/// the values. If it is `turned`, the search goes the other way. It takes a
+/// range as all integers, and its two ends as a condition. It does not look into
+/// an expression before the name has its value.
 #[derive(Debug)]
 struct Item {
+    key: Key,
     place: usize,
     needs: Places,
     values: Values,
+    turned: bool,
+}
+
+impl Item {
+    fn wide(&self) -> bool {
+        self.turned && matches!(self.values, Values::Range(..))
+    }
+
+    /// Whether the values can be listed when the names around are known.
+    fn listed(&self) -> bool {
+        self.values.listed() && !self.wide()
+    }
+
+    /// The expression for which the name stands, if the search looks into it.
+    fn definition(&self) -> Option<&Expr> {
+        self.values.definition().filter(|_| !self.turned)
+    }
 }
 
 /// A part of a rule, the names in it and whether it `asks` other questions.
@@ -338,23 +386,59 @@ pub(crate) struct Question {
     /// The answers to these questions.
     given: given::Given,
     /// The work of the last search.
-    work: std::cell::Cell<usize>,
+    work: Cell<usize>,
     /// The part of the work for families without names. Lean calculates them once.
     fixed: usize,
-    /// What is left for the searches that Lean does not repeat.
-    trials: std::cell::Cell<usize>,
+    /// The names with a range, also in inner questions.
+    ranges: Set<Key>,
+    /// The names that stand for an expression, also in inner questions.
+    definitions: Set<Key>,
+    /// The names that are searched in the other way. Lean has to know them.
+    turned: Set<Key>,
+    /// The ranges in which the work ran out, first the one inside all others.
+    long: RefCell<Vec<Key>>,
+    /// The same question with other names turned, if its search is shorter.
+    chosen: OnceCell<Option<Box<Question>>>,
+    /// What is left for the searches with candidates. Lean does not repeat them.
+    trials: Cell<usize>,
 }
 
 impl Question {
     /// The part of a batch that the last search fills.
     pub fn size(&self) -> usize {
-        self.work
+        let chosen = self.chosen.get().and_then(Option::as_deref);
+        chosen
+            .unwrap_or(self)
+            .work
             .get()
             .div_ceil(search::WORK / limits::STATES)
             .max(1)
     }
 
     pub fn new(p: &V) -> Result<Self> {
+        Self::turning(p, Set::new(), LARGE)
+    }
+
+    /// The question with these names turned.
+    fn with(p: &V, turned: Set<Key>) -> Result<Self> {
+        Self::turning(p, turned, HUGE)
+    }
+
+    /// The question with these names turned, and with all that stand for an
+    /// expression with more than `large` parts.
+    fn turning(p: &V, mut turned: Set<Key>, large: usize) -> Result<Self> {
+        loop {
+            let (q, kept) = Self::read(p, turned, large)?;
+            // Lean turns either all names with the same domain or none of them.
+            if kept.is_disjoint(&q.turned) {
+                return Ok(q);
+            }
+            turned = q.turned;
+        }
+    }
+
+    /// The question and the names that are not turned.
+    fn read(p: &V, turned: Set<Key>, large: usize) -> Result<(Self, Set<Key>)> {
         let ask = string(&p["ask"])?;
         let mut keys = vec!["domains", "where", "ask"];
         match ask {
@@ -364,7 +448,11 @@ impl Question {
             _ => bail!("unknown question"),
         }
         fields(p, &keys)?;
-        let mut reader = Reader::default();
+        let mut reader = Reader {
+            turned,
+            large,
+            ..Reader::default()
+        };
         let names = sorted(&p["domains"])?;
         let plan = reader.plan(&names, &p["domains"], &p["where"], 1)?;
         let rule = reader.typed(&p["where"], Type::Truth, 1)?;
@@ -387,7 +475,7 @@ impl Question {
             reader.fixed <= search::WORK,
             "the families without names take too much work. Ask about some of them alone"
         );
-        Ok(Self {
+        let q = Self {
             // The names of the question have the first places.
             names: names
                 .into_iter()
@@ -400,10 +488,16 @@ impl Question {
             families: reader.families,
             open: reader.open,
             given: given::Given::default(),
-            work: std::cell::Cell::new(search::WORK),
+            work: Cell::new(search::WORK),
             fixed: reader.fixed,
-            trials: std::cell::Cell::new(search::TRIALS),
-        })
+            ranges: reader.ranges,
+            definitions: reader.definitions,
+            turned: reader.turned,
+            long: RefCell::default(),
+            chosen: OnceCell::new(),
+            trials: Cell::new(search::TRIALS),
+        };
+        Ok((q, reader.kept))
     }
 }
 
@@ -455,6 +549,13 @@ struct Reader {
     families: Set<String>,
     open: Vec<(V, Sample)>,
     fixed: usize,
+    ranges: Set<Key>,
+    definitions: Set<Key>,
+    turned: Set<Key>,
+    /// The names that are not turned.
+    kept: Set<Key>,
+    /// Larger expressions are turned.
+    large: usize,
 }
 
 fn same(a: Option<Type>, b: Option<Type>) -> Result<Option<Type>> {
@@ -712,6 +813,7 @@ impl Reader {
         self.around.extend(names.iter().map(|n| (*n).to_owned()));
         ensure!(self.around.len() <= NAMES, "too many names");
         let mut items = vec![];
+        let mut sizes = Map::new();
         while !waiting.is_empty() {
             let ready = |needs: &Set<&str>| waiting.iter().all(|(n, ..)| !needs.contains(n));
             let i = waiting
@@ -734,10 +836,30 @@ impl Reader {
                 kind,
                 values: values.constants(),
             });
+            let key = (name.to_owned(), domains[name].to_string());
+            if matches!(values, Values::Range(..)) {
+                self.ranges.insert(key.clone());
+            }
+            if let Some(e) = values.definition() {
+                self.definitions.insert(key.clone());
+                let size = e.size(&sizes);
+                if size > self.large {
+                    self.turned.insert(key.clone());
+                }
+                if !self.turned.contains(&key) {
+                    sizes.insert(place, size);
+                }
+            }
+            let turned = self.turned.contains(&key);
+            if !turned {
+                self.kept.insert(key.clone());
+            }
             items.push(Item {
+                key,
                 place,
                 needs,
                 values,
+                turned,
             });
         }
         items.sort_by_key(|item| item.place);
@@ -751,7 +873,8 @@ impl Reader {
                 test,
             })
         }))?;
-        let direct = items.iter().all(|i| i.values.sure()) && parts.iter().all(|p| p.test.sure());
+        let direct = items.iter().all(|i| !i.wide() && i.values.sure())
+            && parts.iter().all(|p| p.test.sure());
         Ok(Plan {
             items,
             parts,

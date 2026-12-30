@@ -10,22 +10,39 @@ pub(super) const BITS: u64 = 8192;
 
 /// Counts the work that the kernels repeat. When nothing is left, results are
 /// worthless, and the search ends.
-pub(super) struct Meter(Cell<Option<usize>>);
+pub(super) struct Meter {
+    left: Cell<Option<usize>>,
+    /// Whether it ended with the divisors of large coefficients.
+    pub divisors: Cell<bool>,
+}
 
 impl Meter {
     pub fn new(work: usize) -> Self {
-        Self(Cell::new(Some(work)))
+        Self {
+            left: Cell::new(Some(work)),
+            divisors: Cell::new(false),
+        }
     }
 
     pub fn left(&self) -> usize {
-        self.0.get().unwrap_or(0)
+        self.left.get().unwrap_or(0)
     }
 
     /// Whether there was enough left.
     pub fn spend(&self, n: usize) -> bool {
-        self.0
-            .set(self.0.get().and_then(|left| left.checked_sub(n)));
-        self.0.get().is_some()
+        let left = self.left.get().and_then(|left| left.checked_sub(n));
+        self.left.set(left);
+        left.is_some()
+    }
+
+    /// Count the work for the divisors of coefficients.
+    pub fn divide(&self, n: usize) -> bool {
+        let before = self.left.get().is_some();
+        let enough = self.spend(n);
+        if before && !enough {
+            self.divisors.set(true);
+        }
+        enough
     }
 
     /// Large numbers take more work, and too large ones end it.

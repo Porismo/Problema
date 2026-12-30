@@ -26,6 +26,16 @@ What changed, newest first. Dates are those of the merge.
 - The search goes through a long range only as far as it has to. So
   `["exists", {"d": {"range": [2, 17568538]}}, …]` is quickly true if a small number
   will do. Until now such a range was refused at once.
+- A range can have any length if other conditions limit the name: from 0 to 10^12,
+  only 12 has the square 144, and 67 is the least divisor of 17568539 from 2 on. Such
+  a range is searched like `"integer"` with two conditions if this is shorter.
+  - An equation between polynomials gives a rational name its values. So
+    $6x^2-5x+1=0$ has the solutions 1/2 and 1/3.
+  - A name that stands for an expression passes its limits on. If $s=x+y$, then a
+    limit for $s$ is one for $x+y$.
+  - If a family cannot read its arguments in a row, the conditions on all other names
+    can still leave this row out, in whatever order the names come.
+  - `min` and `max` go to a far optimum in jumps, so they find more of them.
 - Lean reads the JSON answer of a question in the general language too. The theorem
   `answered` in its certificate quotes the text and proves that it is the answer that
   the other theorems are about.

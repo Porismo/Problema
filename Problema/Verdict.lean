@@ -26,12 +26,6 @@ def Answer.means : {a : Request} → Answer a → Reply a
 
 /-! ### Tests for one row -/
 
-/-- An integer from one number up to another. -/
-def between (a b : Option Value) (v : Value) : Bool :=
-  match v, a.bind Value.rational, b.bind Value.rational with
-  | .int i, some l, some h => decide (l ≤ i) && decide ((i : Rat) ≤ h)
-  | _, _, _ => false
-
 variable (library : Tools)
 
 /-- `a` and `b`. A part that is false settles it. -/
@@ -300,19 +294,6 @@ theorem Tells.also {a b : Option Bool} {p q : Prop} (h : Tells a p) (k : Tells b
   · exact .none
   · exact .some ⟨fun e => (k _ rfl).mp e.2, nofun⟩
   · exact .some ⟨fun _ => rfl, fun _ => ⟨(h _ rfl).mpr rfl, (k _ rfl).mpr rfl⟩⟩
-
-theorem between_iff {a b : Option Value} {v : Value} : between a b v = true ↔ Between a b v := by
-  unfold between Between
-  split
-  · next i l h ha hb =>
-    rw [ha, hb, Bool.and_eq_true, decide_eq_true_iff, decide_eq_true_iff]
-    constructor
-    · rintro ⟨k, m⟩; exact ⟨i, l, h, rfl, rfl, rfl, k, m⟩
-    · rintro ⟨_, _, _, ⟨⟩, ⟨⟩, ⟨⟩, k, m⟩; exact ⟨k, m⟩
-  · next no =>
-    simp only [Bool.false_eq_true, false_iff]
-    rintro ⟨i, l, h, rfl, ha, hb, -⟩
-    exact no i l h rfl ha hb
 
 variable {library : Tools}
 

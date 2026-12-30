@@ -361,8 +361,30 @@ variable {L : List (Unknown × (Env → Value → Prop))} {M E : List (Piece × 
 def ranges (L : List (Unknown × (Env → Value → Prop))) : List (Nat × (Env → Value → Prop)) :=
   L.map fun p => (p.1.name, p.2)
 
+/-- What was read about a name is right for its domain `D`. In place of a range, the search can go
+over all integers, with the ends of the range as a condition. -/
+structure Unknown.Right (u : Unknown) (D : Env → Value → Prop) : Prop where
+  item : u.item.Right (if u.limit.isSome then fun _ v => ∃ i : Int, v = .int i else D)
+  within : ∀ c, u.within = some c → (c.Right fun y => ∃ v, y.lookup u.name = some v ∧ D y v) ∧
+    ∀ r v, D r v → ∃ i : Int, v = .int i
+
+namespace Unknown
+variable {u : Unknown} {D : Env → Value → Prop}
+
+theorem Right.plain (h : u.Right D) (e : u.pool.values.isSome = true) : u.item.Right D := by
+  have k := h.item
+  rwa [show u.limit = none from ite_eq_left e] at k
+
+theorem limit_within {c : Clause} (e : u.limit = some c) : u.within = some c := by
+  unfold limit at e
+  split at e
+  · nomatch e
+  · exact e
+
+end Unknown
+
 /-- `seek`, with conditions that say what is meant. -/
-theorem seek_right (hL : ∀ p ∈ L, p.1.item.Right p.2) (hM : ∀ p ∈ M, p.1.Right p.2)
+theorem seek_right (hL : ∀ p ∈ L, p.1.Right p.2) (hM : ∀ p ∈ M, p.1.Right p.2)
     (hr : ∀ y, rule y = some (.bit true) ↔ ∀ p ∈ M, p.2 y = some (.bit true))
     {C : List (Clause × (Env → Prop))} (hC : ∀ p ∈ C, p.1.Right p.2)
     (nd : ((L.map Prod.fst).map Unknown.name).Nodup) (r : Env) :
@@ -371,29 +393,65 @@ theorem seek_right (hL : ∀ p ∈ L, p.1.item.Right p.2) (hM : ∀ p ∈ M, p.1
     (∀ ys, allRows l = some ys → Listed ((L.map Prod.fst).map Unknown.name) s r ys) ∧
       ∀ b, anyRow l = some b → (b = true ↔ ∃ x, s x) := by
   intro s l
-  let I := L.map fun p => (p.1.item, p.2)
-  let K := M.map (fun p => (p.1.look.true p.1.names, fun y => p.2 y = some (.bit true))) ++ C
+  let I := L.map fun p =>
+    (p.1.item, if p.1.limit.isSome then fun _ v => ∃ i : Int, v = .int i else p.2)
+  let W := L.filterMap fun p => p.1.limit.map fun c =>
+    (c, fun y => ∃ v, y.lookup p.1.name = some v ∧ p.2 y v)
+  let K := W ++ M.map (fun p => (p.1.look.true p.1.names, fun y => p.2 y = some (.bit true))) ++ C
   have e1 : I.map Prod.fst = (L.map Prod.fst).map Unknown.item := by
     rw [List.map_map, List.map_map]; rfl
-  have e2 : K.map Prod.fst =
+  have e2 : K.map Prod.fst = (L.map Prod.fst).filterMap Unknown.limit ++
       (M.map Prod.fst).map (fun p => p.look.true p.names) ++ C.map Prod.fst := by
-    rw [List.map_append, List.map_map, List.map_map]; rfl
+    rw [List.map_append, List.map_append, List.map_map, List.map_map, List.map_filterMap,
+      List.filterMap_map]
+    simp only [Option.map_map, Function.comp_def, Option.map_id']
+  have wide (y : Env) : ((∀ p ∈ I, ∃ v, y.lookup p.1.name = some v ∧ p.2 y v) ∧ ∀ p ∈ W, p.2 y) ↔
+      ∀ p ∈ L, ∃ v, y.lookup p.1.name = some v ∧ p.2 y v := by
+    constructor
+    · rintro ⟨h, k⟩ p m
+      have h := h _ (List.mem_map_of_mem m)
+      cases e : p.1.limit with
+      | none => rw [e] at h; exact h
+      | some c => exact k _ (List.mem_filterMap.mpr ⟨p, m, by rw [e]; rfl⟩)
+    · intro h
+      refine ⟨List.forall_mem_map.mpr fun p m => ?_, fun q m => ?_⟩
+      · obtain ⟨v, hv, hd⟩ := h p m
+        refine ⟨v, hv, ?_⟩
+        dsimp only
+        split
+        · next e =>
+          obtain ⟨c, e⟩ := Option.isSome_iff_exists.mp e
+          exact ((hL p m).within c (Unknown.limit_within e)).2 y v hd
+        · exact hd
+      · obtain ⟨p, k, e⟩ := List.mem_filterMap.mp m
+        obtain ⟨c, -, rfl⟩ := Option.map_eq_some_iff.mp e
+        exact h p k
   have names : (I.map Prod.fst).map Item.name = (L.map Prod.fst).map Unknown.name := by
     rw [e1, List.map_map]; rfl
   have nd1 : (I.map fun p => p.1.name).Nodup := by
     rw [← names, List.map_map] at nd; exact nd
   have nd2 : ((ranges L).map Prod.fst).Nodup := by
     rw [ranges, List.map_map]; rw [List.map_map] at nd; exact nd
-  obtain ⟨D, P, found, hi, hp, solves⟩ := solve_right (I := I) (C := K) (List.forall_mem_map.mpr hL)
-    (fun p m => (List.mem_append.mp m).elim (fun m => by
-      obtain ⟨q, k, rfl⟩ := List.mem_map.mp m; exact (hM q k).yes) (hC p)) nd1 r
+  obtain ⟨D, P, found, hi, hp, solves⟩ := solve_right (I := I) (C := K)
+    (List.forall_mem_map.mpr fun p m => (hL p m).item) (fun p m => by
+      rcases List.mem_append.mp m with m | m
+      · rcases List.mem_append.mp m with m | m
+        · obtain ⟨q, k, e⟩ := List.mem_filterMap.mp m
+          obtain ⟨c, hc, rfl⟩ := Option.map_eq_some_iff.mp e
+          exact ((hL q k).within c (Unknown.limit_within hc)).1
+        · obtain ⟨q, k, rfl⟩ := List.mem_map.mp m
+          exact (hM q k).yes
+      · exact hC p m) nd1 r
   have same (x : Env) : (named x = (I.map Prod.fst).map Item.name ∧
       Solves D P (I.map Prod.fst) (K.map Prod.fst) (x ++ r)) ↔ s x := by
     rw [solves, names]
     show _ ↔ (Row (ranges L) (x ++ r) x ∧ rule (x ++ r) = some (.bit true)) ∧ _
-    rw [row_lookup nd2, hr, List.forall_mem_append, List.forall_mem_map, List.forall_mem_map,
-      ranges, List.forall_mem_map, List.map_map, List.map_map]
-    exact ⟨fun ⟨a, b, c, d⟩ => ⟨⟨⟨a, b⟩, c⟩, d⟩, fun ⟨⟨⟨a, b⟩, c⟩, d⟩ => ⟨a, b, c, d⟩⟩
+    rw [row_lookup nd2, hr, List.forall_mem_append, List.forall_mem_append, List.map_map,
+      show (∀ d ∈ ranges L, ∃ v, (x ++ r).lookup d.1 = some v ∧ d.2 (x ++ r) v) ↔ _ from
+        List.forall_mem_map.trans (wide (x ++ r)).symm,
+      show (∀ p ∈ M.map _, _) ↔ _ from List.forall_mem_map, ranges, List.map_map]
+    exact ⟨fun ⟨a, b, ⟨w, c⟩, d⟩ => ⟨⟨⟨a, b, w⟩, c⟩, d⟩,
+      fun ⟨⟨⟨a, b, w⟩, c⟩, d⟩ => ⟨a, b, ⟨w, c⟩, d⟩⟩
   rw [← funext fun x => propext (same x)]
   have hl : l = solve (I.map Prod.fst) (K.map Prod.fst) r := by rw [e1, e2]; rfl
   rw [hl, ← names]
@@ -402,7 +460,7 @@ theorem seek_right (hL : ∀ p ∈ L, p.1.item.Right p.2) (hM : ∀ p ∈ M, p.1
   exact found.listed (names ▸ nd) hi hp closed
 
 theorem plain_right : (L : List (Unknown × (Env → Value → Prop))) →
-    (∀ p ∈ L, p.1.item.Right p.2) → {cs : List Choice} → plain (L.map Prod.fst) = some cs →
+    (∀ p ∈ L, p.1.Right p.2) → {cs : List Choice} → plain (L.map Prod.fst) = some cs →
     cs.map Choice.domain = ranges L ∧ cs.map Choice.name = (L.map Prod.fst).map Unknown.name ∧
       ∀ c ∈ cs, c.Sound
   | [], _, _, h => by cases h; exact ⟨rfl, rfl, List.forall_mem_nil _⟩
@@ -412,7 +470,7 @@ theorem plain_right : (L : List (Unknown × (Env → Value → Prop))) →
     · next vs e =>
       obtain ⟨cs, hc, rfl⟩ := Option.map_eq_some_iff.mp h
       obtain ⟨h1, h2, h3⟩ := plain_right L (fun p m => hL p (.tail _ m)) hc
-      have right := hL _ (.head _)
+      have right := (hL _ (.head _)).plain (by rw [e]; rfl)
       have mem (r : Env) := right.listed (fun r => some (vs r))
         (by show u.pool.values.map Finding.at = _; rw [e]; rfl) r (vs r) rfl
       refine ⟨?_, by rw [List.map_cons, h2]; rfl, List.forall_mem_cons.mpr
@@ -439,7 +497,7 @@ theorem plainParts_right : (M : List (Piece × Fun)) → (∀ p ∈ M, p.1.Right
       rfl
     · nomatch h
 
-theorem direct_right (hL : ∀ p ∈ L, p.1.item.Right p.2) (hM : ∀ p ∈ M, p.1.Right p.2)
+theorem direct_right (hL : ∀ p ∈ L, p.1.Right p.2) (hM : ∀ p ∈ M, p.1.Right p.2)
     (hr : ∀ y, rule y = some (.bit true) ↔ ∀ p ∈ M, p.2 y = some (.bit true))
     (nd : ((L.map Prod.fst).map Unknown.name).Nodup) {find : Env → List Env}
     (h : direct (L.map Prod.fst) (M.map Prod.fst) = some find) (r : Env) :
@@ -475,7 +533,7 @@ theorem and_nothing {p : Prop} {C : Clause × (Env → Prop) → Prop} :
     (p ∧ ∀ q ∈ ([] : List (Clause × (Env → Prop))), C q) ↔ p :=
   ⟨And.left, fun h => ⟨h, List.forall_mem_nil _⟩⟩
 
-theorem reckon_right (hL : ∀ p ∈ L, p.1.item.Right p.2) (hM : ∀ p ∈ M, p.1.Right p.2)
+theorem reckon_right (hL : ∀ p ∈ L, p.1.Right p.2) (hM : ∀ p ∈ M, p.1.Right p.2)
     (hE : ∀ p ∈ E, p.1.Right p.2)
     (hr : ∀ y, rule y = some (.bit true) ↔ ∀ p ∈ M, p.2 y = some (.bit true)) {w : Nat}
     {v : Finding (Option Value)}
@@ -864,41 +922,66 @@ theorem nodup_span (a b : Option Value) : (span a b).Nodup := by
   · exact nodup_upward _ _
   · exact .nil
 
+theorem between_iff {a b : Option Value} {v : Value} : between a b v = true ↔ Between a b v := by
+  unfold between Between
+  split
+  · next i l h ha hb =>
+    rw [ha, hb, Bool.and_eq_true, decide_eq_true_iff, decide_eq_true_iff]
+    constructor
+    · rintro ⟨k, m⟩; exact ⟨i, l, h, rfl, rfl, rfl, k, m⟩
+    · rintro ⟨_, _, _, ⟨⟩, ⟨⟩, ⟨⟩, k, m⟩; exact ⟨k, m⟩
+  · next no =>
+    simp only [Bool.false_eq_true, false_iff]
+    rintro ⟨i, l, h, rfl, ha, hb, -⟩
+    exact no i l h rfl ha hb
+
 /-- What a domain needs so that a search can use it. -/
 def Pool.Right (p : Pool) (ns : List Nat) (D : Env → Value → Prop) : Prop :=
-  ∀ n, (Unknown.item ⟨n, ns, p⟩).Right D
+  ∀ n, (Unknown.mk n ns p).Right D
+
+/-- A domain without ends. -/
+theorem Pool.right_of {p : Pool} {ns : List Nat} {D : Env → Value → Prop} (e : p.ends = none)
+    (h : ∀ n, (Unknown.mk n ns p).item.Right D) : p.Right ns D := fun n => by
+  have no : (Unknown.mk n ns p).within = none := by unfold Unknown.within; rw [e]; rfl
+  have limit : (Unknown.mk n ns p).limit = none := by unfold Unknown.limit; rw [no]; split <;> rfl
+  exact ⟨by rw [limit]; exact h n, by rw [no]; nofun⟩
 
 theorem integers_right (ns : List Nat) :
     Pool.Right { values := none, start := some ⟨none, none, true⟩ } ns
-      fun _ v => ∃ i : Int, v = .int i := fun _ => {
+      fun _ v => ∃ i : Int, v = .int i := Pool.right_of rfl fun _ => {
   depends _ _ _ := rfl
   listed := nofun
   start := by
     rintro _ ⟨⟩ r _ ⟨i, rfl⟩
     exact ⟨i, (number_int i).symm, nofun, nofun, fun _ => ⟨i, rfl⟩⟩
   claim := nofun
+  guess := nofun
   endless _ := ⟨_, rfl, fun _ _ => Iff.rfl⟩ }
 
 theorem rationals_right (ns : List Nat) :
     Pool.Right { values := none, start := some .everything } ns
-      fun _ v => ∃ q : Rat, v = .number q := fun _ => {
+      fun _ v => ∃ q : Rat, v = .number q := Pool.right_of rfl fun _ => {
   depends _ _ _ := rfl
   listed := nofun
   start := by
     rintro _ ⟨⟩ r _ ⟨q, rfl⟩
     exact ⟨q, rfl, .everything⟩
   claim := nofun
+  guess := nofun
   endless _ := ⟨_, rfl, fun _ _ => Iff.rfl⟩ }
 
 /-- A domain with a list of values. -/
 theorem listed_right {ns : List Nat} {D : Env → Value → Prop} {f : Finding (List Value)}
-    (depends : ∀ {a b}, Agree ns a b → D a = D b)
-    (h : ∀ r vs, f.at r = some vs → vs.Nodup ∧ ∀ v, v ∈ vs ↔ D r v) :
-    Pool.Right { values := some f } ns D := fun _ => {
+    {G : Option Guess} (depends : ∀ {a b}, Agree ns a b → D a = D b)
+    (h : ∀ r vs, f.at r = some vs → vs.Nodup ∧ ∀ v, v ∈ vs ↔ D r v)
+    (known : ∀ F, G = some F → ∀ g r y, Completes g r y → ∀ v, D y v →
+      (F g r).Sound (some v) y) :
+    Pool.Right { values := some f, guess := G } ns D := Pool.right_of rfl fun _ => {
   depends _ _ := depends
   listed := by rintro _ ⟨⟩; exact h
   start := nofun
   claim := nofun
+  guess := fun F e g r y c ⟨v, hv, hd⟩ => hv ▸ known F e g r y c v hd
   endless := nofun }
 
 theorem Estimate.atMost_holds {a b : Estimate} {v w : Option Value} {y : Env} (h : a.Sound v y)
@@ -916,6 +999,45 @@ theorem Estimate.atMost_holds {a b : Estimate} {v w : Option Value} {y : Env} (h
   cases hw'
   exact le
 
+/-- The two ends of a range are a condition that says the same as the range. -/
+theorem within_right {ns : List Nat} {a b : Look} {f g : Fun} (ha : a.Right f) (hb : b.Right g)
+    (depends : ∀ {r s}, Agree ns r s →
+      (fun v => Between (f r) (g r) v) = fun v => Between (f s) (g s) v) (n : Nat) :
+    (a.within b n ns).Right fun y => ∃ v, y.lookup n = some v ∧ Between (f y) (g y) v where
+  depends r s k := by
+    have e := depends fun m hm => k m (.tail _ hm)
+    simp only [k n (.head _), congrFun e]
+  holds r b e := by
+    obtain ⟨v, hv, e⟩ := Option.bind_eq_some_iff.mp e
+    obtain ⟨w, hw, rfl⟩ := Option.map_eq_some_iff.mp e
+    rw [ha.value.at hv, hb.value.at hw]
+    cases r.lookup n <;> simp [between_iff]
+  claim := by
+    rintro p r y c ⟨_, e, i, l, h, rfl, hl, hh, low, high⟩
+    have hn : (Guess.name n p r).Sound (some (.int i)) y := e ▸ Guess.name_sound n p r y c
+    exact .and (Estimate.atMost_holds (ha.guess p r y c) hn hl rfl low)
+      (Estimate.atMost_holds hn (hb.guess p r y c) rfl hh high)
+
+/-- The other way to search is about the same values. -/
+theorem Pool.Right.other {p : Pool} {ns : List Nat} {D : Env → Value → Prop} (h : p.Right ns D) :
+    p.other.Right ns D := by
+  unfold Pool.other
+  split
+  · next e k =>
+    refine fun n => ⟨?_, fun c hc => ?_⟩
+    · exact {
+        depends _ _ _ := rfl
+        listed := nofun
+        start := by
+          rintro _ ⟨⟩ r _ ⟨i, rfl⟩
+          exact ⟨i, (number_int i).symm, nofun, nofun, fun _ => ⟨i, rfl⟩⟩
+        claim := nofun
+        guess := nofun
+        endless _ := ⟨_, rfl, fun _ _ => Iff.rfl⟩ }
+    · cases hc
+      exact (h n).within _ (by unfold Unknown.within; rw [k]; rfl)
+  · exact fun n => ⟨{ (h n).item with guess := nofun }, (h n).within⟩
+
 /-- The integers from one number up to another. -/
 theorem range_right {ns : List Nat} {a b : Look} {f g : Fun} (ha : a.Right f) (hb : b.Right g)
     (depends : ∀ {r s}, Agree ns r s →
@@ -925,9 +1047,8 @@ theorem range_right {ns : List Nat} {a b : Look} {f g : Fun} (ha : a.Right f) (h
         | .sure a, .sure b => .sure fun r => span (a r) (b r)
         | a, b => .open fun r => (a.at r).bind fun a => (b.at r).map fun b => span a b
       start := some ⟨none, none, true⟩
-      claim := some fun n g r => ((a.guess g r).atMost (Guess.name n g r)).and
-        ((Guess.name n g r).atMost (b.guess g r)) } ns
-      fun r v => Between (f r) (g r) v := fun n => {
+      ends := some (a, b) } ns
+      fun r v => Between (f r) (g r) v := fun n => ⟨{
   depends _ _ := depends
   listed := by
     rintro _ ⟨⟩ r vs h
@@ -955,12 +1076,10 @@ theorem range_right {ns : List Nat} {a b : Look} {f g : Fun} (ha : a.Right f) (h
   start := by
     rintro _ ⟨⟩ r _ ⟨i, l, h, rfl, -⟩
     exact ⟨i, (number_int i).symm, nofun, nofun, fun _ => ⟨i, rfl⟩⟩
-  claim := by
-    rintro _ ⟨⟩ p r y c ⟨_, e, i, l, h, rfl, hl, hh, low, high⟩
-    have hn : (Guess.name n p r).Sound (some (.int i)) y := e ▸ Guess.name_sound n p r y c
-    exact .and (Estimate.atMost_holds (ha.guess p r y c) hn hl rfl low)
-      (Estimate.atMost_holds hn (hb.guess p r y c) rfl hh high)
-  endless := nofun }
+  claim := by rintro _ ⟨⟩; exact (within_right ha hb depends n).claim
+  guess := nofun
+  endless := nofun },
+  by rintro _ ⟨⟩; exact ⟨within_right ha hb depends n, fun _ _ ⟨i, _, _, e, _⟩ => ⟨i, e⟩⟩⟩
 
 theorem results_numbers {read : Items → Option Reading.Values} {xs : Items} {g}
     (h : results read xs = some g) (r : Env) (us : List Value) (k : g r = some us) :
@@ -986,7 +1105,7 @@ theorem from_right {ns : List Nat} {vs : Finding (List Value)} {g : Env → Opti
     (numbers : ∀ r us, g r = some us → ∀ v ∈ us, ∃ q, v = .number q)
     (depends : ∀ {r s}, Agree ns r s → g r = g s) :
     Pool.Right { values := some (vs.map once), start := some .everything } ns
-      fun r v => ∃ us, g r = some us ∧ v ∈ us := fun _ => {
+      fun r v => ∃ us, g r = some us ∧ v ∈ us := Pool.right_of rfl fun _ => {
   depends a b k := by rw [depends k]
   listed := by
     rintro _ ⟨⟩ r us e
@@ -999,6 +1118,7 @@ theorem from_right {ns : List Nat} {vs : Finding (List Value)} {g : Env → Opti
     obtain ⟨q, rfl⟩ := numbers r us hu v m
     exact ⟨q, rfl, .everything⟩
   claim := nofun
+  guess := nofun
   endless := nofun }
 
 /-! ### Rules in parts -/
@@ -1234,7 +1354,10 @@ theorem pool_right : (d : Data) → {p : Pool} → pool library d = some p →
     obtain ⟨L, rfl, ht, hL⟩ := runs_right xs hl
     have e : domain (families library) (.list xs) =
         some fun r v => ∃ f ∈ L.map Prod.snd, f r = some v := by rw [domain, ht]; rfl
-    refine ⟨_, e, listed_right (domain_agree _ e) fun r vs h => ?_⟩
+    refine ⟨_, e, listed_right (domain_agree _ e) (fun r vs h => ?_) fun F hF g r y c v hv => ?_⟩
+    rotate_left
+    · match L, hL, hF, hv with
+      | [(l, f)], hL, rfl, ⟨_, .head _, e⟩ => exact e ▸ (hL _ (.head _)).guess g r y c
     have : vs = once ((L.map Prod.snd).filterMap fun f => f r) := by
       split at h
       · next fs hs =>
@@ -1289,7 +1412,7 @@ theorem pool_right : (d : Data) → {p : Pool} → pool library d = some p →
 
 theorem unknowns_right : (ds : Fields) → {us : List Unknown} → unknowns library ds = some us →
     ∃ L : List (Unknown × (Env → Value → Prop)), us = L.map Prod.fst ∧
-      frame (families library) ds = some (Row (ranges L)) ∧ (∀ p ∈ L, p.1.item.Right p.2) ∧
+      frame (families library) ds = some (Row (ranges L)) ∧ (∀ p ∈ L, p.1.Right p.2) ∧
         us.map Unknown.name = Fields.names ds
   | .nil, _, h => by
     rw [unknowns] at h; cases h; exact ⟨[], rfl, by rw [frame]; rfl, List.forall_mem_nil _, rfl⟩
@@ -1299,8 +1422,12 @@ theorem unknowns_right : (ds : Fields) → {us : List Unknown} → unknowns libr
     obtain ⟨us, hu, rfl⟩ := Option.map_eq_some_iff.mp h
     obtain ⟨D, hD, right⟩ := pool_right d hp
     obtain ⟨L, rfl, hf, hL, names⟩ := unknowns_right ds hu
-    exact ⟨(⟨n, mentions d, p⟩, D) :: L, rfl, by rw [frame, hD, hf]; rfl,
-      List.forall_mem_cons.mpr ⟨right n, hL⟩, by rw [List.map_cons, names]; rfl⟩
+    refine ⟨(⟨n, mentions d, if library.turns n d then p.other else p⟩, D) :: L, rfl,
+      by rw [frame, hD, hf]; rfl, List.forall_mem_cons.mpr ⟨?_, hL⟩,
+      by rw [List.map_cons, names]; rfl⟩
+    split
+    · exact right.other n
+    · exact right n
 end
 
 /-- Whatever `run` settles is the value that is meant. -/

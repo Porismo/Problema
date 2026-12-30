@@ -718,14 +718,24 @@ known. It tests each part of an `and` as soon as the names in it have values, so
 add conditions that fail early. The search may visit 65,536 values and parts of
 expressions. Lean repeats all of them. A range can be longer if something in its
 first part settles the question, such as a small divisor of a number that is not
-prime.
+prime. It can also be longer if other conditions limit the unknown, as they limit an
+`"integer"`. If $x^2=144$ and $x$ goes from 0 to $10^{12}$, the search needs only a
+few values.
 
 `"integer"` and `"rational"` have no end, so the rule has to limit the unknown.
 Problema finds the limits itself. $x^2+y^2=25$ and $xy=12$ limit both unknowns, and
 in an inner question the limits can depend on the unknowns around it. Almost all
 operators can limit something, also inside `or`, `not`, `implies` and `if`.
 `distinct`, a power with an unknown exponent, a family and an inner question never
-do. A rational unknown needs a rule that leaves single numbers, such as $2x=3$.
+do.
+
+Between two rational numbers there are always others, so a rational unknown needs an
+equation between polynomials in which all other unknowns already have values. $2x=3$
+and $6x^2-5x+1=0$ leave one and two values, and $x^2=2$ leaves none. The exponents can
+go up to 8. The first and the last coefficient can go up to about $10^9$, if they do
+not have hundreds of divisors. For two equations with two unknowns, state one of them
+in the domains. With `{"x": "rational", "y": [["sub", 10, ["var", "x"]]]}`, which says
+$x+y=10$, the rule $x-y=4$ leaves only $x=7$ and $y=3$.
 
 Some questions need less than that.
 

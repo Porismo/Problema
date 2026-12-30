@@ -598,7 +598,7 @@ private partial def words (library : Lean.Expr) : MetaM (List String) := do
     let some value := (← getConstInfo name).value? | throwError "expected a list of families"
     words value
   | _ => match library.getAppFnArgs with
-    | (``Tools.mk, #[solvers, _]) => words solvers
+    | (``Tools.mk, #[solvers, _, _]) => words solvers
     | (``List.nil, _) => return []
     | (``List.cons, #[_, .const (.str _ word) _, rest]) => return word :: (← words rest)
     | _ => throwError "expected a list of families"
