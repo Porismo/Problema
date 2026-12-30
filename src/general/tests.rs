@@ -1227,7 +1227,6 @@ fn answers_of_other_questions() -> Result<()> {
     Ok(())
 }
 
-/// A certificate has the answers that Lean needs and no others.
 /// The same value with the fields of every object in the opposite order.
 fn turned(v: &V) -> V {
     match v {
@@ -1240,6 +1239,7 @@ fn turned(v: &V) -> V {
     }
 }
 
+/// A certificate has the answers that Lean needs and no others.
 #[test]
 fn certificates_of_other_questions() -> Result<()> {
     let ways = |rule: V| j!(["answer", {"where":rule,"ask":"count"}]);
@@ -1303,6 +1303,53 @@ fn certificates_of_other_questions() -> Result<()> {
     grid["parameters"] = j!({"m":[3],"n":[1]});
     let error = family::expand(&grid).unwrap_err();
     assert!(format!("{error:#}").contains("Rename"), "{error:#}");
+    Ok(())
+}
+
+/// The order of values and conditions does not matter, and the text says which
+/// name `"$n"` is and what the answer to an optimum is.
+#[test]
+fn orders_and_names_around_other_questions() -> Result<()> {
+    let two = j!(["eq", ["answer", {"where":["square","$n"],"ask":"count"}], 2]);
+    let pairs =
+        j!({"domains":{"n":{"range":[0,2]},"x":{"range":[0,"$n"]}},"where":true,"ask":"count"});
+    let least =
+        j!({"domains":{"k":[1,2,3]},"where":true,"ask":"min","cost":["sub",10,["var","k"]]});
+    let n = || j!(["var", "n"]);
+    let wanted = [
+        (
+            j!({"domains":{"n":[3]},"where":["eq",["answer",pairs],12],"ask":"unique"}),
+            ("answer", j!({"n":3})),
+            1,
+            "Let $x range over 0..\"$n\".",
+        ),
+        (
+            j!({"domains":{"n":{"range":[0,10]}},"where":["eq",["answer",least],n()],"ask":"unique"}),
+            ("answer", j!({"n":7})),
+            1,
+            "the answer is the least or the greatest value itself",
+        ),
+        (
+            j!({"domains":{"n":{"range":[0,40]}},"where":["and",two,["le",n(),3]],"ask":"all"}),
+            ("answer", j!([{"n":1}])),
+            4,
+            "Require ",
+        ),
+        // Nothing settles the claim for a half. The other value refutes it.
+        (
+            j!({"domains":{"n":[["div",1,2],3]},"where":true,"ask":"prove","claim":two}),
+            ("refutation", j!(["counterexample", {"n":3}])),
+            1,
+            "Prove ",
+        ),
+    ];
+    let cases = wanted.iter().enumerate();
+    let done = release(collect(cases.map(|(i, (p, ..))| Ok(proposal(p, i)?.1)))?)?;
+    for (b, (p, (field, value), given, words)) in done.iter().zip(&wanted) {
+        assert_eq!(b[*field], *value, "{p}");
+        assert_eq!(array(&b["given"])?.len(), *given, "{p}");
+        assert!(language::render(p)?.contains(words), "{p}");
+    }
     Ok(())
 }
 

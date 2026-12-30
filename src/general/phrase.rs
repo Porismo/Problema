@@ -31,7 +31,7 @@ const NOTES: [(&str, &str); 7] = [
     ),
     (
         "answer",
-        "answer(...) is the answer to a question: a number, a truth value or the class \"empty\", \"singleton\", \"boundedMany\" or \"unbounded\" of its solutions. In the question, \"$n\" in quotation marks stands for the integer that $n takes outside the question. The answer has no value if infinitely many solutions are counted, if there is no least or greatest value or if the question has no meaning.",
+        "answer(...) is the answer to a question: a number, a truth value or the class \"empty\", \"singleton\", \"boundedMany\" or \"unbounded\" of its solutions. If the question says Minimize or Maximize, the answer is the least or the greatest value itself, not the solution that has it. In the question, \"$n\" in quotation marks stands for the integer that $n takes outside the question. The answer has no value if infinitely many solutions are counted, if there is no least or greatest value or if the question has no meaning.",
     ),
 ];
 const RESULTS: &str = "As a value, a family is its only result. Without exactly one result it has no value. If one of its arguments does not suit it, a family has no results at all.";
@@ -207,6 +207,20 @@ fn domain_calls<'a>(domains: impl Iterator<Item = &'a V>, out: &mut Vec<&'a V>) 
     }
 }
 
+/// A question of the dictionary for its text. An end of a range such as `"$n"`
+/// keeps its quotation marks, because `$n` alone is a name of the question.
+fn marked(q: &V) -> V {
+    let mut q = q.clone();
+    let domains = q.get_mut("domains").and_then(V::as_object_mut);
+    for d in domains.into_iter().flat_map(|o| o.values_mut()) {
+        let ends = d.get_mut("range").and_then(V::as_array_mut);
+        for end in ends.into_iter().flatten().filter(|end| end.is_string()) {
+            *end = V::String(end.to_string());
+        }
+    }
+    q
+}
+
 /// The text of a valid general question.
 pub(crate) fn write(p: &V) -> Result<String> {
     let mut lines = vec![FIRST.to_owned()];
@@ -257,7 +271,7 @@ pub(crate) fn write(p: &V) -> Result<String> {
     }
     let mut seen = Set::new();
     for q in questions.into_iter().filter_map(given::asked) {
-        let text = language::wording(q)?.replace('\n', "\n  ");
+        let text = language::wording(&marked(q))?.replace('\n', "\n  ");
         let text = format!("answer({}) answers this question:\n  {text}", spaced(q));
         if seen.insert(text.clone()) {
             lines.push(text);

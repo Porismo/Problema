@@ -11,8 +11,9 @@ What changed, newest first. Dates are those of the merge.
 - A question in the general language can use
   [the answer to any question of the dictionary](docs/guide.md#the-answer-to-any-question):
   `["answer", {question}]` is a value, also if the other question is about logic,
-  sets, all integers or a family with parameters. Several answers can so be combined
-  in one certificate, which until now took a step outside Lean that nobody proved.
+  sets, systems of integers or one family of the dictionary. Several answers can so be
+  combined in one certificate, which until now took a step outside Lean that nobody
+  proved.
   - The certificate holds the certificates of the other questions under `given`.
     Lean checks them all, and `General.Fact` says why an answer may be used.
   - `"$n"` in the other question stands for a name of the question around it. So

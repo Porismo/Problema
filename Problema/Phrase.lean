@@ -118,10 +118,11 @@ def notes : List (Nat × Nat) := [
   (w!"least", w!"A least or a greatest value leaves out what has no value."),
   (w!"range", w!"a..b stands for the integers from a to b. It is empty if a or b has no value."),
   (w!"answer", w!"answer(...) is the answer to a question: a number, a truth value or the class \
-    \"empty\", \"singleton\", \"boundedMany\" or \"unbounded\" of its solutions. In the question, \
-    \"$n\" in quotation marks stands for the integer that $n takes outside the question. The \
-    answer has no value if infinitely many solutions are counted, if there is no least or \
-    greatest value or if the question has no meaning.")]
+    \"empty\", \"singleton\", \"boundedMany\" or \"unbounded\" of its solutions. If the question \
+    says Minimize or Maximize, the answer is the least or the greatest value itself, not the \
+    solution that has it. In the question, \"$n\" in quotation marks stands for the integer that \
+    $n takes outside the question. The answer has no value if infinitely many solutions are \
+    counted, if there is no least or greatest value or if the question has no meaning.")]
 
 /-- One line about each of these operators that is in a question. -/
 def remarks (ws : List Nat) : List (Nat × Nat) → List Nat
@@ -162,11 +163,28 @@ def indent : List Nat → List Nat
   | [] => []
   | c :: cs => if c = 10 then 10 :: 32 :: 32 :: indent cs else c :: indent cs
 
+/-- An end of a range. A text such as `"$n"` keeps its quotation marks, because `$n` alone
+is a name of the question. -/
+def mark : Data → Data
+  | .word w => .word (Word.pack (Json.quote w))
+  | d => d
+
+/-- Mark the ends of every range. -/
+def marks : Fields → Fields
+  | .nil => .nil
+  | .cons n (.object (.cons r (.list (.cons a (.cons b .nil))) .nil)) ds =>
+    .cons n (.object (.cons r (.list (.cons (mark a) (.cons (mark b) .nil))) .nil)) (marks ds)
+  | .cons n d ds => .cons n d (marks ds)
+
 /-- A question of the dictionary in full. -/
 def question (fs : Fields) : List Nat :=
   match Statement.ofJson (.object fs) with
-  | some q => t!"answer(" ++ (Json.write true (.object fs) ++ (t!") answers this question:\n  " ++
-      (indent (Wording.write q) ++ [10])))
+  | some q =>
+    let scope := match q.scope with
+      | .named ds => .named (marks ds)
+      | s => s
+    t!"answer(" ++ (Json.write true (.object fs) ++ (t!") answers this question:\n  " ++
+      (indent (Wording.write { q with scope }) ++ [10])))
   | none => []
 
 /-- The questions of the dictionary, in the order of their first use. -/

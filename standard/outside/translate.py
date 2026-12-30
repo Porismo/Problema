@@ -5,12 +5,15 @@
 
 There is one rule per phrase, and every wording becomes one question. A rule
 reads notation, puts a definition in place of its name and collects like terms.
-It leaves the arithmetic uncomputed. Two steps rest on a fact that Problema is
+It leaves the arithmetic uncomputed. Four steps rest on a fact that Problema is
 not asked for. The coefficients of a derivative are taken from the derivatives
-at 0 (`derivative` and `spell`), and the chance of a sequence of letters is the
-product of the chances of its letters (`draw`). A question that no rule fits or
-that Problema has no form for is recorded as a gap with its reason. The input
-holds identifiers and wordings only, never a published answer.
+at 0 (`derivative` and `spell`). The chance of a sequence of letters is the
+product of the chances of its letters (`draw`). The polynomial of least degree
+through n terms is the only one of degree less than n (`sequence`). The integer
+nearest to a root is found from the powers of its neighbors at distance 1/2
+(`root`). A question that no rule fits or that Problema has no form for is
+recorded as a gap with its reason. The input holds identifiers and wordings only,
+never a published answer.
 """
 import ast
 import json

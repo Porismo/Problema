@@ -645,7 +645,8 @@ then `b`. A `claim` is any condition.
 Sets, relations and systems of integers have [forms of their own](#find-a-task).
 `["answer", {…}]` stands for the answer to such a question. It can ask for
 `count`, `min`, `max`, `prove`, `prove-le` or `classify`, so that the answer is a
-number, a truth value or a label.
+number, a truth value or a label. With `min` or `max` it is the least or the greatest
+cost, where the question alone gets a solution with this cost.
 
 [How likely is an ace with a king?](../examples/general/hand.json) The question
 divides two counts of sets of cards. Its answer is 3/5.
@@ -674,7 +675,9 @@ Each question inside gets a certificate of its own, up to 32 in all. The field
 `given` of the whole certificate holds them. Lean checks all of them together and
 takes the answers from there, so nothing rests on an answer without a proof. If a
 question has no certificate for some values of the names, for example because one of
-them is no integer, the rule has to leave these values out.
+them is no integer, the rule has to leave these values out. Of the conditions on the
+same names, those without `answer` are tested first, whatever their order. So a
+condition such as `["le", ["var", "n"], 20]` also saves certificates.
 
 ### Compare results
 

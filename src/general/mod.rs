@@ -145,6 +145,20 @@ impl Expr {
         }
     }
 
+    /// Whether the expression uses the answer to a question of the dictionary.
+    fn asks(&self) -> bool {
+        match self {
+            Expr::Answer(_) => true,
+            Expr::Atom(_) | Expr::Name(_) | Expr::Result(_) => false,
+            Expr::Table(xs, _) | Expr::Apply(_, xs) => xs.iter().any(Expr::asks),
+            Expr::Ask(_, plan, body) => {
+                plan.items.iter().any(|i| i.values.asks())
+                    || plan.parts.iter().any(|p| p.asks)
+                    || body.as_ref().is_some_and(|e| e.asks())
+            }
+        }
+    }
+
     /// Whether two factors are the same.
     fn alike(&self, other: &Self) -> bool {
         let all = |xs: &[Expr], ys: &[Expr]| {
@@ -211,6 +225,15 @@ impl Values {
         }
     }
 
+    /// Whether the values use the answer to a question of the dictionary.
+    fn asks(&self) -> bool {
+        match self {
+            Values::List(xs) => xs.iter().any(Expr::asks),
+            Values::Range(a, b) => a.asks() || b.asks(),
+            Values::From(_) | Values::Integers | Values::Rationals => false,
+        }
+    }
+
     /// The values that need no calculation. Of a range, the ends.
     fn constants(&self) -> Vec<Atom> {
         let constant = |e: &Expr| match e {
@@ -272,11 +295,12 @@ struct Item {
     values: Values,
 }
 
-/// A part of a rule and the names in it.
+/// A part of a rule, the names in it and whether it `asks` other questions.
 #[derive(Debug)]
 struct Part {
     places: Places,
     test: Expr,
+    asks: bool,
 }
 
 /// What a search is about: names and the parts of a rule. If the search is
@@ -721,8 +745,11 @@ impl Reader {
         split(rule, &mut parts);
         let parts = collect(parts.into_iter().map(|e| {
             let test = self.typed(e, Type::Truth, depth + 1)?;
-            let places = test.places();
-            Ok(Part { places, test })
+            Ok(Part {
+                places: test.places(),
+                asks: test.asks(),
+                test,
+            })
         }))?;
         let direct = items.iter().all(|i| i.values.sure()) && parts.iter().all(|p| p.test.sure());
         Ok(Plan {

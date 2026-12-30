@@ -57,7 +57,7 @@ limit.
 | Missing | Questions | Detail |
 | --- | ---: | --- |
 | Roots and factors of polynomials | 48 | 24 ask for a factorization. All of them split into linear factors, so the rational roots with their multiplicities would be enough, and 14 fit the present root search. The other 24 exceed that search: 22 need more than 256 trial divisors and 2 more than 1,024 evaluation terms. These 2 pass once the common factor of the coefficients is cancelled. |
-| Larger primes | 33 | The question asks whether a smaller number divides the given one, and Problema tries them one by one. That is enough for numbers with up to four digits and for larger ones with a small factor. The numbers here have up to 12 digits. |
+| Larger primes | 33 | The question asks whether a smaller number divides the given one, and Problema tries them one by one. That is enough for numbers up to about 9,000 and for larger ones with a small factor. The numbers here have up to 12 digits. |
 | Square roots | 20 | 11 divide by a root and 8 need a square factor taken out of one, which the [radicals form](../../docs/guide.md#exact-quadratic-radicals) does not do. The form would do for the last one, but the translator has no rule for it. |
 | Fractional powers of a variable | 20 | No form simplifies them. |
 | Larger expressions | 2 | Two products of polynomials have too many terms before like ones are collected. |
@@ -69,8 +69,8 @@ One question has no single answer. It rounds 12.5 to a whole number, and 12 and
 13 are equally near. The set expects 13, because it rounds halves away from
 zero without saying so.
 
-Another 81 questions have a single answer only under a reading that their
-wording leaves open. The readings were [fixed beforehand](#unclear-wording).
+Another 81 certified questions have a single answer only under a reading that
+their wording leaves open. The readings were [fixed beforehand](#unclear-wording).
 
 | Wording | Questions |
 | --- | ---: |
@@ -78,6 +78,8 @@ wording leaves open. The readings were [fixed beforehand](#unclear-wording).
 | The “common denominator” of two fractions, without “least” | 23 |
 | The unknown of an equation that has several roots | 11 |
 | The minutes “between” two clock times on either side of midnight | 7 |
+
+The results note the reading for 24 more equations, which exceed a limit.
 
 ## What it showed about Problema
 
@@ -102,12 +104,19 @@ that the guide denied.
 - **Translation.** [One script](translate.py) turns the wording into Problema's
   JSON. It has a rule for each phrase and no exceptions for single questions.
   A rule reads notation, puts a definition in place of its name and collects
-  like terms. It leaves the arithmetic uncomputed. Two steps rest on a fact that
-  no certificate covers. In 62 questions the coefficients of a derivative are
-  taken from the derivatives at 0, by Taylor's formula. In 40 questions the chance
-  of a sequence of letters is the product of the chances of its letters. If no rule
-  fits, or Problema has no form for the question, it counts as not stated. The
-  script reads the wordings from a file that holds no published answer.
+  like terms. It leaves the arithmetic uncomputed. Four steps rest on a fact that
+  no certificate covers:
+  - In 62 questions the coefficients of a derivative are taken from the
+    derivatives at 0, by Taylor's formula.
+  - In 40 questions the chance of a sequence of letters is the product of the
+    chances of its letters.
+  - In 40 questions about a listed sequence, the polynomial of least degree through
+    $n$ terms is the only one of degree less than $n$.
+  - In 20 questions the integer nearest to a root is found without the root. The
+    powers of the integer minus and plus 1/2 lie on the two sides of the number.
+
+  If no rule fits, or Problema has no form for the question, it counts as not
+  stated. The script reads the wordings from a file that holds no published answer.
 - **Certification.** Each question goes through the engine as it is. Lean
   checks the proof and Nanoda replays it. The certificates of the questions
   inside a question are part of it.

@@ -48,6 +48,8 @@ impl From<Stop> for anyhow::Error {
 pub(super) struct Clause<'a> {
     places: Places,
     test: Test<'a>,
+    /// Whether it needs the answer to a question of the dictionary.
+    asks: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -64,6 +66,7 @@ impl<'a> Clause<'a> {
         Self {
             places: e.places(),
             test: Test::Other(e),
+            asks: e.asks(),
         }
     }
 
@@ -71,6 +74,7 @@ impl<'a> Clause<'a> {
         Self {
             places: cost.iter().fold(0, |out, e| out | e.places()),
             test: Test::Better(cost, least, than),
+            asks: cost.iter().any(Expr::asks),
         }
     }
 }
@@ -566,12 +570,22 @@ impl<'a> Search<'a> {
         Ok(List::All(xs))
     }
 
-    /// Whether all conditions are true. One that is false settles it.
+    /// Whether all conditions are true. One that is false settles it. So those
+    /// that need another answer come last, and no answer is found in vain.
     fn judge(&self, clauses: &[Clause], row: &mut Row) -> Settled<bool> {
         let mut out = Ok(true);
-        for clause in clauses {
+        let clauses = || clauses.iter().enumerate();
+        let asking = || clauses().filter(|(_, c)| c.asks);
+        for (i, clause) in clauses().filter(|(_, c)| !c.asks).chain(asking()) {
             match self.holds(clause, row) {
                 Ok(true) => (),
+                Ok(false) => {
+                    if !clause.asks {
+                        // Lean keeps the order and looks for these answers.
+                        self.spend(FAMILY * asking().filter(|(k, _)| *k < i).count())?;
+                    }
+                    return Ok(false);
+                }
                 Err(Stop::Open(why)) => out = out.and(Err(Stop::Open(why))),
                 end => return end,
             }
@@ -593,6 +607,7 @@ impl<'a> Search<'a> {
         let parts = plan.parts.iter().map(|p| Clause {
             places: p.places,
             test: Test::True(&p.test),
+            asks: p.asks,
         });
         let all: Vec<_> = parts.chain(more.iter().copied()).collect();
         let mut region = Region::default();
@@ -1140,7 +1155,9 @@ pub(crate) fn propose(p: &V, q: &Question) -> Result<V> {
     let mut all = vec![];
     let known = q.given.mark();
     let search = q.search(WORK);
-    let open = q.visit(&search, &[], None, true, &mut |search, row| {
+    // A counterexample settles a claim, whatever stays open elsewhere.
+    let claimed = matches!(q.goal, Goal::Prove(_));
+    let open = q.visit(&search, &[], None, !claimed, &mut |search, row| {
         count += 1;
         if first.is_none() {
             first = Some(q.object(row));
@@ -1180,12 +1197,14 @@ pub(crate) fn propose(p: &V, q: &Question) -> Result<V> {
             _ => false,
         })
     })?;
-    if let Some(why) = open {
-        bail!(why);
-    }
-    if matches!(q.goal, Goal::Prove(_)) && other.is_some() {
-        // Lean tests only the counterexample.
+    if claimed && other.is_some() {
+        // Lean tests only the counterexample. Everything is settled there.
         q.given.back(known);
+        if open.is_some() {
+            first.clone_from(&other);
+        }
+    } else if let Some(why) = open {
+        bail!(why);
     }
     q.work.set(WORK - search.work.left());
     generate::issue(p, ask, first, other, count, all)
@@ -1238,7 +1257,11 @@ pub(super) fn explore(p: &V, q: &Question, b: &V) -> Result<()> {
     // A submission can say more than a search finds.
     _ = support(p, q);
     _ = propose(p, q);
-    row(&b["coverage"]["witness"])?;
+    let witness = row(&b["coverage"]["witness"]);
+    if !matches!(q.goal, Goal::Prove(_)) {
+        // A claim can stay open there.
+        witness?;
+    }
     row(&b["answer"])?;
     row(&b["counterexample"])?;
     for rule in ["coherence", "validity", "refutation"] {

@@ -204,9 +204,9 @@ Three more things are values, so they can stand in expressions too.
   the truth of the claim or the class as a label. [`Answers.one`](../Problema/Answers.lean)
   proves that there is at most one, although several solutions can have the least
   cost. In the question, a text `"$n"` stands for the integer that the name `n` around it
-  has. There is no value if `n` is no integer, if the solutions are infinitely many,
-  or if no solution has the extreme cost. With some integers for these names, the
-  question has to have a meaning.
+  has. There is no value if `n` is no integer, if the question has no meaning with
+  these integers, if `count` finds infinitely many solutions, or if no solution has the
+  extreme cost. With some integers for these names, the question has to have a meaning.
 
 A domain is a set of values: `{"range": [a, b]}` with the integers from `a` to
 `b`, a list of expressions, `{"from": [family, …]}` with the defined results of a

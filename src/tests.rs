@@ -22,14 +22,14 @@ pub(crate) fn certify(problems: Vec<V>) -> Result<Vec<V>> {
                     &["coverage", "faithful", "stated", "refuted", "refused"],
                 )?;
             } else {
-                fields(
-                    evidence,
-                    &[
-                        "coverage", "faithful", "stated", "coherent", "correct", "released",
-                    ],
-                )?;
+                let mut parts = vec!["coverage", "faithful", "stated", "coherent", "correct"];
+                // In the general language, Lean reads the text of the answer too.
+                if has(evidence, "answered") {
+                    parts.push("answered");
+                }
+                fields(evidence, &[&parts[..], &["released"]].concat())?;
                 let mut deps = Set::new();
-                for k in ["coverage", "faithful", "stated", "coherent", "correct"] {
+                for k in parts {
                     deps.extend(
                         array(&evidence[k])?
                             .iter()

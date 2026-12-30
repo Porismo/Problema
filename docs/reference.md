@@ -82,7 +82,7 @@ A full check reports each of these separately. [What each one establishes](guide
 
 Families state their own limits beside each example in the [guide](guide.md#find-a-task). The [coverage register](coverage.md) records what lies beyond them.
 
-Lean and Nanoda have 90 seconds each for one certificate. The certificates of other questions belong to it and share this time. Problema takes at most five minutes to find them.
+Lean and Nanoda have 90 seconds each for one certificate. The certificates of other questions belong to it and share this time. After five minutes, Problema starts no further search for them.
 
 ## Rust API
 
