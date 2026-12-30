@@ -16,7 +16,7 @@ mod proof;
 mod search;
 #[cfg(test)]
 mod tests;
-pub(crate) use advice::advice;
+pub(crate) use advice::advised;
 pub(crate) use compare::compare;
 pub(crate) use phrase::{begins, check, parse, write};
 pub(crate) use proof::{coverage, proofs, row, stated};
@@ -290,6 +290,8 @@ pub(crate) struct Question {
     open: Vec<(V, Sample)>,
     /// The work of the last search.
     work: std::cell::Cell<usize>,
+    /// What is left for the searches that Lean does not repeat.
+    trials: std::cell::Cell<usize>,
 }
 
 impl Question {
@@ -343,6 +345,7 @@ impl Question {
             families: reader.families,
             open: reader.open,
             work: std::cell::Cell::new(search::WORK),
+            trials: std::cell::Cell::new(search::TRIALS),
         })
     }
 }
@@ -715,6 +718,8 @@ pub(crate) fn wanted(p: &V) -> bool {
     }
     fn new(e: &V) -> bool {
         match op(e) {
+            // A column can be a label.
+            Ok(("table", [cols, _])) => array(cols).is_ok_and(|cols| cols.iter().any(new)),
             Ok((tag, args)) => {
                 matches!(tag, "div" | "pow" | "neg" | "floor" | "when" | "tuple")
                     || fractions::known(tag)
@@ -726,8 +731,7 @@ pub(crate) fn wanted(p: &V) -> bool {
     let Some(domains) = p.get("domains").and_then(V::as_object) else {
         return false;
     };
-    domains.is_empty()
-        || ["where", "cost", "claim"].iter().any(|k| new(&p[k]))
+    ["where", "cost", "claim"].iter().any(|k| new(&p[k]))
         || domains.values().any(|d| match d {
             V::Array(xs) => xs.iter().any(V::is_array),
             V::Object(o) => {

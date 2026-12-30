@@ -5,7 +5,7 @@ use super::interval::*;
 use super::*;
 use std::rc::Rc;
 
-/// So many values of one name are listed at most.
+/// So many values of one name are listed at most, on each side of 0.
 const REACH: u32 = 65536;
 const ROUNDS: usize = 4;
 

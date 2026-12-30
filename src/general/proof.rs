@@ -52,11 +52,12 @@ pub(crate) fn proofs(p: &V, b: &V, m: &mut Model, only: Judgment) -> Result<Proo
     let ask = string(&p["ask"])?;
     let row = |x: &V| row(q, x);
     let (mut hints, mut answer) = (vec![], None);
+    let mut empty = false;
     let negative = has(b, "refutation");
     let counter = b.get("counterexample");
     if negative {
         match (ask, op(&b["refutation"])?) {
-            ("one" | "unique" | "min" | "max", ("empty", [])) => (),
+            ("one" | "unique" | "min" | "max", ("empty", [])) => empty = true,
             ("unique", ("two", [x, y])) => hints = vec![row(x)?, row(y)?],
             ("prove", ("counterexample", [x])) => hints = vec![row(x)?],
             _ => bail!("invalid refutation"),
@@ -102,10 +103,14 @@ pub(crate) fn proofs(p: &V, b: &V, m: &mut Model, only: Judgment) -> Result<Proo
     let hints = hints.join(", ");
     let check = |w: &str| format!("General.check library samples question {w} {given} [{hints}]");
     let (statement, proof) = match only {
-        All => {
+        // That there is no solution is a claim about the coverage, too.
+        _ if only == All || empty => {
             let w = match b["coverage"].get("witness") {
-                Some(x) => format!("(some {})", row(x)?),
-                None => "none".into(),
+                Some(x) if only == All => {
+                    ensure!(!empty, "there is a solution, so \"empty\" is no reason");
+                    format!("(some {})", row(x)?)
+                }
+                _ => "none".into(),
             };
             let (coherent, valid) = match (negative, counter) {
                 (true, _) => ("false", "none"),
@@ -130,7 +135,7 @@ pub(crate) fn proofs(p: &V, b: &V, m: &mut Model, only: Judgment) -> Result<Proo
                 "checked",
             )
         }
-        Fidelity | Coverage => unreachable!(),
+        All | Fidelity | Coverage => unreachable!(),
     };
     m.defs += &format!("theorem checked : {statement} := by decide +kernel\n");
     let rule = if negative { "refuted" } else { "coherent" };

@@ -12,6 +12,8 @@ use std::rc::Rc;
 pub(super) const WORK: usize = 1 << 16;
 /// The work of a search with candidates. Lean tests only the rows it finds.
 const TRIAL: usize = 1 << 18;
+/// The work of all these searches for one question.
+pub(super) const TRIALS: usize = 1 << 21;
 /// The work of an ordinary family.
 const FAMILY: usize = 1 << 6;
 
@@ -75,9 +77,32 @@ impl<'a> Clause<'a> {
 
 /// Candidates for names without limits.
 struct Trial {
-    integers: Vec<Fraction>,
-    rationals: Vec<Fraction>,
+    integers: Candidates,
+    rationals: Candidates,
     size: i64,
+}
+
+/// Numbers in the order of the search, and their places from the least to the
+/// greatest.
+struct Candidates(Vec<Fraction>, Vec<usize>);
+
+impl Candidates {
+    fn new(xs: Vec<Fraction>) -> Self {
+        let mut places: Vec<_> = (0..xs.len()).collect();
+        places.sort_by(|i, j| xs[*i].cmp(&xs[*j]));
+        Self(xs, places)
+    }
+
+    /// Those in an interval. This looks only at a few of the others.
+    fn within(&self, i: &Interval) -> impl Iterator<Item = &Fraction> {
+        let Self(xs, places) = self;
+        let below = |k: &usize| i.low.as_ref().is_some_and(|low| xs[*k] < *low);
+        let places = &places[places.partition_point(below)..];
+        let end = places.partition_point(|k| i.allows(&xs[*k]));
+        let mut places = places[..end].to_vec();
+        places.sort_unstable();
+        places.into_iter().map(|k| &xs[k])
+    }
 }
 
 /// The search for one question.
@@ -604,6 +629,10 @@ impl Search {
             region: Region(intervals.collect()),
         };
         for v in values {
+            if missing.is_some() {
+                // A candidate can take no work of its own.
+                self.spend(1)?;
+            }
             row[place] = Some(v);
             let end = self.after(scan, &now, &rest, row, visit)?;
             row[place] = None;
@@ -743,16 +772,26 @@ fn at_most(a: &Estimate, b: &Estimate) -> Rc<Claim> {
 /// Why nothing is settled about names without a list of values.
 fn unlimited(plan: &Plan, items: &[&Item], region: &Region) -> String {
     let name = |i: &&Item| format!("${}", plan.names[i.place]);
+    let rational = |i: &&&Item| matches!(i.values, Values::Rationals);
     let endless = |i: &&&Item| {
-        let i = region.find(i.place);
-        i.low.is_none() || i.high.is_none()
+        let end = region.find(i.place);
+        !rational(i) && (end.low.is_none() || end.high.is_none())
     };
     let names: Vec<_> = items.iter().filter(endless).map(name).collect();
+    if let Some(first) = names.first() {
+        return format!(
+            "the search finds no least and greatest value for {}, so there is no end. Add a condition such as [\"le\", [\"abs\", [\"var\", {:?}]], 100]",
+            names.join(", "),
+            &first[1..]
+        );
+    }
+    // Between two rational numbers there are always others.
+    let names: Vec<_> = items.iter().filter(rational).map(name).collect();
     match names.first() {
         None => format!("there are too many values for {}", name(&items[0])),
         Some(first) => format!(
-            "the search finds no least and greatest value for {}, so there is no end. Add a condition such as [\"le\", [\"abs\", [\"var\", {:?}]], 100]",
-            names.join(", "),
+            "the search finds no list of values for the rational unknown {}. Add an equation that leaves one value, such as [\"eq\", [\"mul\", 2, [\"var\", {:?}]], 3]",
+            names.join(" or "),
             &first[1..]
         ),
     }
@@ -773,8 +812,8 @@ impl Trial {
             rationals.extend(parts.map(|n| Fraction(n.into(), d.into())));
         }
         Self {
-            integers,
-            rationals,
+            integers: Candidates::new(integers),
+            rationals: Candidates::new(rationals),
             size,
         }
     }
@@ -785,7 +824,8 @@ impl Trial {
         let ends = [(&i.low, 1), (&i.high, -1)].into_iter();
         let ends = ends.filter_map(|(end, sign)| Some((end.as_ref()?.ceil(), sign)));
         let near = ends.flat_map(|(end, sign)| {
-            (0..=self.size).map(move |k| Fraction::integer((&end + k) * sign))
+            let near = (0..=self.size).map(move |k| Fraction::integer((&end + k) * sign));
+            near.take_while(|a| i.allows(a))
         });
         let all = if whole {
             &self.integers
@@ -793,8 +833,8 @@ impl Trial {
             &self.rationals
         };
         let mut known = Set::new();
-        let all = near.chain(all.iter().cloned());
-        all.filter(|a| i.allows(a) && known.insert(a.clone()))
+        near.chain(all.within(i).cloned())
+            .filter(|a| known.insert(a.clone()))
             .map(Atom::Number)
             .collect()
     }
@@ -884,13 +924,17 @@ impl Question {
         let mut error = None;
         for size in [0, 2, 8, 32, 128, 512, 2048] {
             let trial = (size > 0).then(|| Trial::new(p, size));
-            let work = if size > 0 { TRIAL } else { WORK };
+            let left = self.trials.get();
+            let work = if size > 0 { TRIAL.min(left) } else { WORK };
             let search = Search::new(work);
             let mut rows = vec![];
             let open = self.visit(&search, more, trial.as_ref(), false, &mut |_, row| {
                 rows.push(row.clone());
                 Ok(rows.len() == most)
             });
+            if size > 0 {
+                self.trials.set(left - (work - search.work.left()));
+            }
             if rows.len() == most {
                 // Lean tests only these rows.
                 self.work.set(0);
@@ -951,15 +995,16 @@ impl Question {
             }
         }
         // Without limits, begin with any solution and look for better ones.
-        let mut row = match (best, error) {
-            (Some(row), _) => row,
-            (None, error) => match self.some(p, &[], 1) {
+        let mut row = match best {
+            Some(row) => row,
+            None => match self.some(p, &[], 1) {
                 Ok(mut rows) if !rows.is_empty() => rows.remove(0),
                 Ok(_) => return Ok(None),
                 Err(e) => return Err(error.unwrap_or(e)),
             },
         };
-        for _ in 0..64 {
+        const STEPS: usize = 64;
+        for _ in 0..STEPS {
             let than = price(&row)?;
             match self
                 .some(p, &[Clause::better(cost, least, &than)], 1)?
@@ -969,7 +1014,10 @@ impl Question {
                 None => return Ok(Some(row)),
             }
         }
-        bail!("the search for the best cost is too long")
+        let why = error.unwrap_or_else(|| anyhow::anyhow!("the search is too long"));
+        Err(why.context(format!(
+            "{STEPS} times there was a better solution than the last one"
+        )))
     }
 
     /// The answer if a calculation can leave something open. Each search is

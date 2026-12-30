@@ -163,6 +163,10 @@ fn observe(x: Option<V>) -> V {
     }
 }
 pub(crate) fn support(p: &V, m: &Model) -> Result<V> {
+    general::advised(p, solution(p, m))
+}
+
+fn solution(p: &V, m: &Model) -> Result<V> {
     if let Some(plan) = arithmetic::plan(p, m)? {
         return Ok(observe(plan.witness));
     }
@@ -265,7 +269,12 @@ pub(crate) fn propose(p: &V) -> Result<V> {
     candidate(p, &Model::new(p, false)?)
 }
 
+/// An answer or a refutation that is still to be checked.
 pub(crate) fn candidate(p: &V, m: &Model) -> Result<V> {
+    general::advised(p, search(p, m))
+}
+
+fn search(p: &V, m: &Model) -> Result<V> {
     let q = string(&p["ask"])?;
     if let Some(plan) = arithmetic::plan(p, m)? {
         return Ok(Proposal::new(p, plan.witness).total(plan.answer, plan.rule));

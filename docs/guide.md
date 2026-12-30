@@ -474,7 +474,8 @@ require an actual witness. If any row fails, the grid publishes no rows.
 checks both sides of each `if` and both truth values of each `implies`
 antecedent, including outer branch conditions. Paths use zero-based JSON
 array indices, including the operator at index zero. These are logical
-conditions over feasible assignments, independent of evaluation order.
+conditions over feasible assignments, independent of evaluation order. An `if` in
+an inner question needs a solution of that question that comes to it.
 Additional named probes accept any well-typed finite Boolean expression.
 The [dispatch probes](../examples/probes.json) show that a large van is possible
 and a large van with rush service is impossible. Use `--require-all` to
@@ -604,7 +605,7 @@ refuses a question if a family cannot read its arguments for any values. The
 section of each family says what it reads. A field, for example, takes a root only
 of a polynomial with integer coefficients, and an exponent is at least 0. If a
 family cannot read its arguments for some values, such as −1 beads in a ring, the
-rule has to leave these out.
+rule has to leave these out, with a condition on the names in the arguments.
 
 Numbers, conditions and labels do not mix. `["eq", ["divisors", ["coprime", a, b]], 1]`
 is a condition, and `["divisors", ["coprime", a, b]]` is a number. A name has ASCII
@@ -630,9 +631,10 @@ expressions. Lean repeats all of them.
 
 `"integer"` and `"rational"` have no end, so the rule has to limit the unknown.
 Problema finds the limits itself. $x^2+y^2=25$ and $xy=12$ limit both unknowns, and
-in an inner question the limits can depend on the unknowns around it. All operators
-can limit something, also inside `or`, `not`, `implies` and `if`. A rational unknown
-needs a rule that leaves single numbers, such as $2x=3$.
+in an inner question the limits can depend on the unknowns around it. Almost all
+operators can limit something, also inside `or`, `not`, `implies` and `if`.
+`distinct`, a power with an unknown exponent, a family and an inner question never
+do. A rational unknown needs a rule that leaves single numbers, such as $2x=3$.
 
 Some questions need less than that.
 

@@ -374,6 +374,10 @@ noncomputable def sense (h : known library samples q = true) : Meaning Env (Repl
 theorem sense_eq (k : known library samples q = true) : meaning (families library) q = some (sense k) :=
   (Option.some_get _).symm
 
+-- To compare two statements about a question, Lean does not have to calculate what it means. That
+-- would take twice as long with each further name.
+attribute [irreducible] sense
+
 variable {k : known library samples q = true} {w : Option Env} {hints : List Env}
 
 /-- One part of what a check has settled. -/

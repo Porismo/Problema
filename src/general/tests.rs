@@ -486,6 +486,7 @@ fn advice_for_narrow_forms() -> Result<()> {
     let values = |n: i64| j!(["values", 3, n]);
     let choice = || j!(["eq", ["if", ["var", "a"], 1, 2], 1]);
     let both = j!(["exists", {"y":{"from":values(3)}}, ["eq", x(), ["var", "y"]]]);
+    let before = || j!(["sub", x(), 1]);
     let cases = [
         (
             j!({"where":values(2),"ask":"min","cost":["neg",x()]}),
@@ -501,6 +502,28 @@ fn advice_for_narrow_forms() -> Result<()> {
             j!({"booleans":["a"],"where":["var","a"],"ask":"prove","claim":choice()}),
             j!({"domains":{"a":[false,true]},"where":["var","a"],"ask":"prove","claim":choice()}),
             j!(true),
+        ),
+        // Here `le` has a factor for the unknown.
+        (
+            j!({"where":["and",values(9),["le",2,5]],"ask":"prove-le","bound":2}),
+            j!({"domains":{"x":{"from":values(9)}},"where":["le",["mul",2,x()],5],"ask":"prove","claim":["le",x(),2]}),
+            j!(true),
+        ),
+        (
+            j!({"where":["except",["move",1,["square",9]],["reflect",["le",-1,3]]],"ask":"min","cost":x()}),
+            j!({"domains":{"x":"integer"},"where":["and",["eq",["mul",before(),before()],9],["not",["le",["mul",-1,["neg",x()]],3]]],"ask":"min","cost":x()}),
+            j!({"x":4}),
+        ),
+        (
+            j!({"where":["and",["power",2,9],["quadratic",1,-2,-3]],"ask":"max","cost":x()}),
+            j!({"domains":{"x":"integer"},"where":["and",["eq",["pow",x(),2],9],["eq",["add",["mul",1,x(),x()],["mul",-2,x()],-3],0]],"ask":"max","cost":x()}),
+            j!({"x":3}),
+        ),
+        // This form is refused only when it looks for an answer.
+        (
+            j!({"integers":["x","y"],"where":["and",["eq",["mul",x(),["var","y"]],6],["le",1,x()],["le",x(),["var","y"]]],"ask":"count"}),
+            j!({"domains":{"x":"integer","y":"integer"},"where":["and",["eq",["mul",x(),["var","y"]],6],["le",1,x()],["le",x(),["var","y"]]],"ask":"count"}),
+            j!(2),
         ),
     ];
     for (narrow, wide, answer) in cases {
@@ -570,6 +593,63 @@ fn examples_and_their_answers() -> Result<()> {
     assert_eq!(names[0][0], j!(small));
     assert_eq!(names[1], [4, 10, 15].map(|n| j!(n)));
     assert_eq!(names[2], [7, 29, 47].map(|p| j!({"p":p})));
+    Ok(())
+}
+
+/// An earlier certificate of a question that the general language can ask, too,
+/// is read as before.
+#[test]
+fn the_earlier_reading_stays() -> Result<()> {
+    let x = || j!(["var", "x"]);
+    for p in [
+        j!({"domains":{},"where":true,"ask":"count"}),
+        j!({"domains":{"x":["div","mul"]},"where":["table",["div",x()],[["div","mul"]]],"ask":"all"}),
+    ] {
+        assert!(model::Model::new(&p, false)?.general.is_none(), "{p}");
+    }
+    for p in [
+        j!({"domains":{},"where":["eq",["div",4,2],2],"ask":"count"}),
+        j!({"domains":{"x":[1,2]},"where":["table",[["neg",x()]],[[-1]]],"ask":"all"}),
+    ] {
+        assert!(model::Model::new(&p, false)?.general.is_some(), "{p}");
+    }
+    Ok(())
+}
+
+/// Both sides of each `if`, also in an inner question and in a domain.
+#[test]
+fn conditions_everywhere() -> Result<()> {
+    let x = || j!(["var", "x"]);
+    let y = || j!(["var", "y"]);
+    let sum = |least: i64| {
+        let part = j!(["if", ["gt", y(), least], 100, 1]);
+        j!(["sum", {"y":{"range":[1,3]}}, true, part])
+    };
+    let last = j!(["when", ["lt", x(), 2], 3]);
+    let p = j!({
+        "domains":{"x":{"range":[1,3]},"z":[["if",["eq",x(),4],0,1]]},
+        "where":["and",["ge",sum(5),x()],["ge",sum(2),x()],["exists",{"w":{"range":[1,last]}},true]],
+        "ask":"count",
+    });
+    let found = diagnostics::audit(&p, None, false, None)?;
+    let status = |k: &str| found[k]["coverage"]["status"].clone();
+    let wanted = [
+        ("feasible", true),
+        ("/domains/z/0/1=true", false),
+        ("/domains/z/0/1=false", true),
+        ("/where/1/1/3/1=true", false),
+        ("/where/1/1/3/1=false", true),
+        ("/where/2/1/3/1=true", true),
+        ("/where/2/1/3/1=false", true),
+        ("/where/3/1/w/range/1/1=true", true),
+        // Then the range has no end, and `w` has no value.
+        ("/where/3/1/w/range/1/1=false", false),
+    ];
+    assert_eq!(found.as_object().unwrap().len(), wanted.len());
+    for (k, some) in wanted {
+        let status = status(k);
+        assert_eq!(status, if some { "inhabited" } else { "empty" }, "{k}");
+    }
     Ok(())
 }
 
@@ -767,6 +847,34 @@ fn false_answers() -> Result<()> {
     b["answer"] = j!([{"x":2}]);
     b["counterexample"] = j!({"x":-2});
     assert!(verify::verify(&ask("all"), &b, Check::default())?.refuted());
+    // The reason has to be true if only the coherence is checked, too.
+    let p = ask("unique");
+    let mut b = proposal(&p, 0)?.0;
+    b["refutation"] = j!(["empty"]);
+    let e = verify::prepare(&p, b.clone(), Judgment::All, 0).err();
+    let e = e.context("a false reason")?.to_string();
+    assert!(e.contains("no reason"), "{e}");
+    let case = verify::prepare(&p, b, Judgment::Coherence, 0)?;
+    reject_lean(&case.code, &case.targets);
+    Ok(())
+}
+
+/// A search with candidates ends, also if they hardly ever fit.
+#[test]
+fn candidates_take_little_time() -> Result<()> {
+    let (x, y) = (|| j!(["var", "x"]), || j!(["var", "y"]));
+    let gap = |n: i64| j!(["add", x(), ["div", 1, n]]);
+    let p = j!({
+        "domains":{"x":"rational","y":"rational"},
+        "where":["and",["gt",x(),60],["gt",y(),gap(61)],["lt",y(),gap(59)]],
+        "ask":"max",
+        "cost":x(),
+    });
+    let e = format!("{:#}", generate::propose(&p).unwrap_err());
+    assert!(e.contains("$x or $y"), "{e}");
+    let p = j!({"domains":{"x":"integer"},"where":["gt",x(),0],"ask":"max","cost":x()});
+    let e = format!("{:#}", generate::propose(&p).unwrap_err());
+    assert!(e.contains("better solution") && e.contains("$x"), "{e}");
     Ok(())
 }
 
@@ -915,7 +1023,7 @@ fn refused_questions() -> Result<()> {
         ),
         (
             ask(j!({"x":"rational"}), j!(["le", ["abs", x()], 1])),
-            "too many values for $x",
+            "no list of values",
         ),
         (
             ask(j!({"x":"integer"}), j!(["le", ["abs", x()], 1000000])),

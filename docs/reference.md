@@ -60,7 +60,7 @@ A full check reports each of these separately. [What each one establishes](guide
 | Judgment | Refuted when |
 | --- | --- |
 | Fidelity | The formal question and the wording disagree |
-| Coverage | It reports `inhabited` with a witness, or `empty` with a proof that no assignment exists |
+| Coverage | It reports `inhabited` with a witness, or `empty` with a proof that no assignment exists. For `min` and `max`, an assignment whose cost has no value does not count |
 | Coherence | The question promises something false, such as uniqueness |
 | Validity | The answer does not meet the question's condition |
 

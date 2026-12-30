@@ -399,9 +399,15 @@ pub(crate) fn release(cases: &mut [Case], options: Check<'_>) -> Result<Vec<Outc
         !options.require_coverage || matches!(options.only, All | Coverage),
         "coverage check required"
     );
+    let fits = |b: &V| -> Result<()> {
+        let size = serde_json::to_vec(b)?.len();
+        ensure!(size <= limits::BYTES, "certificate too large");
+        Ok(())
+    };
     let mut source = replay::HEADER.to_owned();
     let mut names = vec![];
     for case in cases.iter() {
+        fits(&case.bundle)?;
         source += &case.code;
         names.extend_from_slice(&case.targets);
     }
@@ -432,10 +438,7 @@ pub(crate) fn release(cases: &mut [Case], options: Check<'_>) -> Result<Vec<Outc
             "coverage required but no feasible assignment exists"
         );
         b["provenance"] = actual;
-        ensure!(
-            serde_json::to_vec(&b)?.len() <= limits::BYTES,
-            "certificate too large"
-        );
+        fits(b)?;
     }
     replay::emit(options.emit, source, &names)?;
     // Keep the prepared cases intact on failure for isolated replay.

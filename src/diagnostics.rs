@@ -3,18 +3,35 @@ use super::*;
 use generate::{evaluate, scalar_region};
 use model::{Kind, Model};
 
-fn branches(
-    expr: &V,
-    path: &str,
-    guards: &mut Vec<V>,
-    out: &mut Vec<(String, Vec<V>)>,
-) -> Result<()> {
+/// The name of a condition and what has to be true if a row comes to it.
+type Branch = (String, Vec<V>);
+
+/// Collect both sides of every condition in an expression.
+fn branches(expr: &V, path: &str, guards: &mut Vec<V>, out: &mut Vec<Branch>) -> Result<()> {
     if !expr.is_array() {
         return Ok(());
     }
     let (op, args) = op(expr)?;
-    if fractions::known(op) || args.first().is_some_and(V::is_object) {
-        // A family or a question about other names.
+    if fractions::known(op) {
+        // The arguments of a family have no conditions.
+        return Ok(());
+    }
+    if let [domains, rest @ ..] = args
+        && domains.is_object()
+    {
+        // A solution of the inner question has to come to its conditions.
+        let mut inner = vec![];
+        choices(domains, &format!("{path}/1"), &mut inner)?;
+        for (i, part) in rest.iter().enumerate() {
+            branches(part, &format!("{path}/{}", i + 2), &mut vec![], &mut inner)?;
+        }
+        for (name, own) in inner {
+            let mut rule = vec![j!("and"), rest[0].clone()];
+            rule.extend(own);
+            guards.push(j!(["exists", domains, rule]));
+            out.push((name, guards.clone()));
+            guards.pop();
+        }
         return Ok(());
     }
     match op {
@@ -44,12 +61,29 @@ fn branches(
     Ok(())
 }
 
+/// Collect the conditions in the domains of some names.
+fn choices(domains: &V, path: &str, out: &mut Vec<Branch>) -> Result<()> {
+    for (name, d) in obj(domains)? {
+        let (values, path) = match d.get("range") {
+            Some(ends) => (ends, format!("{path}/{name}/range")),
+            None => (d, format!("{path}/{name}")),
+        };
+        for (i, e) in values.as_array().into_iter().flatten().enumerate() {
+            branches(e, &format!("{path}/{i}"), &mut vec![], out)?;
+        }
+    }
+    Ok(())
+}
+
 /// Check feasibility and every guarded branch, plus optional named conditions.
 pub fn audit(p: &V, probes: Option<&V>, require_all: bool, emit: Option<&Path>) -> Result<V> {
     external(p)?;
     let m = Model::new(p, false)?;
     let mut cases = vec![("feasible".to_owned(), vec![])];
     if !matches!(m.kind, Kind::Scalar | Kind::Rational | Kind::Ratio) {
+        if m.kind == Kind::General {
+            choices(&p["domains"], "/domains", &mut cases)?;
+        }
         for k in ["where", "claim", "cost"] {
             branches(&p[k], &format!("/{k}"), &mut vec![], &mut cases)?;
         }

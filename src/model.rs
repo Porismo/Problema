@@ -242,10 +242,7 @@ impl Model {
         if has(p, "domains") {
             return general::model(p);
         }
-        match general::advice(p) {
-            Some(advice) => typed.context(advice),
-            None => typed,
-        }
+        general::advised(p, typed)
     }
 
     /// The part of a batch that this question fills. A general question knows

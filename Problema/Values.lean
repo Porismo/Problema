@@ -201,15 +201,6 @@ theorem Right.at {g : Finding α} {f : Env → α} (h : g.Right f) {r : Env} {a 
   | sure g => cases h; exact Option.some.inj e
   | «open» g => exact h r a e
 
-theorem Right.map {g : Finding α} {f : Env → α} (h : g.Right f) (k : α → β) :
-    (g.map k).Right fun r => k (f r) := by
-  cases g with
-  | sure g => cases h; rfl
-  | «open» g =>
-    intro r b e
-    obtain ⟨a, e', rfl⟩ := Option.map_eq_some_iff.mp e
-    exact congrArg k (h r a e')
-
 theorem sures_right : (L : List (Finding α × (Env → α))) → (∀ p ∈ L, p.1.Right p.2) →
     {fs : List (Env → α)} → sures (L.map Prod.fst) = some fs → fs = L.map Prod.snd
   | [], _, _, h => (Option.some.inj h).symm

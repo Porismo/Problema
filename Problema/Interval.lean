@@ -460,9 +460,6 @@ theorem le_iff (a b : Num) : a.le b = true ↔ a.value ≤ b.value := by
     · exact leParts_iff _ _
   · exact leParts_iff _ _
 
-theorem zero_value : zero.value = 0 := rfl
-theorem one_value : one.value = 1 := rfl
-
 theorem positive_iff (a : Num) : a.positive = true ↔ 0 < a.value := by
   rw [← Rat.mul_pos_iff_of_pos_right a.bottom_pos, value_bottom, Rat.intCast_pos, positive]
   cases a.top with
@@ -695,7 +692,6 @@ theorem abs : Whole p → Whole p.abs := by
   rcases Rat.le_total (a := 0) (b := p) with k | k
   · rwa [Rat.abs_of_nonneg k]
   · rw [Rat.abs_of_nonpos k]; exact h.neg
-theorem zero : Whole 0 := ⟨0, rfl⟩
 theorem one : Whole 1 := ⟨1, rfl⟩
 
 end Whole
@@ -714,11 +710,6 @@ theorem Has.everything : everything.Has q := ⟨.none, .none, nofun⟩
 
 theorem Has.point (a : Num) : (point a).Has a.value :=
   ⟨End.below_some Rat.le_refl, End.below_some (a.neg_value ▸ Rat.le_refl), Num.whole_value⟩
-
-theorem Has.eq_of_point {a : Num} (h : (Interval.point a).Has q) : q = a.value := by
-  refine Rat.le_antisymm ?_ h.low.get
-  have := h.high.get
-  rwa [Num.neg_value, Rat.neg_le_neg_iff] at this
 
 theorem Has.neg (h : I.Has q) : I.neg.Has (-q) :=
   ⟨h.high, (Rat.neg_neg q).symm ▸ h.low, fun w => (h.whole w).neg⟩

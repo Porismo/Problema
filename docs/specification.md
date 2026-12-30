@@ -254,12 +254,12 @@ each name that waits, and makes it smaller in three steps.
    nearest distance 1, 2, 4, … at which they still do. This gives $1/x+1/y+1/z=1$
    with $1\le x\le y\le z$ a limit for $x$, then for $y$, then for $z$.
 3. The name with the fewest values comes next: the integers in its interval, up
-   to 65,536 of them. A rational name needs an interval with only one number, or
+   to 65,536 of them on each side of 0. A rational name needs an interval with only one number, or
    two such intervals on the two sides of 0.
 
 A limit can be wider than necessary, because all conditions are tested again at
 the values. It cannot be too narrow: `Bounds.solve_right` proves that every
-solution is found, and only once. The limits of an inner question can depend on
+solution is found, and only once, unless something stays open. The limits of an inner question can depend on
 the names around it.
 
 **Three outcomes.** An expression has a value in a row, it has none, or the
@@ -269,8 +269,10 @@ count as "no value" or "no solutions". An expression with such a part is not
 settled either, except where the other parts decide: a false part decides `and`, a
 true part decides `or`, one part can decide `implies`, and `if` and `when` need
 only the part that the condition selects. In the same way, one false condition
-excludes a row, whatever else is not settled there. So a question can leave out
-the values that a family cannot read. `run_correct` proves that every settled value
+excludes a row, whatever other conditions are not settled there. The search tests a
+condition as soon as its names have values. So a condition on the arguments of a
+family can leave out the values that it cannot read, also if a later name ranges
+over its results. `run_correct` proves that every settled value
 is the one that `General.meaning` gives the expression.
 
 **Optima and claims.** A minimum is right if no solution costs less. The search

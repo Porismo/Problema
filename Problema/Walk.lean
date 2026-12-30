@@ -22,9 +22,6 @@ theorem Agree.left {ms ns : List Nat} {a b : Env} (h : Agree (ms ++ ns) a b) : A
 theorem Agree.right {ms ns : List Nat} {a b : Env} (h : Agree (ms ++ ns) a b) : Agree ns a b :=
   fun n hn => h n (List.mem_append_right _ hn)
 
-theorem Agree.symm {ns : List Nat} {a b : Env} (h : Agree ns a b) : Agree ns b a :=
-  fun n hn => (h n hn).symm
-
 /-- The names that have a value. -/
 def named (x : Env) : List Nat := x.map Prod.fst
 

@@ -94,7 +94,7 @@ noncomputable def climb (out : Nat → Bool) (k : Nat) : Nat → Nat :=
   k.rec (motive := fun _ => Nat → Nat) (fun w => w) fun _ rest w =>
     if% out w then w else natural (Nat.mul 2 w) rest
 
-/-- So many values of one name are listed at most. -/
+/-- So many values of one name are listed at most, on each side of 0. -/
 def reach : Nat := 65536
 
 /-- The same values without repetition. -/
