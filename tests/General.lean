@@ -369,15 +369,15 @@ judged "{\"domains\":{\"a\":[1,2]},\"where\":true,\"ask\":\"count\"}"
   none, some (some 2), [] is ⟨some false, some true, some true⟩
 judged "{\"domains\":{\"a\":[1,2]},\"where\":true,\"ask\":\"classify\"}"
   none, some .boundedMany, [] is ⟨some false, some true, some true⟩
--- Rows decide questions about domains without an end. Nothing else does.
+-- The rule leaves two of all rational numbers. A row in the hints settles only what it is about.
 judged "{\"domains\":{\"q\":\"rational\"},\"where\":[\"eq\",[\"mul\",[\"var\",\"q\"],[\"var\",\"q\"]],[\"div\",4,9]],\"ask\":\"one\"}"
-  some [(w!"q", .ratio (mkRat 2 3))], some [(w!"q", .ratio (mkRat (-2) 3))], [] is ⟨some true, none, some true⟩
+  some [(w!"q", .ratio (mkRat 2 3))], some [(w!"q", .ratio (mkRat (-2) 3))], [] is ⟨some true, some true, some true⟩
 judged "{\"domains\":{\"q\":\"rational\"},\"where\":[\"eq\",[\"mul\",[\"var\",\"q\"],[\"var\",\"q\"]],[\"div\",4,9]],\"ask\":\"one\"}"
-  none, none, [[(w!"q", .ratio (mkRat 2 3))]] is ⟨none, some true, none⟩
+  none, none, [[(w!"q", .ratio (mkRat 2 3))]] is ⟨some false, some true, none⟩
 judged "{\"domains\":{\"q\":\"rational\"},\"where\":[\"eq\",[\"mul\",[\"var\",\"q\"],[\"var\",\"q\"]],[\"div\",4,9]],\"ask\":\"unique\"}"
-  none, none, [[(w!"q", .ratio (mkRat 2 3))], [(w!"q", .ratio (mkRat (-2) 3))]] is ⟨none, some false, none⟩
+  none, none, [[(w!"q", .ratio (mkRat 2 3))], [(w!"q", .ratio (mkRat (-2) 3))]] is ⟨some false, some false, none⟩
 judged "{\"domains\":{\"q\":\"integer\"},\"where\":[\"eq\",[\"mul\",[\"var\",\"q\"],[\"var\",\"q\"]],[\"div\",4,9]],\"ask\":\"one\"}"
-  some [(w!"q", .ratio (mkRat 2 3))], some [(w!"q", .int 0)], [] is ⟨some false, none, some false⟩
+  some [(w!"q", .ratio (mkRat 2 3))], some [(w!"q", .int 0)], [] is ⟨some false, some false, some false⟩
 
 -- A question can have no names of its own. What depends on no name is tested once.
 judged "{\"domains\":{},\"where\":true,\"ask\":\"prove\",\"claim\":[\"eq\",[\"sum\",{\"k\":{\"range\":[1,100]}},true,[\"var\",\"k\"]],5050]}"
@@ -395,6 +395,117 @@ judged "{\"domains\":{\"a\":[1,2]},\"where\":true,\"ask\":\"count\"}"
 example : known [Solver.evolution] [[(w!"u", .word w!"x")]]
   (question% "{\"domains\":{\"u\":[1,2]},\"where\":[\"eq\",[\"evolution\",[\"system\",[\"start\",0],[\"space\",[\"var\",\"u\"]],[\"equation\",[\"d\",\"f\",\"t\"],1,[\"initial\",3]]],[\"at\",[\"point\",5],\"f\"]],8],\"ask\":\"count\"}") =
     false := by decide +kernel
+
+/-! ### Names over all integers and all rational numbers -/
+
+/-- `counts "domains" "rule" n`: the rule has `n` solutions, and the search finds all of them. -/
+macro "counts " domains:str rule:str n:num : command => do
+  let q := Lean.Syntax.mkStrLit
+    s!"\{\"domains\":{domains.getString},\"where\":{rule.getString},\"ask\":\"count\"}"
+  `(example : check library [] (question% $q) none (some (some $n)) [] =
+      some ⟨some (decide ($n = 0)), some true, some true⟩ := by decide +kernel)
+/-- `unsettled "domains" "rule"`: the search leaves the number of solutions open. -/
+macro "unsettled " domains:str rule:str : command => do
+  let q := Lean.Syntax.mkStrLit
+    s!"\{\"domains\":{domains.getString},\"where\":{rule.getString},\"ask\":\"count\"}"
+  `(example : check library [[(w!"k", .int 1)]] (question% $q) none (some (some 0)) [] =
+      some ⟨none, some true, none⟩ := by decide +kernel)
+
+counts r#"{"x":"integer","y":"integer"}"#
+  r#"["eq",["add",["mul",["var","x"],["var","x"]],["mul",["var","y"],["var","y"]]],25]"# 12
+counts r#"{"x":"integer","y":"integer"}"#
+  r#"["and",["eq",["add",["var","x"],["var","y"]],10],["ge",["var","x"],0],["ge",["var","y"],0]]"# 11
+counts r#"{"x":"integer","y":"integer"}"# r#"["eq",["mul",["var","x"],["var","y"]],12]"# 12
+counts r#"{"x":"integer","y":"integer","z":{"range":[0,50]}}"#
+  r#"["and",["le",1,["var","x"]],["le",["var","x"],["var","y"]],["eq",["add",["mul",["var","x"],["var","x"]],["mul",["var","y"],["var","y"]]],["mul",["var","z"],["var","z"]]]]"# 20
+-- 1/x + 1/y + 1/z = 1 limits x first, then y. These two decide z.
+judged r#"{"domains":{"x":"integer","y":"integer","z":"integer"},"where":["and",["eq",["add",["div",1,["var","x"]],["div",1,["var","y"]],["div",1,["var","z"]]],1],["le",1,["var","x"]],["le",["var","x"],["var","y"]],["le",["var","y"],["var","z"]]],"ask":"all"}"#
+  none, some [[(w!"x", .int 2), (w!"y", .int 3), (w!"z", .int 6)], [(w!"x", .int 2), (w!"y", .int 4), (w!"z", .int 4)], [(w!"x", .int 3), (w!"y", .int 3), (w!"z", .int 3)]],
+  [] is ⟨some false, some true, some true⟩
+judged r#"{"domains":{"x":"rational"},"where":["eq",["mul",2,["var","x"]],3],"ask":"unique"}"#
+  none, some [(w!"x", .ratio (mkRat 3 2))], [] is ⟨some false, some true, some true⟩
+-- The limits of an inner question depend on the names around it.
+judged r#"{"domains":{"n":{"range":[1,40]}},"where":["eq",["count",{"x":"integer","y":"integer"},["eq",["add",["mul",["var","x"],["var","x"]],["mul",["var","y"],["var","y"]]],["var","n"]]],8],"ask":"all"}"#
+  none, some ([5, 10, 13, 17, 20, 26, 29, 34, 37, 40].map fun n => [(w!"n", .int n)]), [] is ⟨some false, some true, some true⟩
+counts r#"{"a":[-1,0,1,2,4,9],"b":[-1,0,1,2,4,9]}"#
+  r#"["and",["lt",["var","a"],["var","b"]],["lt",["count",{"x":"integer"},["eq",["mul",["var","x"],["var","x"]],["var","a"]]],["count",{"x":"integer"},["eq",["mul",["var","x"],["var","x"]],["var","b"]]]]]"# 9
+-- Every operator can limit a name.
+counts r#"{"x":"integer"}"#
+  r#"["or",["eq",["pow",["var","x"],3],-27],["and",["le",1,["var","x"]],["lt",["var","x"],4]]]"# 4
+counts r#"{"x":"integer"}"#
+  r#"["implies",["or",["gt",["var","x"],5],["lt",["var","x"],-5]],["eq",["var","x"],17]]"# 12
+counts r#"{"x":"integer"}"# r#"["not",["or",["gt",["var","x"],5],["lt",["var","x"],-2]]]"# 8
+counts r#"{"x":"integer"}"#
+  r#"["le",["if",["ge",["var","x"],0],["var","x"],["mul",-2,["var","x"]]],10]"# 16
+counts r#"{"x":"integer","y":"integer"}"#
+  r#"["and",["ge",["min",["var","x"],["var","y"]],-2],["le",["max",["var","x"],["abs",["var","y"]]],3]]"# 36
+counts r#"{"x":"integer"}"# r#"["eq",["floor",["div",["var","x"],7]],3]"# 7
+counts r#"{"x":"integer"}"# r#"["eq",["mod",60,["var","x"]],0]"# 24
+counts r#"{"x":"integer"}"# r#"["table",[["mul",["var","x"],["var","x"]],"a"],[[4,"a"],[9,"b"],[16,"a"]]]"# 4
+-- A wrong list or number has no proof: a solution is missing, or there is one too many.
+judged r#"{"domains":{"x":"integer"},"where":["le",["mul",["var","x"],["var","x"]],2],"ask":"all"}"#
+  none, some [[(w!"x", .int 0)], [(w!"x", .int 1)]], [] is ⟨some false, some true, none⟩
+judged r#"{"domains":{"x":"integer"},"where":["le",["mul",["var","x"],["var","x"]],2],"ask":"all"}"#
+  none, some [[(w!"x", .int (-1))], [(w!"x", .int 0)], [(w!"x", .int 1)], [(w!"x", .int 2)]], [] is ⟨some false, some true, none⟩
+judged r#"{"domains":{"x":"integer"},"where":["le",["mul",["var","x"],["var","x"]],2],"ask":"count"}"#
+  none, some (some 4), [] is ⟨some false, some true, none⟩
+-- Without limits nothing is settled, wherever the names stand. One part or a row can still decide.
+unsettled r#"{"x":"integer"}"# r#"["gt",["var","x"],0]"#
+unsettled r#"{"x":"rational"}"# r#"["le",["abs",["var","x"]],1]"#
+unsettled r#"{"n":[1]}"# r#"["exists",{"x":"integer"},["gt",["var","x"],["var","n"]]]"#
+unsettled r#"{"n":[1]}"# r#"["eq",["count",{"x":"integer"},["gt",["var","x"],["var","n"]]],0]"#
+unsettled r#"{"n":[["count",{"x":"integer"},["gt",["var","x"],0]]]}"# "true"
+unsettled r#"{"n":{"range":[1,["count",{"x":"integer"},["gt",["var","x"],0]]]}}"# "true"
+unsettled r#"{"n":[1]}"# r#"["table",[["count",{"x":"integer"},["gt",["var","x"],["var","n"]]]],[[0]]]"#
+judged r#"{"domains":{"n":[1]},"where":true,"ask":"min","cost":["count",{"x":"integer"},["gt",["var","x"],["var","n"]]]}"#
+  none, some [(w!"n", .int 1)], [] is ⟨none, none, none⟩
+judged r#"{"domains":{"n":[1]},"where":true,"ask":"prove","claim":["exists",{"x":"integer"},["gt",["var","x"],["var","n"]]]}"#
+  none, some (), [] is ⟨some false, none, none⟩
+counts r#"{"n":[1,2]}"#
+  r#"["or",["eq",["var","n"],2],["and",["lt",["neg",["var","n"]],-1],["exists",{"x":"integer"},["gt",["var","x"],["var","n"]]]]]"# 1
+judged r#"{"domains":{"x":"integer"},"where":["gt",["var","x"],0],"ask":"one"}"#
+  some [(w!"x", .int 1)], some [(w!"x", .int 1)], [[(w!"x", .int 1)]] is ⟨some true, some true, some true⟩
+-- For an optimum or a claim, it is enough that no other solution is better or makes it fail.
+judged r#"{"domains":{"m":"integer"},"where":["and",["ge",["var","m"],1],["eq",["mod",["var","m"],12],0],["eq",["mod",["var","m"],18],0]],"ask":"min","cost":["var","m"]}"#
+  some [(w!"m", .int 36)], some [(w!"m", .int 36)], [] is ⟨some true, some true, some true⟩
+judged r#"{"domains":{"m":"integer"},"where":["and",["ge",["var","m"],1],["eq",["mod",["var","m"],12],0],["eq",["mod",["var","m"],18],0]],"ask":"min","cost":["var","m"]}"#
+  some [(w!"m", .int 72)], some [(w!"m", .int 72)], [] is ⟨some true, none, some false⟩
+judged r#"{"domains":{"x":"integer"},"where":true,"ask":"prove","claim":["ge",["add",["mul",["var","x"],["var","x"]],1],["mul",2,["var","x"]]]}"#
+  some [(w!"x", .int 0)], some (), [] is ⟨some true, some true, some true⟩
+judged r#"{"domains":{"x":"integer"},"where":true,"ask":"prove","claim":["gt",["add",["mul",["var","x"],["var","x"]],1],["mul",2,["var","x"]]]}"#
+  some [(w!"x", .int 0)], some (), [] is ⟨some true, some false, some false⟩
+-- A claim without a value fails.
+judged r#"{"domains":{"x":"integer"},"where":true,"ask":"prove","claim":["le",["div",1,["var","x"]],1]}"#
+  some [(w!"x", .int 1)], some (), [] is ⟨some true, some false, some false⟩
+
+/-! ### Families that cannot read their arguments -/
+
+-- A ring cannot have -1 beads. This is no empty domain and no missing value: nothing is settled.
+noncomputable def rings : List Solver := [Solver.symmetry]
+macro "rings " domains:str rule:str n:term " is " x:term : command => do
+  let q := Lean.Syntax.mkStrLit
+    s!"\{\"domains\":{domains.getString},\"where\":{rule.getString},\"ask\":\"count\"}"
+  `(example : check rings [[(w!"k", .int 1)]] (question% $q) none (some (some $n)) [] = some $x :=
+      by decide +kernel)
+rings r#"{"k":{"range":[-1,3]},"x":{"from":["symmetry",["necklaces",["var","k"],2]]}}"# "true"
+  4 is ⟨none, some true, none⟩
+rings r#"{"k":{"range":[-1,3]}}"# r#"["gt",["symmetry",["necklaces",["var","k"],2]],2]"#
+  2 is ⟨none, some true, none⟩
+-- A question can leave out such a row by its own condition, in any place.
+rings r#"{"k":{"range":[-1,3]},"x":{"from":["symmetry",["necklaces",["var","k"],2]]}}"#
+  r#"["and",["ge",["var","x"],0],["ne",["var","k"],-1]]"# 4 is ⟨some false, some true, some true⟩
+rings r#"{"k":{"range":[-1,3]}}"#
+  r#"["and",["gt",["symmetry",["necklaces",["var","k"],2]],2],["ge",["var","k"],0]]"#
+  2 is ⟨some false, some true, some true⟩
+rings r#"{"k":{"range":[-1,3]}}"#
+  r#"["implies",["ge",["var","k"],0],["gt",["symmetry",["necklaces",["var","k"],2]],2]]"#
+  3 is ⟨some false, some true, some true⟩
+rings r#"{"k":{"range":[-1,3]}}"#
+  r#"["gt",["if",["lt",["var","k"],0],5,["symmetry",["necklaces",["var","k"],2]]],2]"#
+  3 is ⟨some false, some true, some true⟩
+rings r#"{"k":{"range":[-1,3]}}"#
+  r#"["gt",["when",["ge",["var","k"],0],["symmetry",["necklaces",["var","k"],2]]],2]"#
+  2 is ⟨some false, some true, some true⟩
 
 /-! ### Certificates and the dictionary -/
 

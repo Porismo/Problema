@@ -1,0 +1,179 @@
+//! The Lean text of a certificate. One theorem runs the whole check, and the
+//! usual theorems follow from it.
+use super::*;
+use verify::{Judgment, Proofs};
+
+fn atom(v: &Atom) -> String {
+    match v {
+        Atom::Number(Fraction(n, d)) if d.is_one() => format!(".int ({n})"),
+        Atom::Number(Fraction(n, d)) => format!(".ratio (mkRat ({n}) {d})"),
+        Atom::Truth(b) => format!(".bit {b}"),
+        Atom::Label(s) => format!(".word w!{}", reference::literal(s)),
+    }
+}
+
+/// A row with every name, in dictionary order.
+pub(crate) fn row(q: &Question, row: &V) -> Result<String> {
+    fields(row, &q.names.keys().map(String::as_str).collect::<Vec<_>>())?;
+    let xs = q
+        .names
+        .keys()
+        .map(|n| Ok((n.clone(), Atom::read(&row[n])?)));
+    Ok(format!("({} : General.Env)", cells(&collect(xs)?)))
+}
+
+pub(super) fn cells(row: &[(String, Atom)]) -> String {
+    let cell = |(n, v): &(String, Atom)| format!("(w!{}, {})", reference::literal(n), atom(v));
+    format!("[{}]", row.iter().map(cell).collect::<Vec<_>>().join(", "))
+}
+
+pub(crate) fn stated(p: &V, text: &str) -> String {
+    format!(
+        "General.Posed {} {} reference",
+        reference::literal(&p.to_string()),
+        reference::literal(text)
+    )
+}
+
+/// The witness of the coverage and the proof that it is right.
+pub(crate) fn coverage(only: Judgment) -> &'static str {
+    if only == Judgment::Coverage {
+        "General.covered none (hints := []) (by decide +kernel)"
+    } else {
+        "General.covered _ (General.part checked _)"
+    }
+}
+
+/// Check the names of the proof rules, then ask Lean to settle the question.
+/// Lean tests every row that the rules mention.
+pub(crate) fn proofs(p: &V, b: &V, m: &mut Model, only: Judgment) -> Result<Proofs> {
+    use Judgment::*;
+    let q = m.general.as_ref().context("expected a general question")?;
+    let ask = string(&p["ask"])?;
+    let row = |x: &V| row(q, x);
+    let (mut hints, mut answer) = (vec![], None);
+    let mut empty = false;
+    let negative = has(b, "refutation");
+    let counter = b.get("counterexample");
+    if negative {
+        match (ask, op(&b["refutation"])?) {
+            ("one" | "unique" | "min" | "max", ("empty", [])) => empty = true,
+            ("unique", ("two", [x, y])) => hints = vec![row(x)?, row(y)?],
+            ("prove", ("counterexample", [x])) => hints = vec![row(x)?],
+            _ => bail!("invalid refutation"),
+        }
+    } else {
+        if only != Validity {
+            match (ask, op(&b["coherence"])?) {
+                ("count" | "all" | "classify", ("total", []))
+                | ("unique", ("unique", []))
+                | ("prove", ("universal", [])) => (),
+                ("one", ("exists", [x])) => hints = vec![row(x)?],
+                ("min" | "max", ("optimum", [x])) => answer = Some(row(x)?),
+                _ => bail!("invalid coherence rule"),
+            }
+        }
+        if only != Coherence {
+            ensure!(
+                counter.is_none() || ask == "all",
+                "only set comparisons take a counterexample"
+            );
+            let found = solution(p, q, b)?;
+            ensure!(
+                answer.is_none_or(|x| x == found),
+                "the optimum has to be the answer"
+            );
+            answer = Some(found);
+            if let Some(x) = counter {
+                hints = vec![row(x)?];
+            }
+            if let Ok(("two", [x, y])) = op(&b["validity"]) {
+                hints = vec![row(x)?, row(y)?];
+            }
+        }
+    }
+    let mut proofs = Proofs::default();
+    let given = if let Some(a) = answer {
+        m.defs += &format!("def answer : General.Answer question.request := {a}\n");
+        proofs.answer = "answer.means".into();
+        "(some answer)"
+    } else {
+        "none"
+    };
+    let hints = hints.join(", ");
+    let check = |w: &str| format!("General.check library samples question {w} {given} [{hints}]");
+    let (statement, proof) = match only {
+        // That there is no solution is a claim about the coverage, too.
+        _ if only == All || empty => {
+            let w = match b["coverage"].get("witness") {
+                Some(x) if only == All => {
+                    ensure!(!empty, "there is a solution, so \"empty\" is no reason");
+                    format!("(some {})", row(x)?)
+                }
+                _ => "none".into(),
+            };
+            let (coherent, valid) = match (negative, counter) {
+                (true, _) => ("false", "none"),
+                (_, Some(_)) => ("true", "some false"),
+                _ => ("true", "some true"),
+            };
+            (
+                format!("{} = some ⟨some true, some {coherent}, {valid}⟩", check(&w)),
+                "(General.part checked _)",
+            )
+        }
+        Coherence | Validity => {
+            let (part, value) = match (only, counter) {
+                (Coherence, _) => ("coherent", !negative),
+                _ => ("valid", counter.is_none()),
+            };
+            (
+                format!(
+                    "({}).bind General.Verdict.{part} = some {value}",
+                    check("none")
+                ),
+                "checked",
+            )
+        }
+        All | Fidelity | Coverage => unreachable!(),
+    };
+    m.defs += &format!("theorem checked : {statement} := by decide +kernel\n");
+    let rule = if negative { "refuted" } else { "coherent" };
+    proofs.coherence = format!("General.{rule} _ {proof}");
+    let rule = if counter.is_some() {
+        "incorrect"
+    } else {
+        "correct"
+    };
+    proofs.validity = format!("General.{rule} {proof}");
+    Ok(proofs)
+}
+
+fn solution(p: &V, q: &Question, b: &V) -> Result<String> {
+    let wrong = has(b, "counterexample");
+    let a = &b["answer"];
+    Ok(match (string(&p["ask"])?, op(&b["validity"])) {
+        ("one" | "unique", Ok(("member", []))) | ("min" | "max", Ok(("optimal", []))) => row(q, a)?,
+        ("count", Ok(("count", []))) => {
+            let n = a.as_u64().context("expected a finite count")?;
+            format!("(some {n} : Option Nat)")
+        }
+        ("prove", Ok(("universal", []))) if a == true => "()".into(),
+        ("classify", Ok(("empty", []))) if a == "empty" => "Ask.Shape.empty".into(),
+        ("classify", Ok(("unique", []))) if a == "singleton" => "Ask.Shape.singleton".into(),
+        ("classify", Ok(("two", [_, _]))) if a == "boundedMany" => "Ask.Shape.boundedMany".into(),
+        ("all", rule) => {
+            ensure!(
+                wrong
+                    || matches!(rule, Ok(("extensional", [])))
+                    || b["validity"] == j!(["blocks", limits::LIST]),
+                "expected an extensional proof"
+            );
+            let xs = array(a)?;
+            ensure!(xs.len() <= limits::STATES, "too many answers");
+            let xs = collect(search::arrange(q, xs)?.into_iter().map(|x| row(q, x)))?;
+            format!("([{}] : List General.Env)", xs.join(", "))
+        }
+        _ => bail!("invalid validity rule"),
+    })
+}

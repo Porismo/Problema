@@ -21,8 +21,7 @@ pub(crate) struct Family {
     /// and their status says that only Rust read the texts.
     pub stated: bool,
     /// Lean and Nanoda work of one check, counted in checks of an ordinary
-    /// family. `measure` caps the total of one Lean run.
-    #[cfg(feature = "measure")]
+    /// family. It limits how much one Lean run holds.
     pub cost: fn(&V) -> usize,
 }
 
@@ -80,7 +79,6 @@ macro_rules! family {
             values: $module::values,
             check_size: $check,
             stated: true,
-            #[cfg(feature = "measure")]
             cost: $cost,
         }
     };
@@ -200,7 +198,6 @@ pub(crate) const FAMILIES: &[Family] = &[
 /// Measured: a check over a ring with a root of a degree-d polynomial adjoined
 /// costs Lean and Nanoda about d(d - 1) ordinary checks, 12 at degree 4 and 56
 /// at degree 8. Roots added by `extend` cost little.
-#[cfg(feature = "measure")]
 fn adjoined(e: &V) -> usize {
     fn degree(ring: &V) -> usize {
         match ring[0].as_str() {
@@ -217,8 +214,12 @@ fn adjoined(e: &V) -> usize {
 }
 
 pub(crate) fn find(e: &V) -> Option<&'static Family> {
-    let name = e[0].as_str()?;
-    FAMILIES.iter().find(|f| f.tag == name)
+    named(e[0].as_str()?)
+}
+
+/// The family with a name.
+pub(crate) fn named(tag: &str) -> Option<&'static Family> {
+    FAMILIES.iter().find(|f| f.tag == tag)
 }
 
 /// The form of a question, if its family is registered.
@@ -234,7 +235,7 @@ pub(crate) fn opens(line: &str) -> bool {
         .any(|f| f.wording == line)
 }
 
-#[cfg(all(test, feature = "measure"))]
+#[cfg(test)]
 #[test]
 fn adjoined_roots_set_the_cost_of_a_check() {
     let cost = |e: V| (find(&e).unwrap().cost)(&e);

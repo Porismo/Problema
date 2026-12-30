@@ -329,6 +329,7 @@ pub(crate) fn model(p: &V) -> Result<Model> {
         vars: Map::new(),
         axes: vec![],
         volume: 1,
+        general: None,
     })
 }
 

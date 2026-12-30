@@ -183,6 +183,10 @@ pub fn compare(p: &V, runs: usize, baseline: bool) -> Result<V> {
     ensure!(matches!(runs, 1 | 3 | 5 | 7), "runs must be 1, 3, 5 or 7");
     external(p)?;
     model::Model::new(p, false)?;
+    ensure!(
+        has(p, "sets"),
+        "reformulate reads counting questions about \"sets\""
+    );
     let layout = logic::sets::Layout::new(p)?;
     let plans = reform::candidates(p)?;
     ensure!(!plans.is_empty(), "no specialized counting route");

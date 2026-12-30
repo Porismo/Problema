@@ -37,6 +37,8 @@ pub(crate) enum Kind {
     Ratio,
     Finite,
     System,
+    /// The language of `general`.
+    General,
 }
 use Kind::*;
 
@@ -49,6 +51,7 @@ pub(crate) struct Model {
     pub vars: Vars,
     pub axes: Vec<(String, Vec<V>)>,
     pub volume: usize,
+    pub general: Option<general::Question>,
 }
 
 pub(crate) fn projections(names: &[String]) -> Vars {
@@ -217,7 +220,50 @@ impl Model {
         Self::compile(p, symbolic, &mut None)
     }
 
+    /// A question with `domains` that the small language refuses can still be
+    /// one of the general language.
     pub(crate) fn compile(
+        p: &V,
+        symbolic: bool,
+        cached: &mut Option<std::sync::Arc<fractions::Prepared>>,
+    ) -> Result<Self> {
+        let wanted = general::wanted(p);
+        ensure!(
+            !(symbolic && wanted),
+            "a question in the general language has no proof for all parameters"
+        );
+        if wanted {
+            return general::model(p);
+        }
+        let typed = Self::typed(p, symbolic, cached);
+        if typed.is_ok() || symbolic {
+            return typed;
+        }
+        if has(p, "domains") {
+            return general::model(p);
+        }
+        general::advised(p, typed)
+    }
+
+    /// The part of a batch that this question fills. A general question knows
+    /// it after its search.
+    pub fn size(&self) -> usize {
+        self.general
+            .as_ref()
+            .map_or(self.volume, general::Question::size)
+    }
+
+    /// Some commands read questions of the small language only.
+    #[cfg(feature = "manifest")]
+    pub(crate) fn plain(self) -> Result<Self> {
+        ensure!(
+            self.general.is_none(),
+            "this command has no translation for questions in the general language"
+        );
+        Ok(self)
+    }
+
+    fn typed(
         p: &V,
         symbolic: bool,
         cached: &mut Option<std::sync::Arc<fractions::Prepared>>,
@@ -241,7 +287,7 @@ impl Model {
         };
         let mut keys = vec!["ask", "where"];
         match kind {
-            Logic | Rational | Ratio => unreachable!(),
+            Logic | Rational | Ratio | General => unreachable!(),
             System => keys.push("integers"),
             Finite => keys.push("domains"),
             Scalar => (),
@@ -270,6 +316,7 @@ impl Model {
             stmt: String::new(),
             axes: vec![],
             volume: 1,
+            general: None,
         };
         if kind == Scalar {
             let pred = predicate(&p["where"])?;
@@ -452,6 +499,9 @@ impl Model {
             .join(" × ")
     }
     pub fn witness(&self, row: &V) -> Result<String> {
+        if let Some(q) = &self.general {
+            return general::row(q, row);
+        }
         if self.kind == Logic {
             if let Some(l) = &self.sets {
                 return logic::witness(self, &l.encode(row)?);

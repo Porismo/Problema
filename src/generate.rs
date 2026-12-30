@@ -3,6 +3,7 @@ use super::*;
 use linear::{Interval, Line, optional};
 use model::{Kind, Model};
 mod finite;
+pub(crate) use finite::issue;
 
 pub(crate) fn evaluate(e: &V, row: &V) -> Result<V> {
     if !e.is_array() {
@@ -162,11 +163,16 @@ fn observe(x: Option<V>) -> V {
     }
 }
 pub(crate) fn support(p: &V, m: &Model) -> Result<V> {
+    general::advised(p, solution(p, m))
+}
+
+fn solution(p: &V, m: &Model) -> Result<V> {
     if let Some(plan) = arithmetic::plan(p, m)? {
         return Ok(observe(plan.witness));
     }
     let e = &p["where"];
     Ok(observe(match m.kind {
+        Kind::General => general::support(p, m.general.as_ref().unwrap())?,
         Kind::Logic => logic::support(p)?,
         Kind::System => Line::eliminate(p)?.support()?,
         Kind::Finite => finite::support(e, m)?,
@@ -263,12 +269,18 @@ pub(crate) fn propose(p: &V) -> Result<V> {
     candidate(p, &Model::new(p, false)?)
 }
 
+/// An answer or a refutation that is still to be checked.
 pub(crate) fn candidate(p: &V, m: &Model) -> Result<V> {
+    general::advised(p, search(p, m))
+}
+
+fn search(p: &V, m: &Model) -> Result<V> {
     let q = string(&p["ask"])?;
     if let Some(plan) = arithmetic::plan(p, m)? {
         return Ok(Proposal::new(p, plan.witness).total(plan.answer, plan.rule));
     }
     match m.kind {
+        Kind::General => return general::propose(p, m.general.as_ref().unwrap()),
         Kind::Logic => return logic::propose(p),
         Kind::System => {
             let line = Line::eliminate(p)?;

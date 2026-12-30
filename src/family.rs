@@ -139,7 +139,10 @@ pub(crate) fn grid<T>(f: &V, mut visit: impl FnMut(V, Model) -> Result<T>) -> Re
 /// Produce one independent mathematical declaration per concrete question, in grid order.
 #[cfg(feature = "manifest")]
 pub fn manifests(f: &V) -> Result<Vec<V>> {
-    collect(expand(f)?.iter().map(manifest::declaration))
+    grid(f, |p, m| {
+        m.plain()?;
+        manifest::declaration(&p)
+    })
 }
 
 /// Stream ordinary grids for one question of a one-parameter family.
@@ -186,6 +189,7 @@ fn evaluator(p: &V, mut m: Model) -> Result<String> {
         _ => "",
     };
     let (hit, answer) = match m.kind {
+        Kind::General => bail!("a general question has no proof for all parameters"),
         Kind::Logic => {
             let answer = match q {
                 "min" | "max" => "solutions.optimum cost".into(),
@@ -560,13 +564,13 @@ pub fn certify(f: &V, expected: Option<&V>, require_coverage: bool) -> Result<Ve
     };
     grid(f, |p, m| {
         external(&p)?;
-        let size = m.volume;
+        let candidate = generate::candidate(&p, &m)?;
+        let size = m.size();
         if limits::flush(batch.len(), work, size) {
             finish(&mut batch)?;
             batch.clear();
             work = 0;
         }
-        let candidate = generate::candidate(&p, &m)?;
         batch.push(verify::prepare_model(
             &p,
             m,

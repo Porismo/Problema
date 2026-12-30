@@ -86,8 +86,8 @@ fn failure(stage: &str, error: &anyhow::Error) -> V {
 fn prepare(i: usize, problem: &V) -> Result<(verify::Case, usize)> {
     external(problem)?;
     let model = Model::new(problem, false)?;
-    let volume = model.volume;
     let candidate = generate::candidate(problem, &model)?;
+    let volume = model.size();
     let case = verify::prepare_model(problem, model, candidate, Judgment::All, i)?;
     Ok((case, volume))
 }

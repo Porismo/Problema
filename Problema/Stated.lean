@@ -123,9 +123,6 @@ def Request.expr : Request → Lean.Expr
 def Statement.expr (q : Statement) : Lean.Expr :=
   mkApp3 (mkConst ``Statement.mk) q.scope.expr q.rule.expr q.request.expr
 
-/-- Every letter of a text is ASCII. -/
-def Quote.plain (s : String) : Bool := s.all fun c => decide (c.toNat < 128)
-
 /-- The kernel finds that a test succeeds. -/
 def Quote.succeeds (test : Lean.Expr) : MetaM Bool := do
   match Kernel.isDefEq (← getEnv) (← getLCtx) test (toExpr true) with

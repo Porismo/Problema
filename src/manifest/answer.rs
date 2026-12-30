@@ -9,7 +9,7 @@ use linear::Interval;
 /// unknown result is an error, never a refutation.
 pub fn manifest_answer(p: &V, a: &V) -> Result<V> {
     external(p)?;
-    let model = Model::new(p, false)?;
+    let model = Model::new(p, false)?.plain()?;
     let ask = string(&p["ask"])?;
     let kind = string(&a["kind"])?;
     if matches!(model.kind, model::Kind::Ratio | model::Kind::Rational) || integer::square_image(p)?
