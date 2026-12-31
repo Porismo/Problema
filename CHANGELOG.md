@@ -6,6 +6,15 @@ What changed, newest first. Dates are those of the merge.
 
 ## Unreleased
 
+### 2026-12-31
+
+- The [questions that nobody here wrote](standard/outside/README.md) are now a blind
+  test: 1,420 new questions, drawn after the program and the translator were finished.
+  Problema can state 1,348 of them and certifies 1,305. The earlier questions, whose
+  gaps had guided the work, gave 1,355 and 1,298, so the difference is within chance. No
+  answer differs from the published one. The same holds for another 7,100 questions, for
+  which only the search ran, without Lean and Nanoda.
+
 ### 2026-12-30
 
 - Finite sets and relations are values in
