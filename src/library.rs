@@ -2,7 +2,8 @@
 //! what a certificate means, so the program holds the sources. It only uses
 //! modules compiled from them, and compiles them itself where there are none.
 use super::*;
-use std::hash::{DefaultHasher, Hash, Hasher};
+use sha2::{Digest, Sha256};
+#[cfg(unix)]
 use std::os::unix::fs::{MetadataExt, symlink};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -173,8 +174,8 @@ fn fits(lean: &Path, root: &Path) -> Result<String> {
 /// Compare the sources in a folder with those of this program. The result is
 /// another one after any change to a module.
 fn state(root: &Path) -> Result<String> {
-    let mut state = DefaultHasher::new();
-    HASH.hash(&mut state);
+    let mut state = Sha256::new();
+    state.update(HASH.as_bytes());
     for (file, source) in SOURCES {
         let found = fs::read(root.join(file)).with_context(|| format!("cannot read {file}"))?;
         ensure!(
@@ -182,12 +183,27 @@ fn state(root: &Path) -> Result<String> {
             "{file} differs from the one this program was built with"
         );
         let module = root.join(MODULES).join(file).with_extension("olean");
-        let data = module.metadata().ok();
-        // A program can set the time of the last change, but not `ctime`.
-        data.map(|x| (x.len(), x.modified().ok(), x.ctime(), x.ctime_nsec()))
-            .hash(&mut state);
+        if let Ok(x) = module.metadata() {
+            state.update([1u8]);
+            state.update(x.len().to_le_bytes());
+            if let Ok(m) = x.modified().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).map_err(io::Error::other)) {
+                state.update(m.as_secs().to_le_bytes());
+                state.update(m.subsec_nanos().to_le_bytes());
+            }
+            // A program can set the time of the last change, but not `ctime` or `ino`.
+            #[cfg(unix)]
+            {
+                state.update(x.dev().to_le_bytes());
+                state.update(x.ino().to_le_bytes());
+                state.update(x.ctime().to_le_bytes());
+                state.update(x.ctime_nsec().to_le_bytes());
+            }
+        } else {
+            state.update([0u8]);
+        }
     }
-    Ok(state.finish().to_string())
+    let digest = state.finalize();
+    Ok(digest.iter().map(|b| format!("{b:02x}")).collect())
 }
 
 /// Check that the modules in a folder were compiled from the sources of this
@@ -234,7 +250,10 @@ fn linked(root: &Path) -> Result<tempfile::TempDir> {
             let part = Path::new(folder).join(file).with_extension(kind);
             let link = temp.path().join(&part);
             fs::create_dir_all(link.parent().unwrap())?;
-            symlink(root.join(part), link)?;
+            #[cfg(unix)]
+            symlink(root.join(&part), link)?;
+            #[cfg(not(unix))]
+            fs::copy(root.join(&part), link)?;
         }
     }
     Ok(temp)

@@ -307,9 +307,9 @@ impl Given {
     }
 
     /// The Lean text of the certificates that were used or submitted and of the
-    /// answers that they prove. Also the names of these answers, and the
-    /// certificates. Lean checks each of them, even if nothing needs it.
-    pub(super) fn code(&self) -> Result<(String, Vec<String>, V)> {
+    /// answers that they prove. Also the names of these answers, the nested
+    /// theorem targets to replay in Nanoda, and the certificates.
+    pub(super) fn code(&self) -> Result<(String, Vec<String>, Vec<String>, V)> {
         let certificates = self.certificates.borrow();
         let uses = self.uses.borrow();
         let needed: Vec<_> = (0..certificates.len())
@@ -325,11 +325,13 @@ impl Given {
                 .as_ref()
                 .map_err(|e| anyhow::anyhow!(e.clone()))
         };
-        let (mut code, mut facts, mut bundles) = (String::new(), vec![], vec![]);
+        let (mut code, mut facts, mut targets, mut bundles) = (String::new(), vec![], vec![], vec![]);
         for (k, i) in needed.iter().enumerate() {
             let bundle = bundle(*i)?.clone();
             let case = verify::prepare(&bundle["problem"].clone(), bundle, Judgment::All, k)?;
             code += &case.code;
+            targets.extend(case.targets);
+            targets.extend(case.extra_targets);
             bundles.push(case.bundle);
         }
         for (j, u) in uses.iter().enumerate() {
@@ -362,6 +364,6 @@ impl Given {
             );
             facts.push(format!("given{j}"));
         }
-        Ok((code, facts, V::Array(bundles)))
+        Ok((code, facts, targets, V::Array(bundles)))
     }
 }

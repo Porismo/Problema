@@ -804,22 +804,14 @@ impl Reader {
         if fractions::known(tag) {
             let call = self.call(e)?;
             if call.names.is_empty() {
-                self.fixed = self.fixed.saturating_add(search::weight(e));
                 let xs = search::results(e)?;
-                let [x] = xs.as_slice() else {
-                    bail!(
-                        "{tag} has {} results. Let a name range over {{\"from\": [\"{tag}\", …]}}",
-                        xs.len()
-                    )
-                };
-                return Ok((Some(Type::Number), Expr::Atom(x.clone())));
+                if let [x] = xs.as_slice() {
+                    self.fixed = self.fixed.saturating_add(search::weight(e));
+                    return Ok((Some(Type::Number), Expr::Atom(x.clone())));
+                }
             }
             return Ok((Some(Type::Number), Expr::Result(call)));
         }
-        ensure!(
-            !matches!((tag, args), ("div" | "mod", [_, d]) if *d == j!(0)),
-            "a division by zero has no value"
-        );
         let (kind, xs) = match (tag, args) {
             ("add" | "mul", [_, _, ..])
             | ("sub" | "div" | "mod" | "pow" | "min" | "max", [_, _])
@@ -1094,9 +1086,6 @@ impl Reader {
 
     fn values(&mut self, d: &V, depth: usize) -> Result<(Option<Type>, Values)> {
         if let Some(xs) = d.as_array() {
-            for (i, x) in xs.iter().enumerate() {
-                ensure!(!xs[..i].contains(x), "duplicate domain value");
-            }
             let (kind, xs) = self.all(xs, depth + 1)?;
             return Ok((kind, Values::List(xs)));
         }

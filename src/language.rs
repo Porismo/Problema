@@ -503,9 +503,15 @@ pub(crate) fn decode_checked(text: &str, template: bool, validated: Option<&V>) 
 pub fn read_text(path: &Path) -> Result<String> {
     use std::io::Read;
     let mut text = String::new();
-    std::fs::File::open(path)?
-        .take(4 * limits::BYTES as u64 + 2)
-        .read_to_string(&mut text)?;
+    if path == Path::new("-") {
+        std::io::stdin()
+            .take(4 * limits::BYTES as u64 + 2)
+            .read_to_string(&mut text)?;
+    } else {
+        std::fs::File::open(path)?
+            .take(4 * limits::BYTES as u64 + 2)
+            .read_to_string(&mut text)?;
+    }
     if text.ends_with('\n') {
         text.pop();
     }

@@ -77,11 +77,15 @@ pub(super) fn finite(p: &V, b: &V, m: &Model, only: Judgment) -> Result<Proofs> 
             rows.insert((ranks, witness));
         }
         let entries: Vec<_> = rows.into_iter().map(|(_, x)| x).collect();
-        let ys = if blocks {
-            ensure!(
-                entries.len() == xs.len(),
+        ensure!(
+            entries.len() == xs.len(),
+            if blocks {
                 "duplicate row in blocked listing"
-            );
+            } else {
+                "duplicate row in listing"
+            }
+        );
+        let ys = if blocks {
             let parts = entries
                 .chunks(limits::LIST)
                 .map(|cs| format!("[{}]", cs.join(", ")))

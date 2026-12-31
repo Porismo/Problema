@@ -138,7 +138,12 @@ fn answer(q: &str, a: &V) -> Result<String> {
                 format!("(fun _x : Int => {lo} ∧ {hi})")
             }
             ("set", xs) if xs.len() <= 32 => {
-                let mut terms = collect(xs.iter().map(|x| Ok(format!("_x = {}", number(x)?))))?;
+                let mut seen = Set::new();
+                let mut terms = Vec::with_capacity(xs.len() + 1);
+                for x in xs {
+                    ensure!(seen.insert(int(x)?), "duplicate value in set answer");
+                    terms.push(format!("_x = {}", number(x)?));
+                }
                 terms.push("False".into());
                 format!("(fun _x : Int => {})", terms.join(" ∨ "))
             }

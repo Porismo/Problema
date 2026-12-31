@@ -18,12 +18,13 @@ num-bigint = "0.4"
 num-integer = "0.1"
 num-traits = "0.2"
 serde_json = { version = "1", features = ["arbitrary_precision", "preserve_order"] }
+sha2 = "0.10"
 unicode-ident = "1"
 tempfile = "3"
 wait-timeout = "0.2"
 clap = { version = "4", features = ["derive"] }
 
-[dev-dependencies]
+[build-dependencies]
 sha2 = "0.10"
 
 [lints.rust]

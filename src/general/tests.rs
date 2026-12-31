@@ -2057,7 +2057,6 @@ fn refused_questions() -> Result<()> {
             ask(j!({"x":[["neg",["var","y"]]],"y":[["neg",x()]]}), j!(true)),
             "in a circle",
         ),
-        (ask(j!({"x":[["neg",1],["neg",1]]}), j!(true)), "duplicate"),
         (
             ask(j!({"x":{"from":["bogus",1]}}), j!(true)),
             "there is no family",
@@ -2191,7 +2190,7 @@ fn answers_of_other_questions() -> Result<()> {
         let question = Question::new(&p)?;
         let b = propose(&p, &question)?;
         search::explore(&p, &question, &b)?;
-        let (code, facts, _) = question.given.code()?;
+        let (code, facts, _, _) = question.given.code()?;
         assert_eq!(facts, ["given0"]);
         source += &format!(
             "namespace Case{i}\n{code}theorem right : given0.value = {value} := rfl\nend Case{i}\n"

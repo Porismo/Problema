@@ -24,6 +24,7 @@ lake build
 lake env leanchecker -v Problema
 lake env lean -DwarningAsError=true examples/Compositions.lean
 lake env lean -DwarningAsError=true tests/Composition.lean
+lake env lean -DwarningAsError=true tests/General.lean
 cargo test --locked --features measure -- --test-threads=4
 cargo run --locked --features measure -- measure --check
 ```

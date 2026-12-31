@@ -55,7 +55,7 @@ pub(crate) fn stated(p: &V, text: &str) -> String {
 /// Write the question into the model. The library lists only the families that
 /// it uses, the answers that it needs and the names that are turned. The samples
 /// show that families and answers can be read.
-pub(crate) fn define(p: &V, b: &mut V, m: &mut Model, only: Judgment) -> Result<()> {
+pub(crate) fn define(p: &V, b: &mut V, m: &mut Model, only: Judgment) -> Result<Vec<String>> {
     let q = m.general.as_ref().context("expected a general question")?;
     let answers = q.open.iter().any(|(e, _)| given::asked(e).is_some());
     ensure!(
@@ -82,7 +82,7 @@ pub(crate) fn define(p: &V, b: &mut V, m: &mut Model, only: Judgment) -> Result<
     if answers && only != Judgment::Fidelity {
         search::explore(p, q, b)?;
     }
-    let (code, facts, given) = q.given.code()?;
+    let (code, facts, extra_targets, given) = q.given.code()?;
     if answers && only != Judgment::Fidelity {
         b["given"] = given;
     }
@@ -115,7 +115,7 @@ pub(crate) fn define(p: &V, b: &mut V, m: &mut Model, only: Judgment) -> Result<
         turned.join(", "),
         samples.join(", ")
     );
-    Ok(())
+    Ok(extra_targets)
 }
 
 /// The witness of the coverage and the proof that it is right.

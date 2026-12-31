@@ -30,11 +30,15 @@ impl std::str::FromStr for Judgment {
     }
 }
 /// Verification options. An emission path must be new. Strict coverage requires
-/// a witness and is available with `All` or `Coverage`.
+/// a witness and is available with `All` or `Coverage`. By default, `provenance.lean`
+/// is advisory so archived certificates remain verifiable across Lean upgrades while
+/// `provenance.axioms` is always checked strictly; set `strict_provenance` to require
+/// an exact Lean version/githash match.
 #[derive(Default, Clone, Copy)]
 pub struct Check<'a> {
     pub only: Judgment,
     pub require_coverage: bool,
+    pub strict_provenance: bool,
     pub emit: Option<&'a Path>,
 }
 /// A completed verification. A success may certify a refutation. Only the
@@ -138,6 +142,7 @@ fn joint(read: &[(&str, String)], goal: &str, proof: &str) -> (String, String) {
 pub(crate) struct Case {
     pub code: String,
     pub targets: Vec<String>,
+    pub extra_targets: Vec<String>,
     pub status: String,
     pub bundle: V,
 }
@@ -201,9 +206,15 @@ pub(crate) fn prepare_model(
     if has(&b, "fidelity") {
         string(&b["fidelity"])?;
     }
-    if m.kind == Kind::General {
-        general::define(p, &mut b, &mut m, only)?;
-    }
+    let extra_targets = if m.kind == Kind::General {
+        let prefix = format!("Case{i}");
+        general::define(p, &mut b, &mut m, only)?
+            .into_iter()
+            .map(|t| format!("{prefix}.{t}"))
+            .collect()
+    } else {
+        vec![]
+    };
     if matches!(only, All | Coverage) && !has(&b, "coverage") {
         b["coverage"] = generate::support(p, &m)?;
     }
@@ -385,6 +396,7 @@ pub(crate) fn prepare_model(
     Ok(Case {
         code,
         targets,
+        extra_targets,
         status,
         bundle: b,
     })
@@ -415,8 +427,13 @@ pub(crate) fn release(cases: &mut [Case], options: Check<'_>) -> Result<Vec<Outc
     let mut names = vec![];
     for case in cases.iter() {
         fits(&case.bundle)?;
+        if let Some(claimed) = case.bundle.get("provenance") {
+            fields(claimed, &["lean", "axioms"])?;
+            ensure!(claimed["axioms"].is_object(), "invalid provenance");
+        }
         source += &case.code;
         names.extend_from_slice(&case.targets);
+        names.extend_from_slice(&case.extra_targets);
     }
     let report = replay::check(&source, &names)?;
     for case in cases.iter_mut() {
@@ -427,18 +444,23 @@ pub(crate) fn release(cases: &mut [Case], options: Check<'_>) -> Result<Vec<Outc
         }
         let actual = j!({"lean":report["lean"],"axioms":deps});
         if let Some(claimed) = b.get("provenance") {
-            fields(claimed, &["lean", "axioms"])?;
-            let mut claimed = claimed.clone();
+            let mut claimed_axioms = claimed["axioms"].clone();
             if options.only != All {
-                claimed["axioms"]
+                claimed_axioms
                     .as_object_mut()
                     .context("invalid provenance")?
                     .retain(|k, _| has(&deps, k));
             }
             ensure!(
-                claimed == actual,
+                claimed_axioms == actual["axioms"],
                 "provenance does not match the checked proof"
             );
+            if options.strict_provenance {
+                ensure!(
+                    claimed["lean"] == actual["lean"],
+                    "provenance Lean version does not match the checked proof"
+                );
+            }
         }
         ensure!(
             !options.require_coverage || b["coverage"]["status"] == "inhabited",
@@ -468,7 +490,7 @@ pub fn verify(p: &V, bundle: &V, options: Check<'_>) -> Result<Outcome> {
 /// Set `require_coverage` to reject even certified empty solution spaces.
 pub fn generate(p: &V, require_coverage: bool) -> Result<Outcome> {
     external(p)?;
-    let m = Model::new(p, false)?;
+    let m = general::advised(p, Model::new(p, false))?;
     let proposal = generate::candidate(p, &m)?;
     let case = prepare_model(p, m, proposal, All, 0)?;
     Ok(release(

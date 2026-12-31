@@ -252,7 +252,7 @@ impl Model {
         if has(p, "domains") {
             return general::model(p);
         }
-        general::advised(p, typed)
+        typed
     }
 
     /// The part of a batch that this question fills. A general question knows

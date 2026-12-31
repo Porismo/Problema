@@ -73,6 +73,9 @@ enum Action {
         intent: Option<PathBuf>,
         #[arg(long)]
         require_coverage: bool,
+        /// Require provenance.lean version and githash to match the running Lean exactly.
+        #[arg(long)]
+        strict_provenance: bool,
         #[arg(long)]
         emit: Option<PathBuf>,
     },
@@ -220,6 +223,7 @@ fn run(cmd: Action) -> Result<bool> {
             only,
             intent,
             require_coverage,
+            strict_provenance,
             emit,
         } => {
             let p = read(problem)?;
@@ -249,6 +253,7 @@ fn run(cmd: Action) -> Result<bool> {
                 Check {
                     only,
                     require_coverage,
+                    strict_provenance,
                     emit: emit.as_deref(),
                 },
             )?;

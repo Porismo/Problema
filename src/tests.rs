@@ -416,7 +416,7 @@ fn attempt(case: &V) -> Result<()> {
                 Check {
                     only: string(&a[1])?.parse()?,
                     require_coverage: a[2] == true,
-                    emit: None,
+                    ..Check::default()
                 },
             )?;
         }
@@ -3585,5 +3585,98 @@ fn rust_names_the_topics_of_the_lean_dictionary() -> Result<()> {
         .filter_map(|p| reference::topic(&p))
         .collect();
     assert_eq!(lean, rust);
+    Ok(())
+}
+
+#[test]
+fn audit_p0_p1_regressions() -> Result<()> {
+    // 1. Guarded literal div/mod by 0 and parameterized templates with d = 0.
+    let guarded_div = j!({
+        "domains": {"x": [1]},
+        "where": ["if", false, ["eq", ["div", 1, 0], 0], true],
+        "ask": "all"
+    });
+    assert_eq!(generate(&guarded_div, true)?.certificate["answer"], j!([{"x": 1}]));
+
+    let template = j!({
+        "parameters": {"d": [0, 1]},
+        "domains": {"x": [1]},
+        "where": ["if", ["eq", "$d", 0], true, ["eq", ["div", ["var", "x"], "$d"], 1]],
+        "questions": [{"ask": "all"}]
+    });
+    let expanded = family::expand(&template)?;
+    assert_eq!(expanded.len(), 2);
+    for q in &expanded {
+        assert_eq!(generate(q, true)?.certificate["answer"], j!([{"x": 1}]));
+    }
+
+    // 2. Closed family call with multiple results inside a short-circuited branch.
+    let multi_family = j!({
+        "domains": {"x": [1]},
+        "where": ["or", true, ["eq", ["polyroots", ["rational", ["values", -1, 0, 1]]], 1]],
+        "ask": "all"
+    });
+    assert_eq!(generate(&multi_family, true)?.certificate["answer"], j!([{"x": 1}]));
+
+    // 3. Duplicate literal domain values deduplicate like computed domains.
+    let dup_domain = j!({
+        "domains": {"x": [1, 1]},
+        "where": ["eq", ["var", "x"], 1],
+        "ask": "all"
+    });
+    assert_eq!(generate(&dup_domain, true)?.certificate["answer"], j!([{"x": 1}]));
+
+    // 4. 0^(-10000) returns none in O(1) instead of failing exponent size limit.
+    let zero_neg_pow = j!({
+        "domains": {"x": [0]},
+        "where": ["or", ["eq", ["pow", ["var", "x"], -10000], 1], true],
+        "ask": "all"
+    });
+    assert_eq!(generate(&zero_neg_pow, true)?.certificate["answer"], j!([{"x": 0}]));
+
+    // 5. Duplicate answers are rejected consistently across scalar and finite verify.
+    let sq = j!({"where": ["square", 9], "ask": "all"});
+    let mut sq_bundle = generate(&sq, true)?.certificate;
+    sq_bundle["answer"] = j!(["set", -3, 3, 3]);
+    assert!(verify(&sq, &sq_bundle, Check::default()).is_err());
+
+    let fin = j!({"domains": {"x": [1, 2]}, "where": ["le", ["var", "x"], 2], "ask": "all"});
+    let mut fin_bundle = generate(&fin, true)?.certificate;
+    fin_bundle["answer"] = j!([{"x": 1}, {"x": 1}, {"x": 2}]);
+    assert!(verify(&fin, &fin_bundle, Check::default()).is_err());
+
+    // 6. Provenance longevity across Lean version upgrades vs strict_provenance.
+    let mut aged = generate(&sq, true)?.certificate;
+    aged["provenance"]["lean"]["version"] = j!("4.36.0");
+    aged["provenance"]["lean"]["githash"] = j!("0000000000000000000000000000000000000000");
+    let rechecked = verify(&sq, &aged, Check::default())?;
+    assert_eq!(rechecked.certificate["provenance"]["lean"]["version"], j!("4.37.1"));
+    assert!(
+        verify(
+            &sq,
+            &aged,
+            Check {
+                strict_provenance: true,
+                ..Check::default()
+            }
+        )
+        .is_err()
+    );
+
+    // 7. Non-solving commands (`language::render`) never run `general::advised` search.
+    let narrow = j!({
+        "where": ["and", ["le", 1, 10], ["le", -1, 0], ["eq", ["mod", ["var", "x"], 2], 0]],
+        "ask": "all"
+    });
+    let lang_err = format!("{:#}", language::render(&narrow).unwrap_err());
+    assert!(!lang_err.contains("this form is too narrow"), "{lang_err}");
+    let gen_err = format!("{:#}", generate(&narrow, false).unwrap_err());
+    assert!(gen_err.contains("this form is too narrow"), "{gen_err}");
+
+    // 8. wire::external rejects non-canonical serde_json arbitrary_precision numbers.
+    for raw in ["1.5", "1e2", "-0"] {
+        let v: V = serde_json::from_str(raw)?;
+        assert!(external(&v).is_err(), "{raw}");
+    }
     Ok(())
 }

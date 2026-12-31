@@ -6,12 +6,19 @@ use std::io::{Read, Write};
 const MAX: i128 = 10i128.pow(30);
 const PARAM: &str = "\0parameter";
 
-/// Read one JSON file within the 64 KiB wire limit.
+/// Read one JSON file (or stdin when `path` is `-`) within the 64 KiB wire limit.
 pub fn read(path: impl AsRef<Path>) -> Result<V> {
+    let path = path.as_ref();
     let mut data = String::new();
-    File::open(path)?
-        .take((BYTES + 1) as u64)
-        .read_to_string(&mut data)?;
+    if path == Path::new("-") {
+        std::io::stdin()
+            .take((BYTES + 1) as u64)
+            .read_to_string(&mut data)?;
+    } else {
+        File::open(path)?
+            .take((BYTES + 1) as u64)
+            .read_to_string(&mut data)?;
+    }
     parse_json(&data)
 }
 
@@ -83,9 +90,14 @@ pub(crate) fn external(v: &V) -> Result<()> {
                 }
             }
             V::Number(n) => {
-                ensure!(!n.as_str().contains(['.', 'e', 'E']), "expected integer");
+                let s = n.as_str();
                 // Lean reads the JSON text back, and it writes zero as 0.
-                ensure!(n.as_str() != "-0", "write 0 instead of -0");
+                ensure!(s != "-0", "write 0 instead of -0");
+                let digits = s.strip_prefix('-').unwrap_or(s);
+                let canonical = !digits.is_empty()
+                    && digits.bytes().all(|b| b.is_ascii_digit())
+                    && (digits.len() == 1 || !digits.starts_with('0'));
+                ensure!(canonical, "expected integer");
             }
             _ => (),
         }

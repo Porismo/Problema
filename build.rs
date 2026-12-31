@@ -1,5 +1,5 @@
 //! Put the sources of the Lean library into the program, for src/library.rs.
-use std::hash::{DefaultHasher, Hash, Hasher};
+use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::{env, fs};
 
@@ -41,17 +41,22 @@ fn main() {
         }
     }
     files.sort();
-    // The hash only names a folder. The program compares the files themselves.
-    let mut hash = DefaultHasher::new();
+    // Deterministic SHA-256 hash names the cache folder across Rust versions.
+    let mut hash = Sha256::new();
     let mut list = String::new();
     for file in &files {
         let name = file.strip_prefix(&root).unwrap().to_str().unwrap();
-        (name, fs::read(file).unwrap()).hash(&mut hash);
+        let bytes = fs::read(file).unwrap();
+        hash.update((name.len() as u64).to_le_bytes());
+        hash.update(name.as_bytes());
+        hash.update((bytes.len() as u64).to_le_bytes());
+        hash.update(&bytes);
         list += &format!("({name:?}, include_bytes!({file:?})),\n");
     }
+    let digest = hash.finalize();
+    let hex: String = digest.iter().take(16).map(|b| format!("{b:02x}")).collect();
     let code = format!(
-        "const HASH: &str = \"{:016x}\";\nstatic SOURCES: &[(&str, &[u8])] = &[\n{list}];\n",
-        hash.finish()
+        "const HASH: &str = \"{hex}\";\nstatic SOURCES: &[(&str, &[u8])] = &[\n{list}];\n"
     );
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     fs::write(out.join("sources.rs"), code).unwrap();

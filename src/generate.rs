@@ -266,7 +266,8 @@ pub(crate) fn sparse(e: &V) -> bool {
 
 #[cfg(test)]
 pub(crate) fn propose(p: &V) -> Result<V> {
-    candidate(p, &Model::new(p, false)?)
+    let m = general::advised(p, Model::new(p, false))?;
+    candidate(p, &m)
 }
 
 /// An answer or a refutation that is still to be checked.
