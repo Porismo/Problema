@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [proofs, builds]
+        suite: [proofs, coverage, builds]
     runs-on: ubuntu-24.04
     # Each proof process retains its own 90-second limit in src/replay.rs.
     timeout-minutes: 30
@@ -33,7 +33,7 @@ jobs:
           tar --zstd -xf "$RUNNER_TEMP/lean.tar.zst" --strip-components=1 -C "$RUNNER_TEMP/lean"
           echo "$RUNNER_TEMP/lean/bin" >> "$GITHUB_PATH"
       - name: Build the library
-        if: matrix.suite == 'proofs'
+        if: matrix.suite != 'builds'
         run: lake build
       - name: Install the program, delete its sources and verify a certificate
         if: matrix.suite == 'builds'
@@ -66,6 +66,44 @@ jobs:
       - name: Recheck proofs and run full falsification suite
         if: matrix.suite == 'proofs'
         run: cargo test --locked --all-features -- --test-threads=4
+      - name: Replay mathematical coverage and check the published register
+        if: matrix.suite == 'coverage'
+        run: |
+          git clone --depth 1 https://github.com/Porismo/Problema-research.git "$RUNNER_TEMP/problema-research"
+          PROBLEMA_ROOT="$GITHUB_WORKSPACE" cargo test \
+            --manifest-path "$RUNNER_TEMP/problema-research/benchmarks/Cargo.toml" \
+            --config "patch.\"https://github.com/Porismo/Problema\".problema.path=\"$GITHUB_WORKSPACE\"" \
+            -- --test-threads=4
+          PROBLEMA_ROOT="$GITHUB_WORKSPACE" cargo run --release \
+            --manifest-path "$RUNNER_TEMP/problema-research/benchmarks/Cargo.toml" \
+            --config "patch.\"https://github.com/Porismo/Problema\".problema.path=\"$GITHUB_WORKSPACE\"" \
+            --bin problema-benchmarks -- measure --check --summary "$GITHUB_STEP_SUMMARY"
+  nietslov:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Install pinned Lean and external checker
+        run: |
+          version=$(sed "s/^.*:v//" lean-toolchain)
+          curl -fsSL --retry 4 -o "$RUNNER_TEMP/lean.tar.zst" "https://github.com/leanprover/lean4/releases/download/v$version/lean-$version-linux.tar.zst"
+          echo "dd354d8f12414de3ca9c53290c70c38f4272bd6d6c9b659da24fd3438873bea1  $RUNNER_TEMP/lean.tar.zst" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/lean"
+          tar --zstd -xf "$RUNNER_TEMP/lean.tar.zst" --strip-components=1 -C "$RUNNER_TEMP/lean"
+          echo "$RUNNER_TEMP/lean/bin" >> "$GITHUB_PATH"
+      - name: Check Nietslov manifest bridge against this Problema revision
+        run: |
+          git clone --depth 1 https://github.com/Porismo/Nietslov.git "$RUNNER_TEMP/nietslov"
+          cargo clippy \
+            --manifest-path "$RUNNER_TEMP/nietslov/crates/problema-manifest/Cargo.toml" \
+            --config "patch.\"https://github.com/Porismo/Problema\".problema.path=\"$GITHUB_WORKSPACE\"" \
+            --all-targets -- -D warnings
+          cargo test \
+            --manifest-path "$RUNNER_TEMP/nietslov/crates/problema-manifest/Cargo.toml" \
+            --config "patch.\"https://github.com/Porismo/Problema\".problema.path=\"$GITHUB_WORKSPACE\"" \
+            --test manifest
   kani:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
