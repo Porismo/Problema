@@ -96,15 +96,25 @@ def Prime (p : Nat) : Prop := 1 < p ∧ ∀ d, d ∣ p → d = 1 ∨ d = p
 
 namespace Prime
 
-/-- Trial division by d, d+1, … while the square of the divisor is at most p. -/
+/-- 6k ± 1 wheel trial division starting at d = 5 (3× fewer iterations than stepping by 1). -/
 def scan (p : Nat) : Nat → Nat → Bool
   | 0, _ => false
-  | k+1, d => bif Nat.blt p (d*d) then true else bif Nat.beq (p % d) 0 then false else scan p k (d+1)
+  | k+1, d =>
+    bif Nat.blt p (d*d) then true
+    else bif Nat.beq (p % d) 0 then false
+    else bif Nat.beq (p % (d + 2)) 0 then false
+    else scan p k (d + 6)
 
-def test (p : Nat) : Bool := bif Nat.blt 1 p then scan p p 2 else false
+def test (p : Nat) : Bool :=
+  bif Nat.blt p 2 then false
+  else bif Nat.beq p 2 then true
+  else bif Nat.beq p 3 then true
+  else bif Nat.beq (p % 2) 0 then false
+  else bif Nat.beq (p % 3) 0 then false
+  else scan p p 5
 
-private theorem scan_sound (p k d : Nat) (h : scan p k d = true) (e : Nat) (de : d ≤ e)
-    (ep : e*e ≤ p) : ¬ e ∣ p := by
+private theorem scan_sound (p k d : Nat) (hd : d % 6 = 5) (h : scan p k d = true) (e : Nat)
+    (de : d ≤ e) (ep : e*e ≤ p) (e2 : e % 2 ≠ 0) (e3 : e % 3 ≠ 0) : ¬ e ∣ p := by
   induction k generalizing d with
   | zero => contradiction
   | succ k ih =>
@@ -115,29 +125,61 @@ private theorem scan_sound (p k d : Nat) (h : scan p k d = true) (e : Nat) (de :
       omega
     · split at h
       · contradiction
-      · rename_i nd
-        by_cases eq : d = e
-        · subst eq; exact fun dv => nd (Nat.mod_eq_zero_of_dvd dv)
-        · exact ih (d+1) h (by omega)
+      · rename_i nd0
+        split at h
+        · contradiction
+        · rename_i nd2
+          by_cases eq0 : d = e
+          · subst eq0; exact fun dv => nd0 (Nat.mod_eq_zero_of_dvd dv)
+          · by_cases eq2 : d + 2 = e
+            · subst eq2; exact fun dv => nd2 (Nat.mod_eq_zero_of_dvd dv)
+            · have next : d + 6 ≤ e := by omega
+              exact ih (d + 6) (by omega) h next
 
 theorem of_test {p : Nat} (h : test p = true) : Prime p := by
-  simp only [test, Bool.cond_eq_ite, Nat.blt_eq] at h
+  simp only [test, Bool.cond_eq_ite, Nat.blt_eq, Nat.beq_eq] at h
   split at h
-  · rename_i one
-    refine ⟨one, fun d hd => ?_⟩
-    obtain ⟨e, he⟩ := hd
-    have no := scan_sound p p 2 h
-    by_cases d1 : d = 1
-    · exact .inl d1
-    by_cases e1 : e = 1
-    · exact .inr (by rw [he, e1, Nat.mul_one])
-    have d0 : d ≠ 0 := by intro z; rw [z, Nat.zero_mul] at he; omega
-    have e0 : e ≠ 0 := by intro z; rw [z, Nat.mul_zero] at he; omega
-    by_cases le : d ≤ e
-    · exact absurd ⟨e, he⟩ (no d (by omega) (by rw [he]; exact Nat.mul_le_mul_left d le))
-    · exact absurd ⟨d, by rw [he, Nat.mul_comm]⟩
-        (no e (by omega) (by rw [he]; exact Nat.mul_le_mul_right e (by omega)))
   · contradiction
+  split at h
+  · subst p
+    refine ⟨by omega, fun d hd => ?_⟩
+    have := Nat.le_of_dvd (by omega) hd
+    have := Nat.pos_of_dvd_of_pos hd (by omega)
+    omega
+  split at h
+  · subst p
+    refine ⟨by omega, fun d hd => ?_⟩
+    have := Nat.le_of_dvd (by omega) hd
+    have := Nat.pos_of_dvd_of_pos hd (by omega)
+    by_cases h2 : d = 2
+    · subst h2; exact absurd (Nat.mod_eq_zero_of_dvd hd) (by decide)
+    · omega
+  split at h
+  · contradiction
+  split at h
+  · contradiction
+  rename_i ge2 ne2 ne3 np2 np3
+  refine ⟨by omega, fun d hd => ?_⟩
+  obtain ⟨e, he⟩ := hd
+  have no := scan_sound p p 5 (by decide) h
+  by_cases d1 : d = 1
+  · exact .inl d1
+  by_cases e1 : e = 1
+  · exact .inr (by rw [he, e1, Nat.mul_one])
+  have d0 : d ≠ 0 := by intro z; rw [z, Nat.zero_mul] at he; omega
+  have e0 : e ≠ 0 := by intro z; rw [z, Nat.mul_zero] at he; omega
+  have not_dvd2 : ∀ x, x ∣ p → x % 2 ≠ 0 := fun x hx h2 =>
+    np2 (Nat.mod_eq_zero_of_dvd (Nat.dvd_trans (Nat.dvd_of_mod_eq_zero h2) hx))
+  have not_dvd3 : ∀ x, x ∣ p → x % 3 ≠ 0 := fun x hx h3 =>
+    np3 (Nat.mod_eq_zero_of_dvd (Nat.dvd_trans (Nat.dvd_of_mod_eq_zero h3) hx))
+  by_cases le : d ≤ e
+  · have hd2 := not_dvd2 d ⟨e, he⟩
+    have hd3 := not_dvd3 d ⟨e, he⟩
+    exact absurd ⟨e, he⟩ (no d (by omega) (by rw [he]; exact Nat.mul_le_mul_left d le) hd2 hd3)
+  · have he2 := not_dvd2 e ⟨d, by rw [he, Nat.mul_comm]⟩
+    have he3 := not_dvd3 e ⟨d, by rw [he, Nat.mul_comm]⟩
+    exact absurd ⟨d, by rw [he, Nat.mul_comm]⟩
+      (no e (by omega) (by rw [he]; exact Nat.mul_le_mul_right e (by omega)) he2 he3)
 
 /-- Every number above one has a prime divisor. -/
 theorem exists_dvd (n : Nat) (h : 1 < n) : ∃ p, Prime p ∧ p ∣ n := by

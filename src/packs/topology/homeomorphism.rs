@@ -215,17 +215,124 @@ fn extends(a: &[u32], b: &[u32], prefix: &[usize], y: usize) -> bool {
     })
 }
 
-fn search(a: &[u32], b: &[u32], prefix: &mut Vec<usize>, found: &mut impl FnMut(&[usize])) {
-    if prefix.len() == a.len() {
-        found(prefix);
-        return;
+/// Joint 1-WL color refinement on the specialization preorders `(X, <=_a)` and
+/// `(Y, <=_b)` so color IDs match iff the refinement signatures are identical.
+/// Returns `None` if multisets differ (fast isomorphism rejection, Law 7).
+fn match_colors(a: &[u32], b: &[u32]) -> Option<(Vec<usize>, Vec<usize>)> {
+    let n = a.len();
+    if n != b.len() {
+        return None;
     }
-    for y in 0..b.len() {
-        if extends(a, b, prefix, y) {
-            prefix.push(y);
-            search(a, b, prefix, found);
-            prefix.pop();
+    let mut sig_a: Vec<(usize, usize, usize)> = (0..n)
+        .map(|i| {
+            let out_d = a.iter().filter(|&&y| below(a[i], y)).count();
+            let in_d = a.iter().filter(|&&y| below(y, a[i])).count();
+            let eq_d = a.iter().filter(|&&y| a[i] == y).count();
+            (out_d, in_d, eq_d)
+        })
+        .collect();
+    let mut sig_b: Vec<(usize, usize, usize)> = (0..n)
+        .map(|i| {
+            let out_d = b.iter().filter(|&&y| below(b[i], y)).count();
+            let in_d = b.iter().filter(|&&y| below(y, b[i])).count();
+            let eq_d = b.iter().filter(|&&y| b[i] == y).count();
+            (out_d, in_d, eq_d)
+        })
+        .collect();
+    let mut sa_sorted = sig_a.clone();
+    let mut sb_sorted = sig_b.clone();
+    sa_sorted.sort_unstable();
+    sb_sorted.sort_unstable();
+    if sa_sorted != sb_sorted {
+        return None;
+    }
+    sa_sorted.dedup();
+    let mut color_a: Vec<usize> = sig_a
+        .drain(..)
+        .map(|k| sa_sorted.binary_search(&k).unwrap())
+        .collect();
+    let mut color_b: Vec<usize> = sig_b
+        .drain(..)
+        .map(|k| sa_sorted.binary_search(&k).unwrap())
+        .collect();
+    let mut prev_classes = sa_sorted.len();
+    for _ in 0..n {
+        let build = |sig: &[u32], cols: &[usize]| -> Vec<(usize, Vec<(u8, usize)>)> {
+            (0..n)
+                .map(|i| {
+                    let mut neigh: Vec<(u8, usize)> = (0..n)
+                        .map(|j| {
+                            let rel = (u8::from(below(sig[i], sig[j])) << 1)
+                                | u8::from(below(sig[j], sig[i]));
+                            (rel, cols[j])
+                        })
+                        .collect();
+                    neigh.sort_unstable();
+                    (cols[i], neigh)
+                })
+                .collect()
+        };
+        let ka = build(a, &color_a);
+        let kb = build(b, &color_b);
+        let mut ka_s = ka.clone();
+        let mut kb_s = kb.clone();
+        ka_s.sort();
+        kb_s.sort();
+        if ka_s != kb_s {
+            return None;
         }
+        ka_s.dedup();
+        if ka_s.len() == prev_classes {
+            break;
+        }
+        prev_classes = ka_s.len();
+        color_a = ka
+            .into_iter()
+            .map(|k| ka_s.binary_search(&k).unwrap())
+            .collect();
+        color_b = kb
+            .into_iter()
+            .map(|k| ka_s.binary_search(&k).unwrap())
+            .collect();
+    }
+    Some((color_a, color_b))
+}
+
+struct IsoSearch<'a> {
+    a: &'a [u32],
+    b: &'a [u32],
+    order: &'a [usize],
+    color_a: &'a [usize],
+    color_b: &'a [usize],
+}
+
+impl IsoSearch<'_> {
+    /// Early-exit search for a single homeomorphism consistent with `order` and
+    /// `color_a` / `color_b`. Returns `true` immediately upon finding one (Law 3).
+    fn find_one(&self, depth: usize, used: u32, mapped: &mut [usize]) -> bool {
+        if depth == self.order.len() {
+            return true;
+        }
+        let x = self.order[depth];
+        let target_color = self.color_a[x];
+        for y in 0..self.b.len() {
+            if used & (1u32 << y) != 0 || self.color_b[y] != target_color {
+                continue;
+            }
+            let ok = (0..depth).all(|k| {
+                let xi = self.order[k];
+                let yi = mapped[k];
+                below(self.a[xi], self.a[x]) == below(self.b[yi], self.b[y])
+                    && below(self.a[x], self.a[xi]) == below(self.b[y], self.b[yi])
+            });
+            if ok {
+                mapped[depth] = y;
+                if self.find_one(depth + 1, used | (1u32 << y), mapped) {
+                    return true;
+                }
+            }
+        }
+        false
     }
 }
 
@@ -261,20 +368,64 @@ pub fn values(e: &V) -> Result<Vec<Option<Fraction>>> {
                 } else {
                     None
                 };
-                let mut found = false;
-                let mut seen = vec![false; m];
-                if permutations(n, m)? != 0 {
-                    search(&a, &b, &mut vec![], &mut |f| {
-                        found = true;
-                        if let Some(i) = x {
-                            seen[f[i]] = true;
-                        }
-                    });
-                }
-                if x.is_some() {
-                    out.extend((0..m).filter(|&y| seen[y]).map(|y| Some(scalar(y))));
+                if permutations(n, m)? == 0 {
+                    if x.is_some() {
+                        continue;
+                    }
+                    out.push(Some(scalar(0)));
                     continue;
                 }
+                let Some((color_a, color_b)) = match_colors(&a, &b) else {
+                    if x.is_some() {
+                        continue;
+                    }
+                    out.push(Some(scalar(0)));
+                    continue;
+                };
+                if let Some(pin) = x {
+                    // Test each candidate image y by pinning pin -> y first and exiting on first witness.
+                    let mut order = Vec::with_capacity(n);
+                    order.push(pin);
+                    for i in 0..n {
+                        if i != pin {
+                            order.push(i);
+                        }
+                    }
+                    let iso = IsoSearch {
+                        a: &a,
+                        b: &b,
+                        order: &order,
+                        color_a: &color_a,
+                        color_b: &color_b,
+                    };
+                    let mut mapped = vec![0usize; n];
+                    for (y, &col) in color_b.iter().enumerate() {
+                        if col != color_a[pin] {
+                            continue;
+                        }
+                        mapped[0] = y;
+                        if iso.find_one(1, 1u32 << y, &mut mapped) {
+                            out.push(Some(scalar(y)));
+                        }
+                    }
+                    continue;
+                }
+                // Order smallest color classes first for fail-first pruning.
+                let mut counts = vec![0usize; n];
+                for &c in &color_a {
+                    counts[c] += 1;
+                }
+                let mut order: Vec<usize> = (0..n).collect();
+                order.sort_by_key(|&i| (counts[color_a[i]], i));
+                let iso = IsoSearch {
+                    a: &a,
+                    b: &b,
+                    order: &order,
+                    color_a: &color_a,
+                    color_b: &color_b,
+                };
+                let mut mapped = vec![0usize; n];
+                let found = iso.find_one(0, 0, &mut mapped);
                 Some(scalar(found as usize))
             }
             ("check", [t, f]) => {

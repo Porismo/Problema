@@ -394,21 +394,29 @@ impl Plan {
         let rows = d.rows(n)?;
         ensure!(rows.len() == n, "incomplete reduced table");
         let mut best = None;
-        for row in &rows {
-            let x = self.restore(layout, row)?;
-            let info = layout.observe(p, &x)?;
-            ensure!(info["rule"] == true, "restored row is infeasible");
-            if p["ask"] == "prove" {
-                if info["claim"] == false {
-                    self.counter = Some(x);
-                    break;
-                }
+        if !rows.is_empty() {
+            let program = layout.program(p)?;
+            let weights = if has(p, "cost") {
+                Some(collect(layout.weights(p)?.iter().map(int))?)
             } else {
-                let score = int(&info["cost"])?;
-                let score = if p["ask"] == "max" { -score } else { score };
-                if best.as_ref().is_none_or(|b| score < *b) {
-                    self.witness = x;
-                    best = Some(score);
+                None
+            };
+            for row in &rows {
+                let x = self.restore(layout, row)?;
+                let info = layout.observe_compiled(&program, weights.as_deref(), &x)?;
+                ensure!(info["rule"] == true, "restored row is infeasible");
+                if p["ask"] == "prove" {
+                    if info["claim"] == false {
+                        self.counter = Some(x);
+                        break;
+                    }
+                } else {
+                    let score = int(&info["cost"])?;
+                    let score = if p["ask"] == "max" { -score } else { score };
+                    if best.as_ref().is_none_or(|b| score < *b) {
+                        self.witness = x;
+                        best = Some(score);
+                    }
                 }
             }
         }

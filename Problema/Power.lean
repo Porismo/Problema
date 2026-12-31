@@ -104,16 +104,28 @@ theorem replay (m n : Int) (k : Nat) (plus minus : Bool)
     · exact Or.inr ⟨e, e ▸ hx⟩
   · rintro (⟨rfl,hx⟩ | ⟨rfl,hx⟩) <;> exact hx
 
-/-- Bisection retains a closed lower and a strict upper power bound. -/
-private def bisect (d n lo hi : Nat) (l : lo^d ≤ n) (u : n < hi^d) (ord : lo < hi) :
-    { k : Nat // k^d ≤ n ∧ n < (k+1)^d } :=
-  if last : hi = lo+1 then ⟨lo,l,by rwa [← last]⟩
-  else
-    let mid := (lo+hi)/2
-    if ok : mid^d ≤ n then bisect d n mid hi ok u (by omega)
-    else bisect d n lo mid l (by omega) (by omega)
-termination_by hi-lo
-decreasing_by all_goals omega
+/-- Structurally recursive bisection retaining closed lower and strict upper power bounds
+    (zero `WellFounded.fix` in the kernel). -/
+private def bisectAux (d n : Nat) :
+    (fuel lo hi : Nat) → lo ^ d ≤ n → n < hi ^ d → lo < hi → hi - lo ≤ 2 ^ fuel →
+    { k : Nat // k ^ d ≤ n ∧ n < (k + 1) ^ d }
+  | 0, lo, hi, l, u, ord, span =>
+    ⟨lo, l, by
+      have : hi = lo + 1 := by simp only [Nat.pow_zero] at span; omega
+      rwa [← this]⟩
+  | fuel + 1, lo, hi, l, u, ord, span =>
+    if last : hi = lo + 1 then ⟨lo, l, by rwa [← last]⟩
+    else
+      let mid := (lo + hi) / 2
+      have pow2 : 2 ^ (fuel + 1) = 2 * 2 ^ fuel := by rw [Nat.pow_succ, Nat.mul_comm]
+      if ok : mid ^ d ≤ n then
+        bisectAux d n fuel mid hi ok u (by omega) (by omega)
+      else
+        bisectAux d n fuel lo mid l (by omega) (by omega) (by omega)
+
+private def bisect (d n lo hi : Nat) (l : lo ^ d ≤ n) (u : n < hi ^ d) (ord : lo < hi) :
+    { k : Nat // k ^ d ≤ n ∧ n < (k + 1) ^ d } :=
+  bisectAux d n ((hi - lo).log2 + 1) lo hi l u ord (Nat.le_of_lt Nat.lt_log2_self)
 
 def root (m n : Int) : {k : Nat // Fits m n k} := by
   unfold Fits

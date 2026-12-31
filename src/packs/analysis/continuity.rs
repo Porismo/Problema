@@ -248,24 +248,39 @@ fn converges(uniform: bool, a: &Fraction, b: &Fraction, p: &[Fraction]) -> Resul
 fn evaluate(v: &V) -> Result<Option<Fraction>> {
     match parse(v)? {
         Query::Join(a, z, fs) => {
-            if fractions::eval(a)?.is_none() {
+            let Some(a_val) = fractions::eval(a)? else {
                 return Ok(None);
-            }
-            // Reuse the independent derivative-order method for both sides.
-            let mut query = vec![j!("limit"), a.clone()];
+            };
+            let mut branches = Vec::with_capacity(fs.len());
             for f in fs {
-                let defined = match op(f)? {
-                    ("over", [p, q]) => polynomial(p)?.is_some() && polynomial(q)?.is_some(),
-                    _ => polynomial(f)?.is_some(),
+                let (p, q) = match op(f)? {
+                    ("over", [p, q]) => {
+                        let (Some(p), Some(q)) = (polynomial(p)?, polynomial(q)?) else {
+                            return Ok(None);
+                        };
+                        (p, q)
+                    }
+                    _ => {
+                        let Some(p) = polynomial(f)? else {
+                            return Ok(None);
+                        };
+                        (p, vec![integer_fraction(1)])
+                    }
                 };
-                if !defined {
-                    return Ok(None);
-                }
-                query.push(f.clone());
+                branches.push((p, q));
             }
-            let limit = approach::values(&j!(["approach", query]))?
-                .pop()
-                .context("missing extension")?;
+            let limit = match branches.as_slice() {
+                [(p, q)] => approach::eval_ratio(p, q, &a_val)?,
+                [(pl, ql), (pr, qr)] => {
+                    let left = approach::eval_ratio(pl, ql, &a_val)?;
+                    if left == approach::eval_ratio(pr, qr, &a_val)? {
+                        left
+                    } else {
+                        None
+                    }
+                }
+                _ => bail!("invalid limit"),
+            };
             Ok(match z {
                 None => limit,
                 Some(y) => fractions::eval(y)?.and_then(|y| indicator(limit == Some(y))),

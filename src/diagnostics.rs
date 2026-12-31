@@ -116,25 +116,59 @@ pub fn audit(p: &V, probes: Option<&V>, require_all: bool, emit: Option<&Path>) 
         }
     }
     ensure!(cases.len() <= 65, "at most 64 branch outcomes and probes");
-    let mut pairs = vec![];
-    for (_, guards) in &cases {
-        let mut q = p.clone();
-        if !guards.is_empty() {
-            let mut args = vec![j!("and"), p["where"].clone()];
-            args.extend_from_slice(guards);
-            q["where"] = V::Array(args);
+    let check_opts = Check {
+        only: Judgment::Coverage,
+        require_coverage: require_all,
+        emit,
+        ..Check::default()
+    };
+    let mut results = Vec::with_capacity(cases.len());
+    if emit.is_some() {
+        let mut pairs = Vec::with_capacity(cases.len());
+        for (_, guards) in &cases {
+            let mut q = p.clone();
+            if !guards.is_empty() {
+                let mut args = vec![j!("and"), p["where"].clone()];
+                args.extend_from_slice(guards);
+                q["where"] = V::Array(args);
+            }
+            pairs.push((q.clone(), j!({"problem":q})));
         }
-        pairs.push((q.clone(), j!({"problem":q})));
+        results = verify::batch(pairs, check_opts)?;
+    } else {
+        let (mut work, mut spent) = (0, 0);
+        let mut chunk = vec![];
+        for (_, guards) in &cases {
+            let mut q = p.clone();
+            if !guards.is_empty() {
+                let mut args = vec![j!("and"), p["where"].clone()];
+                args.extend_from_slice(guards);
+                q["where"] = V::Array(args);
+            }
+            let model = Model::new(&q, false)?;
+            let (size, cost) = (model.size(), fragments::cost(&q));
+            if !chunk.is_empty()
+                && (limits::flush(chunk.len(), work, size) || spent + cost > fragments::RUN)
+            {
+                results.extend(verify::release(&mut chunk, check_opts)?);
+                chunk.clear();
+                (work, spent) = (0, 0);
+            }
+            let idx = chunk.len();
+            chunk.push(verify::prepare_model(
+                &q,
+                model,
+                j!({"problem":q}),
+                Judgment::Coverage,
+                idx,
+            )?);
+            work += size;
+            spent += cost;
+        }
+        if !chunk.is_empty() {
+            results.extend(verify::release(&mut chunk, check_opts)?);
+        }
     }
-    let results = verify::batch(
-        pairs,
-        Check {
-            only: Judgment::Coverage,
-            require_coverage: require_all,
-            emit,
-            ..Check::default()
-        },
-    )?;
     Ok(V::Object(
         cases
             .into_iter()
@@ -216,75 +250,153 @@ fn candidates(a: &V, b: &V, left: &Model, right: &Model) -> Result<Vec<V>> {
     }
     Ok(rows)
 }
-fn observe(p: &V, m: &Model, row: &V) -> Result<V> {
-    let e = &p["where"];
-    if let Some(sets) = &m.sets {
-        return sets.observe(p, row);
-    }
-    if matches!(m.kind, Kind::Rational | Kind::Ratio) {
-        let x = fractions::Fraction::read(row)?;
-        let hit = if m.kind == Kind::Ratio {
-            ratios::solve(e)?.contains(&x)
+/// Precomputed per-side observer state so `compare` never re-solves ratios,
+/// rational families, scalar unions, or set circuits on every candidate row (Law 6).
+struct Observer<'a> {
+    p: &'a V,
+    m: &'a Model,
+    ratio_space: Option<ratios::Space>,
+    rational_set: Option<Set<fractions::Fraction>>,
+    rational_bound: Option<Option<fractions::Fraction>>,
+    scalar_runs: Option<Vec<linear::Interval>>,
+    scalar_band: Option<linear::Interval>,
+    scalar_bound: Option<Z>,
+    sets_program: Option<logic::Program>,
+    sets_weights: Option<Vec<Z>>,
+    logic_weights: Option<Vec<Z>>,
+}
+
+impl<'a> Observer<'a> {
+    fn new(p: &'a V, m: &'a Model) -> Result<Self> {
+        let e = &p["where"];
+        let ratio_space = (m.kind == Kind::Ratio)
+            .then(|| ratios::solve(e))
+            .transpose()?;
+        let rational_set = (m.kind == Kind::Rational)
+            .then(|| -> Result<_> {
+                Ok(m.rational
+                    .as_ref()
+                    .unwrap()
+                    .values()?
+                    .iter()
+                    .cloned()
+                    .collect())
+            })
+            .transpose()?;
+        let rational_bound = (matches!(m.kind, Kind::Rational | Kind::Ratio) && has(p, "bound"))
+            .then(|| fractions::eval(&p["bound"]))
+            .transpose()?;
+        let scalar_runs = (m.kind == Kind::Scalar && unions::active(e))
+            .then(|| unions::runs(e))
+            .transpose()?;
+        let scalar_band = (m.kind == Kind::Scalar
+            && !unions::active(e)
+            && !matches!(e[0].as_str(), Some("power" | "quadratic" | "square")))
+        .then(|| generate::band(e))
+        .transpose()?;
+        let scalar_bound = (m.kind == Kind::Scalar && has(p, "bound"))
+            .then(|| int(&p["bound"]))
+            .transpose()?;
+        let sets_program = m.sets.as_ref().map(|s| s.program(p)).transpose()?;
+        let sets_weights = if let Some(s) = &m.sets
+            && has(p, "cost")
+        {
+            Some(collect(s.weights(p)?.iter().map(int))?)
         } else {
-            fractions::values(e)?.contains(&x)
+            None
         };
-        let mut result = j!({"rule":hit});
-        if hit && has(p, "bound") {
-            result["claim"] = j!(fractions::eval(&p["bound"])?.is_some_and(|b| x <= b));
-        }
-        return Ok(result);
-    }
-    if m.kind == Kind::Scalar {
-        let x = int(&row["x"])?;
-        let hit = if unions::active(e) {
-            unions::runs(e)?.iter().any(|r| r.contains(&x))
-        } else if e[0] == "power" {
-            generate::power_hit(e, &x)?
-        } else if e[0] == "quadratic" {
-            (int(&e[1])? * &x * &x + int(&e[2])? * &x + int(&e[3])?).is_zero()
-        } else if e[0] == "square" {
-            &x * &x == int(&e[1])?
-        } else {
-            generate::band(e)?.contains(&x)
-        };
-        let mut result = j!({"rule":hit});
-        if hit && has(p, "bound") {
-            result["claim"] = j!(x <= int(&p["bound"])?);
-        }
-        return Ok(result);
-    }
-    if m.kind != Kind::Logic
-        && m.axes.iter().any(|(x, vs)| {
-            let d = &p["domains"][x];
-            if let Some(range) = d.get("range") {
-                return !int(&row[x]).is_ok_and(|v| {
-                    int(&range[0]).is_ok_and(|lo| lo <= v) && int(&range[1]).is_ok_and(|hi| v <= hi)
-                });
-            }
-            !vs.contains(&row[x])
+        let logic_weights = (m.kind == Kind::Logic && m.sets.is_none() && has(p, "cost"))
+            .then(|| -> Result<_> { collect(logic::weights(p)?.iter().map(int)) })
+            .transpose()?;
+        Ok(Self {
+            p,
+            m,
+            ratio_space,
+            rational_set,
+            rational_bound,
+            scalar_runs,
+            scalar_band,
+            scalar_bound,
+            sets_program,
+            sets_weights,
+            logic_weights,
         })
-    {
-        return Ok(j!({"scope":false}));
     }
-    let mut result = j!({"scope":true,"rule":evaluate(e,row)?});
-    if result["rule"] == true {
-        for k in ["cost", "claim"] {
-            if has(p, k) {
-                result[k] = if m.kind == Kind::Logic && k == "cost" {
-                    let mut sum = Z::zero();
-                    for (w, (name, _)) in logic::weights(p)?.iter().zip(&m.axes) {
-                        if row[name] == true {
-                            sum += int(w)?;
+
+    fn observe(&self, row: &V) -> Result<V> {
+        let (p, m) = (self.p, self.m);
+        let e = &p["where"];
+        if let (Some(sets), Some(program)) = (&m.sets, &self.sets_program) {
+            return sets.observe_compiled(program, self.sets_weights.as_deref(), row);
+        }
+        if matches!(m.kind, Kind::Rational | Kind::Ratio) {
+            let x = fractions::Fraction::read(row)?;
+            let hit = if let Some(space) = &self.ratio_space {
+                space.contains(&x)
+            } else {
+                self.rational_set.as_ref().unwrap().contains(&x)
+            };
+            let mut result = j!({"rule":hit});
+            if hit && let Some(bound) = &self.rational_bound {
+                result["claim"] = j!(bound.as_ref().is_some_and(|b| x <= *b));
+            }
+            return Ok(result);
+        }
+        if m.kind == Kind::Scalar {
+            let x = int(&row["x"])?;
+            let hit = if let Some(runs) = &self.scalar_runs {
+                runs.iter().any(|r| r.contains(&x))
+            } else if e[0] == "power" {
+                generate::power_hit(e, &x)?
+            } else if e[0] == "quadratic" {
+                (int(&e[1])? * &x * &x + int(&e[2])? * &x + int(&e[3])?).is_zero()
+            } else if e[0] == "square" {
+                &x * &x == int(&e[1])?
+            } else {
+                self.scalar_band.as_ref().unwrap().contains(&x)
+            };
+            let mut result = j!({"rule":hit});
+            if hit && let Some(bound) = &self.scalar_bound {
+                result["claim"] = j!(x <= *bound);
+            }
+            return Ok(result);
+        }
+        if m.kind != Kind::Logic
+            && m.axes.iter().any(|(x, vs)| {
+                let d = &p["domains"][x];
+                if let Some(range) = d.get("range") {
+                    return !int(&row[x]).is_ok_and(|v| {
+                        int(&range[0]).is_ok_and(|lo| lo <= v)
+                            && int(&range[1]).is_ok_and(|hi| v <= hi)
+                    });
+                }
+                !vs.contains(&row[x])
+            })
+        {
+            return Ok(j!({"scope":false}));
+        }
+        let mut result = j!({"scope":true,"rule":evaluate(e,row)?});
+        if result["rule"] == true {
+            for k in ["cost", "claim"] {
+                if has(p, k) {
+                    result[k] = if m.kind == Kind::Logic && k == "cost" {
+                        let mut sum = Z::zero();
+                        for (w, (name, _)) in
+                            self.logic_weights.as_ref().unwrap().iter().zip(&m.axes)
+                        {
+                            if row[name] == true {
+                                sum += w;
+                            }
                         }
-                    }
-                    value(sum)
-                } else {
-                    evaluate(&p[k], row)?
-                };
+                        value(sum)
+                    } else {
+                        evaluate(&p[k], row)?
+                    };
+                }
             }
         }
+        Ok(result)
     }
-    Ok(result)
 }
 
 /// A successful comparison certifies a difference. Exhausting the probes
@@ -296,8 +408,9 @@ pub fn compare(left: &V, right: &V, emit: Option<&Path>) -> Result<V> {
     if l.kind == Kind::General || r.kind == Kind::General {
         return general::compare(left, right, emit);
     }
+    let (obs_l, obs_r) = (Observer::new(left, &l)?, Observer::new(right, &r)?);
     for row in candidates(left, right, &l, &r)? {
-        let (x, y) = (observe(left, &l, &row)?, observe(right, &r, &row)?);
+        let (x, y) = (obs_l.observe(&row)?, obs_r.observe(&row)?);
         for key in ["scope", "rule", "cost", "claim"] {
             if x[key] != y[key] {
                 let mut source = replay::HEADER.to_owned();

@@ -336,13 +336,41 @@ impl Edge {
 
 type Dnf = Vec<Vec<Edge>>;
 
+/// Prune trivially true self-loops, discard UNSAT clauses (`0 <= negative`),
+/// and merge duplicate `(i, j, a)` edges keeping the tightest `b`.
+fn simplify_clause(clause: Vec<Edge>) -> Option<Vec<Edge>> {
+    let mut out: Vec<Edge> = Vec::with_capacity(clause.len());
+    for e in clause {
+        if e.i == e.j && e.a.is_zero() {
+            if e.b.is_negative() {
+                return None;
+            }
+            continue;
+        }
+        if let Some(prev) = out
+            .iter_mut()
+            .find(|p| p.i == e.i && p.j == e.j && p.a == e.a)
+        {
+            if e.b < prev.b {
+                prev.b = e.b;
+            }
+        } else {
+            out.push(e);
+        }
+    }
+    Some(out)
+}
+
 fn and(lhs: Dnf, rhs: Dnf) -> Dnf {
     let mut out = vec![];
     for a in lhs {
         for b in &rhs {
-            let mut clause = a.clone();
+            let mut clause = Vec::with_capacity(a.len() + b.len());
+            clause.extend_from_slice(&a);
             clause.extend_from_slice(b);
-            out.push(clause);
+            if let Some(clean) = simplify_clause(clause) {
+                out.push(clean);
+            }
         }
     }
     out
@@ -356,7 +384,7 @@ fn negate(d: Dnf) -> Dnf {
 
 fn remove(d: Dnf, k: usize) -> Dnf {
     d.into_iter()
-        .map(|clause| {
+        .filter_map(|clause| {
             let (mut into, mut out, mut keep) = (vec![], vec![], vec![]);
             for e in clause {
                 match (e.i == k, e.j == k) {
@@ -375,7 +403,7 @@ fn remove(d: Dnf, k: usize) -> Dnf {
                     });
                 }
             }
-            keep
+            simplify_clause(keep)
         })
         .collect()
 }
@@ -451,26 +479,31 @@ pub fn intervals(d: Dnf) -> Vec<Interval> {
 }
 
 fn endpoint(xs: &[Interval], below: bool, q: Option<Z>) -> Option<Z> {
-    let mut iter = xs.iter().filter_map(|x| {
-        let mut b = x.clone();
-        if below {
-            b.meet(Interval {
-                lo: None,
-                hi: q.clone(),
-            });
-        } else {
-            b.meet(Interval {
-                lo: q.clone(),
-                hi: None,
-            });
+    match (below, q) {
+        (false, None) => xs.first()?.lo.clone(),
+        (true, None) => xs.last()?.hi.clone(),
+        (false, Some(bound)) => {
+            let idx = xs.partition_point(|b| b.hi.as_ref().is_some_and(|hi| hi < &bound));
+            let b = xs.get(idx)?;
+            Some(
+                b.lo.as_ref()
+                    .map_or(bound.clone(), |lo| lo.max(&bound).clone()),
+            )
         }
-        (!b.empty()).then_some(b)
-    });
-    if below {
-        iter.next_back()?.hi
-    } else {
-        iter.next()?.lo
+        (true, Some(bound)) => {
+            let cnt = xs.partition_point(|b| b.lo.as_ref().is_none_or(|lo| lo <= &bound));
+            let b = xs.get(cnt.checked_sub(1)?)?;
+            Some(
+                b.hi.as_ref()
+                    .map_or(bound.clone(), |hi| hi.min(&bound).clone()),
+            )
+        }
     }
+}
+
+fn contains_point(xs: &[Interval], z: &Z) -> bool {
+    let idx = xs.partition_point(|b| b.hi.as_ref().is_some_and(|hi| hi < z));
+    xs.get(idx).is_some_and(|b| b.contains(z))
 }
 
 pub fn values(e: &V) -> Result<Vec<Option<Fraction>>> {
@@ -507,8 +540,7 @@ pub fn values(e: &V) -> Result<Vec<Option<Fraction>>> {
             ("among", [vs]) => {
                 for v in op(vs)?.1 {
                     out.push(
-                        fractions::eval(v)?
-                            .filter(|r| r.1.is_one() && xs.iter().any(|b| b.contains(&r.0))),
+                        fractions::eval(v)?.filter(|r| r.1.is_one() && contains_point(&xs, &r.0)),
                     );
                 }
                 continue;

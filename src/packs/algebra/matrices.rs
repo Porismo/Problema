@@ -258,11 +258,76 @@ fn identity(n: usize) -> Result<Grid> {
 }
 
 fn product(a: &Grid, b: &Grid) -> Result<Grid> {
-    grid(a.len(), b[0].len(), |i, j| {
-        a[i].iter()
-            .zip(b)
-            .try_fold(scalar(0), |s, (x, r)| add(&s, &mul(x, &r[j])?))
+    let (m, k, n) = (a.len(), b.len(), b[0].len());
+    let mut a_den = Vec::with_capacity(m);
+    let mut a_int = Vec::with_capacity(m);
+    for row in a {
+        let d = row.iter().fold(Z::one(), |acc, x| acc.lcm(&x.1));
+        let ints: Vec<Z> = row.iter().map(|x| &x.0 * (&d / &x.1)).collect();
+        a_den.push(d);
+        a_int.push(ints);
+    }
+    let mut b_den = Vec::with_capacity(n);
+    let mut b_int = Vec::with_capacity(n);
+    for j in 0..n {
+        let d = (0..k).fold(Z::one(), |acc, r| acc.lcm(&b[r][j].1));
+        let col: Vec<Z> = (0..k).map(|r| &b[r][j].0 * (&d / &b[r][j].1)).collect();
+        b_den.push(d);
+        b_int.push(col);
+    }
+    grid(m, n, |i, j| {
+        let mut num = Z::zero();
+        for r in 0..k {
+            if !a_int[i][r].is_zero() && !b_int[j][r].is_zero() {
+                num += &a_int[i][r] * &b_int[j][r];
+            }
+        }
+        ratio(num, &a_den[i] * &b_den[j])
     })
+}
+
+/// Exact fraction-free Bareiss determinant (avoids n x 2n augmentation and back-substitution).
+fn determinant(a: &Grid) -> Result<Fraction> {
+    let n = a.len();
+    if n == 0 {
+        return Ok(scalar(1));
+    }
+    let mut total_den = Z::one();
+    let mut m: Vec<Vec<Z>> = Vec::with_capacity(n);
+    for row in a {
+        let d = row.iter().fold(Z::one(), |acc, x| acc.lcm(&x.1));
+        m.push(row.iter().map(|x| &x.0 * (&d / &x.1)).collect());
+        total_den *= d;
+        if total_den.bits() > 16384 {
+            return Ok(eliminate(a.clone())?.0);
+        }
+    }
+    let mut prev = Z::one();
+    let mut sign = 1i32;
+    for k in 0..n {
+        let Some(p) = (k..n).find(|&i| !m[i][k].is_zero()) else {
+            return Ok(scalar(0));
+        };
+        if p != k {
+            m.swap(p, k);
+            sign = -sign;
+        }
+        let pivot = m[k][k].clone();
+        for i in (k + 1)..n {
+            let mik = m[i][k].clone();
+            for j in (k + 1)..n {
+                let num = &pivot * &m[i][j] - &mik * &m[k][j];
+                m[i][j] = if prev.is_one() { num } else { num / &prev };
+            }
+        }
+        prev = pivot;
+    }
+    let det_num = if sign < 0 {
+        -&m[n - 1][n - 1]
+    } else {
+        m[n - 1][n - 1].clone()
+    };
+    ratio(det_num, total_den)
 }
 
 // Row swaps reverse the sign. Pivot divisions are accounted for before
@@ -284,16 +349,20 @@ pub fn eliminate(mut a: Grid) -> Result<(Fraction, Option<Grid>)> {
         let pivot = a[k][k].clone();
         det = mul(&det, &pivot)?;
         for v in &mut a[k][k..] {
-            *v = ratio(&v.0 * &pivot.1, &v.1 * &pivot.0)?;
+            if !v.0.is_zero() {
+                *v = ratio(&v.0 * &pivot.1, &v.1 * &pivot.0)?;
+            }
         }
         let basis = a[k][k..].to_vec();
         for (i, r) in a.iter_mut().enumerate() {
-            if i == k {
+            if i == k || r[k].0.is_zero() {
                 continue;
             }
             let factor = r[k].clone();
             for (v, w) in r[k..].iter_mut().zip(&basis) {
-                *v = sub(v, &mul(&factor, w)?)?;
+                if !w.0.is_zero() {
+                    *v = sub(v, &mul(&factor, w)?)?;
+                }
             }
         }
     }
@@ -334,14 +403,21 @@ pub fn evaluate(e: &V) -> Result<Option<Grid>> {
             grid(a[0].len(), a.len(), |i, j| Ok(a[j][i].clone()))?
         }
         ("power", [x, v]) => {
-            let Some(a) = evaluate(x)? else {
+            let Some(mut base) = evaluate(x)? else {
                 return Ok(None);
             };
-            let mut b = identity(a.len())?;
-            for _ in 0..fixed(v, 64)? {
-                b = product(&b, &a)?;
+            let mut exp = fixed(v, 64)?;
+            let mut acc = identity(base.len())?;
+            while exp > 0 {
+                if exp & 1 == 1 {
+                    acc = product(&acc, &base)?;
+                }
+                exp >>= 1;
+                if exp > 0 {
+                    base = product(&base, &base)?;
+                }
             }
-            b
+            acc
         }
         ("inverse", [x]) => {
             let Some(a) = evaluate(x)? else {
@@ -387,7 +463,7 @@ pub fn values(e: &V) -> Result<Vec<Option<Fraction>>> {
                 .iter()
                 .enumerate()
                 .try_fold(scalar(0), |s, (i, r)| add(&s, &r[i]))?,
-            ("determinant", []) => eliminate(a)?.0,
+            ("determinant", []) => determinant(&a)?,
             _ => bail!("invalid matrix query"),
         };
         results.push(Some(v));

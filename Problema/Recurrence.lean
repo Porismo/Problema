@@ -64,26 +64,39 @@ theorem doubled (rows : Rows) (x : State) (n : Nat) :
   | zero => rfl
   | succ n ih => rw [trajectory,ih,compose_exact,Nat.mul_succ,trajectory,trajectory]
 
-/-- Binary powering needs one squaring per remaining index bit. -/
-def jump (rows : Rows) (x : State) (n : Nat) : State :=
-  if n = 0 then x
-  else
-    let y := jump (compose rows rows) x (n / 2)
-    if n % 2 = 0 then y else step rows y
-termination_by n
-decreasing_by omega
+private def jumpAux : Nat → Rows → State → Nat → State
+  | 0, _, x, _ => x
+  | fuel + 1, rows, x, n =>
+    if n = 0 then x
+    else
+      let y := jumpAux fuel (compose rows rows) x (n / 2)
+      if n % 2 = 0 then y else step rows y
 
-theorem jump_exact (rows : Rows) (x : State) (n : Nat) :
-    jump rows x n = trajectory rows x n := by
-  induction n using Nat.div2Induction generalizing rows with
-  | ind n ih =>
-    rw [jump]
+/-- Binary powering needs one squaring per remaining index bit (structurally recursive, zero `WellFounded.fix`). -/
+def jump (rows : Rows) (x : State) (n : Nat) : State :=
+  jumpAux (n.log2 + 1) rows x n
+
+private theorem jumpAux_exact (fuel : Nat) (rows : Rows) (x : State) (n : Nat) (h : n < 2 ^ fuel) :
+    jumpAux fuel rows x n = trajectory rows x n := by
+  induction fuel generalizing rows n with
+  | zero =>
+    have hn : n = 0 := by omega
+    subst hn; rfl
+  | succ fuel ih =>
+    rw [jumpAux]
     split
     · subst n; rfl
-    · simp only [ih (by omega),doubled]
+    · have h2 : n / 2 < 2 ^ fuel := by
+        have : 2 ^ (fuel + 1) = 2 * 2 ^ fuel := by rw [Nat.pow_succ, Nat.mul_comm]
+        omega
+      simp only [ih (compose rows rows) (n / 2) h2, doubled]
       split
-      · rw [show 2*(n/2) = n by omega]
-      · rw [← trajectory, show (2*(n/2)).succ = n by omega]
+      · rw [show 2 * (n / 2) = n by omega]
+      · rw [← trajectory, show (2 * (n / 2)).succ = n by omega]
+
+theorem jump_exact (rows : Rows) (x : State) (n : Nat) :
+    jump rows x n = trajectory rows x n :=
+  jumpAux_exact (n.log2 + 1) rows x n Nat.lt_log2_self
 
 /-- Closed form of a one-coordinate recurrence, including unit slope. -/
 theorem affine (a b x : Rat) (n : Nat) :

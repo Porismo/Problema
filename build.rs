@@ -210,6 +210,45 @@ fn generate_library(root: &Path, active: &[&Pack]) -> String {
     out
 }
 
+fn generate_runtime_lean(active: &[&Pack]) -> String {
+    let mut imports = vec![
+        "Problema.Core",
+        "Problema.Evidence",
+        "Problema.Linear",
+        "Problema.Square",
+        "Problema.Quadratic",
+        "Problema.Power",
+        "Problema.Unions",
+        "Problema.Finite",
+        "Problema.Fidelity",
+        "Problema.Family",
+        "Problema.IntegerFamily",
+        "Problema.Reduction",
+        "Problema.Rationals",
+        "Problema.Encoding",
+        "Problema.Residual",
+        "Problema.Prices",
+        "Problema.Arithmetic",
+        "Problema.SetProof",
+        "Problema.Reformulation",
+        "Problema.MatchingCount",
+        "Problema.DagCount",
+        "Problema.WordCount",
+        "Problema.StatedCore",
+        "Problema.Stated",
+        "Problema.Posed",
+        "Problema.Answers",
+    ];
+    for p in active {
+        imports.push(p.reading_import);
+    }
+    let mut out = String::new();
+    for m in imports {
+        out += &format!("import {m}\n");
+    }
+    out
+}
+
 fn generate_root_lean(active: &[&Pack]) -> String {
     let mut imports = vec![
         "Problema.Core",
@@ -244,7 +283,9 @@ fn generate_root_lean(active: &[&Pack]) -> String {
         "Problema.MeaningRatio",
         "Problema.MeaningSets",
         "Problema.Meaning",
+        "Problema.StatedCore",
         "Problema.Stated",
+        "Problema.Runtime",
         "Problema.General",
         "Problema.Walk",
         "Problema.Depends",
@@ -313,6 +354,10 @@ fn main() {
         overrides.insert(
             "Problema/Library.lean".into(),
             generate_library(&root, &active),
+        );
+        overrides.insert(
+            "Problema/Runtime.lean".into(),
+            generate_runtime_lean(&active),
         );
         overrides.insert("Problema.lean".into(), generate_root_lean(&active));
     }

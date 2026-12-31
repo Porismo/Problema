@@ -300,7 +300,9 @@ impl Line {
                     ),
                 ]);
                 for r in rows.values_mut() {
-                    *r = substitute(r, &changes)?;
+                    if r.contains_key(&pivot) || r.contains_key(x) {
+                        *r = substitute(r, &changes)?;
+                    }
                 }
                 a = g;
             }
@@ -318,7 +320,9 @@ impl Line {
             };
             let change = Map::from([(pivot.clone(), origin)]);
             for r in rows.values_mut() {
-                *r = substitute(r, &change)?;
+                if r.contains_key(&pivot) {
+                    *r = substitute(r, &change)?;
+                }
             }
             free.retain(|k| k != &pivot);
         }

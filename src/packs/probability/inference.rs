@@ -219,15 +219,26 @@ pub fn score(tail: &str, theta: &Fraction, x: &Fraction) -> Fraction {
     }
 }
 
+enum RejectRule {
+    Always,
+    Above(Fraction),
+}
+
 struct Law {
     label: Fraction,
     samples: Map<Fraction, Z>,
     tails: Map<Fraction, Z>,
     total: Z,
+    reject_rule: RejectRule,
 }
 
 impl Law {
-    fn new(tail: &str, label: Fraction, samples: Map<Fraction, Z>) -> Result<Self> {
+    fn new(
+        tail: &str,
+        label: Fraction,
+        samples: Map<Fraction, Z>,
+        level: &Fraction,
+    ) -> Result<Self> {
         let mut tails = Map::<Fraction, Z>::new();
         for (x, w) in &samples {
             *tails.entry(score(tail, &label, x)).or_default() += w;
@@ -238,11 +249,20 @@ impl Law {
             *w = total.clone();
         }
         ensure!(total.bits() <= 8192, "total model weight too large");
+        // Precompute the exact rejection threshold once: tails(s) is right-continuous
+        // step-decreasing, so count(s) * level.1 <= total * level.0 holds iff s is
+        // strictly above the largest score whose tail mass exceeds the threshold (Law 6).
+        let rhs = &total * &level.0;
+        let reject_rule = match tails.iter().rev().find(|(_, w)| *w * &level.1 > rhs) {
+            Some((k, _)) => RejectRule::Above(k.clone()),
+            None => RejectRule::Always,
+        };
         Ok(Self {
             label,
             samples,
             tails,
             total,
+            reject_rule,
         })
     }
 
@@ -255,8 +275,11 @@ impl Law {
             .unwrap_or_default()
     }
 
-    fn rejects(&self, tail: &str, level: &Fraction, z: &Fraction) -> bool {
-        self.count(tail, z) * &level.1 <= &self.total * &level.0
+    fn rejects(&self, tail: &str, z: &Fraction) -> bool {
+        match &self.reject_rule {
+            RejectRule::Always => true,
+            RejectRule::Above(k) => score(tail, &self.label, z) > *k,
+        }
     }
 }
 
@@ -283,7 +306,7 @@ pub fn values(e: &V) -> Result<Vec<Option<Fraction>>> {
         if samples.is_empty() {
             return Ok(vec![]);
         }
-        ms.push(Law::new(tail, label, samples)?);
+        ms.push(Law::new(tail, label, samples, &level)?);
     }
     let at = |i| -> Result<&Law> { Ok(&ms[position(i, ms.len())?]) };
     let mut out = vec![];
@@ -296,10 +319,7 @@ pub fn values(e: &V) -> Result<Vec<Option<Fraction>>> {
                     if name == "pvalue" {
                         Fraction::new(m.count(tail, &z), m.total.clone())
                     } else {
-                        Some(Fraction(
-                            Z::from(u8::from(m.rejects(tail, &level, &z))),
-                            Z::one(),
-                        ))
+                        Some(Fraction(Z::from(u8::from(m.rejects(tail, &z))), Z::one()))
                     }
                 }));
             }
@@ -309,7 +329,7 @@ pub fn values(e: &V) -> Result<Vec<Option<Fraction>>> {
                 let n = a
                     .samples
                     .iter()
-                    .filter(|(x, _)| m.rejects(tail, &level, x) != (name == "beta"))
+                    .filter(|(x, _)| m.rejects(tail, x) != (name == "beta"))
                     .map(|(_, w)| w)
                     .sum();
                 out.push(Fraction::new(n, a.total.clone()));
@@ -318,7 +338,7 @@ pub fn values(e: &V) -> Result<Vec<Option<Fraction>>> {
                 let obs = fractions::eval(z)?;
                 let labels = ms
                     .iter()
-                    .filter(|m| obs.as_ref().is_some_and(|z| !m.rejects(tail, &level, z)))
+                    .filter(|m| obs.as_ref().is_some_and(|z| !m.rejects(tail, z)))
                     .map(|m| m.label.clone());
                 if name == "confidence" {
                     out.extend(labels.map(Some));

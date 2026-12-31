@@ -1,6 +1,7 @@
 //! Reduced ordered decision diagrams. 0 and 1 are terminals. Each application
 //! and each residual subproblem is proved once, independent of incoming paths.
 use super::*;
+use std::collections::HashMap;
 use std::fmt::Write;
 
 macro_rules! emit {
@@ -28,13 +29,23 @@ struct Stats {
     high: bool,
 }
 
+#[inline]
+fn pack3(a: usize, b: usize, c: usize) -> u64 {
+    ((a as u64) << 32) | ((b as u64) << 16) | (c as u64)
+}
+
+#[inline]
+fn pack2(a: usize, b: usize) -> u64 {
+    ((a as u64) << 32) | (b as u64)
+}
+
 pub(super) struct Diagram {
     pub names: Vec<String>,
     layout: Option<sets::Layout>,
     nodes: Vec<Node>,
-    unique: Map<Node, Id>,
-    applications: Map<[Id; 3], (Id, usize)>,
-    cache: Map<(usize, Id), Stats>,
+    unique: HashMap<u64, Id>,
+    applications: HashMap<u64, (Id, usize)>,
+    cache: HashMap<u64, Stats>,
     weights: Vec<Z>,
     neg: bool,
     optimize: bool,
@@ -64,14 +75,14 @@ impl Diagram {
         if low == high {
             return Ok(low);
         }
-        let node = Node { bit, low, high };
-        if let Some(id) = self.unique.get(&node) {
-            return Ok(*id);
+        let key = pack3(bit, low, high);
+        if let Some(&id) = self.unique.get(&key) {
+            return Ok(id);
         }
         ensure!(self.nodes.len() < BUDGET, DiagramLimit("node"));
         let id = self.nodes.len() + 2;
-        self.nodes.push(node);
-        self.unique.insert(node, id);
+        self.nodes.push(Node { bit, low, high });
+        self.unique.insert(key, id);
         emit!(self, "def d{id} := Logic.fork {bit} d{low} d{high}\n");
         Ok(id)
     }
@@ -86,10 +97,11 @@ impl Diagram {
         }
     }
     fn apply(&mut self, args: [Id; 3]) -> Result<(Id, usize)> {
-        if let Some(hit) = self.applications.get(&args) {
-            return Ok(*hit);
-        }
         let [p, a, b] = args;
+        let key = pack3(p, a, b);
+        if let Some(&hit) = self.applications.get(&key) {
+            return Ok(hit);
+        }
         let (r, proof) = if p == 0 {
             (b, explain!(self, "Logic.selectFalse d{a} d{b}"))
         } else if p == 1 {
@@ -138,7 +150,7 @@ impl Diagram {
             self,
             "theorem a{idx} : Logic.mux d{p} d{a} d{b} = d{r} := {proof}\n"
         );
-        self.applications.insert(args, (r, idx));
+        self.applications.insert(key, (r, idx));
         Ok((r, idx))
     }
 
@@ -152,22 +164,23 @@ impl Diagram {
     }
 
     fn construct(p: &V, prove: bool) -> Result<Self> {
-        let prog = Program::new(p)?;
+        let sets = layout(p)?;
+        let prog = Program::new_with_layout(p, sets.as_ref())?;
         let plan = schedule::Schedule::new(p, &prog);
         let rename = if plan.permuted() { "renameBits " } else { "" };
         let ws = if has(p, "cost") {
-            let public = weights(p)?;
+            let public = weights_with_layout(p, sets.as_ref())?;
             collect(plan.positions.iter().map(|&i| int(&public[i])))?
         } else {
             vec![]
         };
         let mut d = Self {
             names: prog.names,
-            layout: layout(p)?,
+            layout: sets,
             nodes: vec![],
-            unique: Map::new(),
-            applications: Map::new(),
-            cache: Map::new(),
+            unique: HashMap::new(),
+            applications: HashMap::new(),
+            cache: HashMap::new(),
             weights: ws,
             neg: p["ask"] == "max",
             optimize: has(p, "cost"),
@@ -274,8 +287,28 @@ impl Diagram {
     // Work on (remaining bits, node), since a shared node can be reached
     // after different numbers of skipped variables.
     fn stats(&mut self, n: usize, id: Id) -> Result<Stats> {
-        if let Some(s) = self.cache.get(&(n, id)) {
+        let key = pack2(n, id);
+        if let Some(s) = self.cache.get(&key) {
             return Ok(s.clone());
+        }
+        let next = self.node(id).map_or(0, |node| node.bit + 1);
+        if (!self.optimize || id == 0) && n > next {
+            let base = self.stats(next, id)?;
+            let s = n - next;
+            let count = &base.count << s;
+            emit!(
+                self,
+                "theorem t{n}_{id} : Logic.Tally {n} d{id} {count} := @Logic.skipTally {s} {next} {} d{id} t{next}_{id}\n",
+                base.count
+            );
+            let result = Stats {
+                count,
+                best: None,
+                high: false,
+            };
+            ensure!(self.cache.len() < BUDGET, DiagramLimit("proof"));
+            self.cache.insert(key, result.clone());
+            return Ok(result);
         }
         let result = if n == 0 {
             ensure!(id <= 1, "unordered diagram");
@@ -349,7 +382,7 @@ impl Diagram {
             }
         };
         ensure!(self.cache.len() < BUDGET, DiagramLimit("proof"));
-        self.cache.insert((n, id), result.clone());
+        self.cache.insert(key, result.clone());
         Ok(result)
     }
 
@@ -424,11 +457,13 @@ impl Diagram {
     // Expand only satisfying rows, including both values of skipped bits.
     // The independently checked arithmetic count bounds the table.
     pub fn rows(&self, limit: usize) -> Result<Vec<V>> {
+        let layout = self.layout.as_ref().context("missing grid")?;
         fn visit(
             d: &Diagram,
+            layout: &sets::Layout,
             id: Id,
             i: usize,
-            bits: &mut V,
+            mask: u128,
             out: &mut Vec<V>,
             limit: usize,
         ) -> Result<()> {
@@ -437,19 +472,17 @@ impl Diagram {
             }
             ensure!(out.len() < limit, "too many satisfying rows");
             if i == d.names.len() {
-                let layout = d.layout.as_ref().context("missing grid")?;
-                out.push(layout.decode(bits));
+                out.push(layout.decode_bits(mask));
                 return Ok(());
             }
             let (lo, hi, _) = d.children(id, d.names.len() - 1 - i);
-            for (v, child) in [(false, lo), (true, hi)] {
-                bits[&d.names[i]] = j!(v);
-                visit(d, child, i + 1, bits, out, limit)?;
-            }
+            let bit = 1u128 << d.positions[i];
+            visit(d, layout, lo, i + 1, mask, out, limit)?;
+            visit(d, layout, hi, i + 1, mask | bit, out, limit)?;
             Ok(())
         }
         let mut rows = vec![];
-        visit(self, self.root, 0, &mut j!({}), &mut rows, limit)?;
+        visit(self, layout, self.root, 0, 0, &mut rows, limit)?;
         Ok(rows)
     }
 
@@ -457,30 +490,42 @@ impl Diagram {
         if id == 0 {
             return None;
         }
+        if let Some(l) = &self.layout {
+            let mut mask = 0u128;
+            for (i, &position) in self.positions.iter().enumerate() {
+                let n = self.names.len() - i;
+                let (lo, hi, _) = self.children(id, n - 1);
+                let b = if best {
+                    self.cache[&pack2(n, id)].high
+                } else {
+                    lo == 0
+                };
+                if b {
+                    mask |= 1u128 << position;
+                }
+                id = if b { hi } else { lo };
+            }
+            return Some(l.decode_bits(mask));
+        }
         let mut bits = vec![false; self.names.len()];
         for (i, &position) in self.positions.iter().enumerate() {
             let n = self.names.len() - i;
             let (l, h, _) = self.children(id, n - 1);
             let b = if best {
-                self.cache[&(n, id)].high
+                self.cache[&pack2(n, id)].high
             } else {
                 l == 0
             };
             bits[position] = b;
             id = if b { h } else { l };
         }
-        let row = V::Object(
+        Some(V::Object(
             self.names
                 .iter()
                 .cloned()
                 .zip(bits.into_iter().map(V::Bool))
                 .collect(),
-        );
-        Some(if let Some(l) = &self.layout {
-            l.decode(&row)
-        } else {
-            row
-        })
+        ))
     }
 
     // Serialize only reachable nodes in low-before-high postorder.

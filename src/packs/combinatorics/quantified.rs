@@ -293,88 +293,144 @@ pub fn reading(e: &V) -> Result<String> {
     ))
 }
 
-struct Model {
-    n: usize,
-    tables: Vec<Vec<bool>>,
+#[derive(Clone, Copy)]
+enum Term {
+    Const(usize),
+    Bound(usize),
 }
 
-impl Model {
-    fn holds(&self, p: &V, env: &mut Vec<usize>) -> Result<bool> {
-        if let Some(b) = p.as_bool() {
-            return Ok(b);
+enum Formula {
+    Const(bool),
+    Atom(usize, Vec<Term>),
+    Eq(Term, Term),
+    Not(Box<Formula>),
+    And(Box<Formula>, Box<Formula>),
+    Or(Box<Formula>, Box<Formula>),
+    Implies(Box<Formula>, Box<Formula>),
+    Iff(Box<Formula>, Box<Formula>),
+    Quant { universal: bool, body: Box<Formula> },
+}
+
+fn compile_term(x: &V) -> Result<Term> {
+    if let Ok(("bound", [i])) = op(x) {
+        Ok(Term::Bound(fixed(i)?))
+    } else {
+        Ok(Term::Const(fixed(x)?))
+    }
+}
+
+fn compile_formula(p: &V, offsets: &[usize]) -> Result<Formula> {
+    if let Some(b) = p.as_bool() {
+        return Ok(Formula::Const(b));
+    }
+    Ok(match op(p)? {
+        ("atom", [r, xs @ ..]) => {
+            let offset = offsets[fixed(r)?];
+            Formula::Atom(offset, collect(xs.iter().map(compile_term))?)
         }
-        let value = |x: &V| -> Result<usize> {
-            if let Ok(("bound", [i])) = op(x) {
-                Ok(env[env.len() - 1 - fixed(i)?])
-            } else {
-                fixed(x)
+        ("eq", [x, y]) => Formula::Eq(compile_term(x)?, compile_term(y)?),
+        ("not", [a]) => Formula::Not(Box::new(compile_formula(a, offsets)?)),
+        ("and", [a, b]) => Formula::And(
+            Box::new(compile_formula(a, offsets)?),
+            Box::new(compile_formula(b, offsets)?),
+        ),
+        ("or", [a, b]) => Formula::Or(
+            Box::new(compile_formula(a, offsets)?),
+            Box::new(compile_formula(b, offsets)?),
+        ),
+        ("implies", [a, b]) => Formula::Implies(
+            Box::new(compile_formula(a, offsets)?),
+            Box::new(compile_formula(b, offsets)?),
+        ),
+        ("iff", [a, b]) => Formula::Iff(
+            Box::new(compile_formula(a, offsets)?),
+            Box::new(compile_formula(b, offsets)?),
+        ),
+        (name @ ("forall" | "exists"), [a]) => Formula::Quant {
+            universal: name == "forall",
+            body: Box::new(compile_formula(a, offsets)?),
+        },
+        _ => bail!("invalid formula"),
+    })
+}
+
+#[inline]
+fn eval_term(t: Term, env: &[usize]) -> usize {
+    match t {
+        Term::Const(c) => c,
+        Term::Bound(i) => env[env.len() - 1 - i],
+    }
+}
+
+fn holds(f: &Formula, n: usize, state: u128, env: &mut Vec<usize>) -> bool {
+    match f {
+        Formula::Const(b) => *b,
+        Formula::Atom(offset, xs) => {
+            let mut i = 0;
+            for &x in xs {
+                i = i * n + eval_term(x, env);
             }
-        };
-        Ok(match op(p)? {
-            ("atom", [r, xs @ ..]) => {
-                let mut i = 0;
-                for x in xs {
-                    i = i * self.n + value(x)?;
+            ((state >> (offset + i)) & 1) != 0
+        }
+        Formula::Eq(x, y) => eval_term(*x, env) == eval_term(*y, env),
+        Formula::Not(a) => !holds(a, n, state, env),
+        Formula::And(a, b) => holds(a, n, state, env) && holds(b, n, state, env),
+        Formula::Or(a, b) => holds(a, n, state, env) || holds(b, n, state, env),
+        Formula::Implies(a, b) => !holds(a, n, state, env) || holds(b, n, state, env),
+        Formula::Iff(a, b) => holds(a, n, state, env) == holds(b, n, state, env),
+        Formula::Quant { universal, body } => {
+            for x in 0..n {
+                env.push(x);
+                let b = holds(body, n, state, env);
+                env.pop();
+                if b != *universal {
+                    return b;
                 }
-                self.tables[fixed(r)?][i]
             }
-            ("eq", [x, y]) => value(x)? == value(y)?,
-            ("not", [a]) => !self.holds(a, env)?,
-            ("and", [a, b]) => self.holds(a, env)? && self.holds(b, env)?,
-            ("or", [a, b]) => self.holds(a, env)? || self.holds(b, env)?,
-            ("implies", [a, b]) => !self.holds(a, env)? || self.holds(b, env)?,
-            ("iff", [a, b]) => self.holds(a, env)? == self.holds(b, env)?,
-            (name @ ("forall" | "exists"), [a]) => {
-                let universal = name == "forall";
-                for x in 0..self.n {
-                    env.push(x);
-                    let b = self.holds(a, env)?;
-                    env.pop();
-                    if b != universal {
-                        return Ok(b);
-                    }
-                }
-                universal
-            }
-            _ => bail!("invalid formula"),
-        })
+            *universal
+        }
     }
 }
 
 pub fn values(e: &V) -> Result<Vec<Option<Fraction>>> {
     let p = Problem::new(e)?;
-    let mut holes = vec![];
-    let mut tables = vec![];
-    for (r, (_, cells)) in p.tables.iter().enumerate() {
-        let mut row = vec![];
-        for (i, v) in cells.iter().enumerate() {
-            row.push(if hole(v) {
-                holes.push((r, i));
-                false
+    let mut offsets = Vec::with_capacity(p.tables.len());
+    let mut hole_bits = Vec::new();
+    let mut base_state = 0u128;
+    let mut cursor = 0usize;
+    for &(_, cells) in &p.tables {
+        offsets.push(cursor);
+        for v in cells {
+            if hole(v) {
+                hole_bits.push(cursor);
             } else {
                 let Some(x) = fractions::eval(v)? else {
                     return Ok(vec![]);
                 };
-                x.0.is_positive()
-            });
+                if x.0.is_positive() {
+                    base_state |= 1u128 << cursor;
+                }
+            }
+            cursor += 1;
         }
-        tables.push(row);
     }
-    let mut models = vec![];
+    let theory: Vec<Formula> = collect(p.theory.iter().map(|f| compile_formula(f, &offsets)))?;
+    let mut models: Vec<(usize, u128)> = Vec::new();
+    let mut env = Vec::with_capacity(8);
     'world: for code in 0..p.worlds {
-        let mut m = Model {
-            n: p.n,
-            tables: tables.clone(),
-        };
-        for (bit, &(r, i)) in holes.iter().rev().enumerate() {
-            m.tables[r][i] = code & (1 << bit) != 0;
+        let mut state = base_state;
+        for (bit, &pos) in hole_bits.iter().rev().enumerate() {
+            if code & (1 << bit) != 0 {
+                state |= 1u128 << pos;
+            }
         }
-        for f in p.theory {
-            if !m.holds(f, &mut vec![])? {
+        for f in &theory {
+            env.clear();
+            if !holds(f, p.n, state, &mut env) {
                 continue 'world;
             }
         }
-        models.push((code, m));
+        models.push((code, state));
     }
     let scalar = |i: usize| Some(Fraction(Z::from(i), Z::one()));
     let mut out = vec![];
@@ -382,12 +438,15 @@ pub fn values(e: &V) -> Result<Vec<Option<Fraction>>> {
         let (tag, [f]) = op(q)? else {
             bail!("missing query formula")
         };
+        let compiled = compile_formula(f, &offsets)?;
         if tag == "witnesses" || tag == "forced" {
             let universal = tag == "forced";
             for x in 0..p.n {
                 let mut keep = universal;
-                for (_, m) in &models {
-                    if m.holds(f, &mut vec![x])? != universal {
+                for &(_, state) in &models {
+                    env.clear();
+                    env.push(x);
+                    if holds(&compiled, p.n, state, &mut env) != universal {
                         keep = !universal;
                         break;
                     }
@@ -398,11 +457,12 @@ pub fn values(e: &V) -> Result<Vec<Option<Fraction>>> {
             }
         } else {
             let mut count = 0;
-            for (code, m) in &models {
-                if m.holds(f, &mut vec![])? {
+            for &(code, state) in &models {
+                env.clear();
+                if holds(&compiled, p.n, state, &mut env) {
                     count += 1;
                     if tag == "models" {
-                        out.push(scalar(*code));
+                        out.push(scalar(code));
                     }
                 }
             }

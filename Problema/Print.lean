@@ -103,7 +103,7 @@ theorem digits_eq (n : Nat) (k : List Char) : digits n k = chars (Json.digits n)
     | zero => intro n k h; omega
     | succ m ih =>
       intro n k h
-      rw [Json.digits]
+      rw [Json.digits_eq]
       by_cases hn : n < 10
       · have hb := ble_false hn
         simp only [hb, Bool.cond_false, ite_eq_left hn]
@@ -278,7 +278,7 @@ theorem Low.nil : Low [] := by intro c hc; cases hc
 theorem low_digits (n : Nat) : Low (Json.digits n) := by
   induction n using Nat.strongRecOn with
   | ind n ih =>
-    rw [Json.digits]
+    rw [Json.digits_eq]
     split
     · exact .cons (by omega) .nil
     · exact (ih (n / 10) (by omega)).append (.cons (by omega) .nil)

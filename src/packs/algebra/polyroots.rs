@@ -63,25 +63,83 @@ pub fn divisors(c: &Z, trials: &mut usize) -> Result<Vec<u32>> {
     Ok(ds)
 }
 
-// Using the original order of the coefficients, separate even and odd
-// terms to test both signs with a single power sum.
-fn test(cs: &[Z], a: u32, b: u32, out: &mut Vec<Option<Fraction>>) {
-    let mut even = Z::zero();
-    let mut odd = Z::zero();
-    for (i, c) in cs.iter().enumerate() {
-        let power = Z::from(a).pow(i as u32) * Z::from(b).pow((cs.len() - 1 - i) as u32);
-        if i.is_multiple_of(2) {
-            even += c * power;
-        } else {
-            odd += c * power;
+// O(d) homogeneous Horner with a 64-bit modular pre-screen (M = 2^31 - 1)
+// checking both +a/b and -a/b without O(d^2) exponentiation.
+fn horner_zero(cs: &[Z], num: &Z, den: &Z) -> bool {
+    let (mut val, mut pow) = (Z::zero(), Z::one());
+    for c in cs.iter().rev() {
+        val = c * &pow + num * val;
+        pow *= den;
+    }
+    val.is_zero()
+}
+
+pub(crate) fn rational_roots_from_coeffs(
+    row: &[Fraction],
+    integral_only: bool,
+    trials: &mut usize,
+    work: &mut usize,
+) -> Result<Vec<Fraction>> {
+    let d = row.iter().fold(Z::one(), |d, c| d.lcm(&c.1));
+    let cs: Vec<_> = row.iter().map(|c| &c.0 * (&d / &c.1)).collect();
+    let Some(low) = cs.iter().find(|c| !c.is_zero()) else {
+        return Ok(vec![]);
+    };
+    let nums = divisors(low, trials)?;
+    let dens = if integral_only {
+        vec![1]
+    } else {
+        let high = cs
+            .iter()
+            .rfind(|c| !c.is_zero())
+            .context("zero polynomial")?;
+        divisors(high, trials)?
+    };
+    *work += (1 + 2 * nums.len() * dens.len()) * cs.len();
+    ensure!(*work <= 1024, "root evaluation exceeds 1024 terms");
+    const M: u64 = 2_147_483_647;
+    let m_z = Z::from(M);
+    let cs_mod_rev: Vec<u64> = cs
+        .iter()
+        .rev()
+        .map(|c| c.mod_floor(&m_z).to_u64().unwrap())
+        .collect();
+    let mod_zero = |a_m: u64, b_m: u64| -> bool {
+        let (mut val, mut pow) = (0u64, 1u64);
+        for &c in &cs_mod_rev {
+            val = (c * pow + a_m * val) % M;
+            pow = (pow * b_m) % M;
+        }
+        val == 0
+    };
+    let mut out = Vec::new();
+    if cs[0].is_zero() {
+        out.push(Fraction(Z::zero(), Z::one()));
+    }
+    for a in nums {
+        let a_m = u64::from(a) % M;
+        let neg_a_m = if a_m == 0 { 0 } else { M - a_m };
+        for &b in &dens {
+            if a.gcd(&b) == 1 {
+                let b_m = u64::from(b) % M;
+                let pos_ok = mod_zero(a_m, b_m);
+                let neg_ok = mod_zero(neg_a_m, b_m);
+                if pos_ok || neg_ok {
+                    let (az, bz) = (Z::from(a), Z::from(b));
+                    if pos_ok && horner_zero(&cs, &az, &bz) {
+                        out.push(Fraction(az.clone(), bz.clone()));
+                    }
+                    if neg_ok {
+                        let neg_az = -az;
+                        if horner_zero(&cs, &neg_az, &bz) {
+                            out.push(Fraction(neg_az, bz));
+                        }
+                    }
+                }
+            }
         }
     }
-    if (&even + &odd).is_zero() {
-        out.push(Some(Fraction(a.into(), b.into())));
-    }
-    if even == odd {
-        out.push(Some(Fraction(-Z::from(a), b.into())));
-    }
+    Ok(out)
 }
 
 pub fn values(e: &V) -> Result<Vec<Option<Fraction>>> {
@@ -98,35 +156,15 @@ pub fn values(e: &V) -> Result<Vec<Option<Fraction>>> {
             .map(fractions::eval)
             .collect::<Result<_>>()?;
         let Some(row) = row else { continue };
-        let d = row.iter().fold(Z::one(), |d, c| d.lcm(&c.1));
-        let cs: Vec<_> = row.iter().map(|c| &c.0 * (&d / &c.1)).collect();
-        let low = cs.iter().find(|c| !c.is_zero());
         if kind == "infinite" {
-            out.push(Some(Fraction(Z::from(low.is_none()), Z::one())));
+            out.push(Some(Fraction(
+                Z::from(row.iter().all(|c| c.0.is_zero())),
+                Z::one(),
+            )));
             continue;
         }
-        let Some(low) = low else { continue };
-        let nums = divisors(low, &mut trials)?;
-        let dens = if kind == "integral" {
-            vec![1]
-        } else {
-            let high = cs
-                .iter()
-                .rfind(|c| !c.is_zero())
-                .context("zero polynomial")?;
-            divisors(high, &mut trials)?
-        };
-        work += (1 + 2 * nums.len() * dens.len()) * cs.len();
-        ensure!(work <= 1024, "root evaluation exceeds 1024 terms");
-        if cs[0].is_zero() {
-            out.push(Some(Fraction(Z::zero(), Z::one())));
-        }
-        for a in nums {
-            for &b in &dens {
-                if a.gcd(&b) == 1 {
-                    test(&cs, a, b, &mut out);
-                }
-            }
+        for root in rational_roots_from_coeffs(&row, kind == "integral", &mut trials, &mut work)? {
+            out.push(Some(root));
         }
     }
     Ok(out)

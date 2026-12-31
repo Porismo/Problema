@@ -97,10 +97,12 @@ noncomputable def climb (out : Nat → Bool) (k : Nat) : Nat → Nat :=
 /-- So many values of one name are listed at most, on each side of 0. -/
 def reach : Nat := 65536
 
-/-- The same values without repetition. -/
-def once : List Value → List Value
-  | [] => []
-  | v :: vs => if (once vs).contains v then once vs else v :: once vs
+private def onceAcc (acc : List Value) : List Value → List Value
+  | [] => acc
+  | v :: vs => if acc.contains v then onceAcc acc vs else onceAcc (v :: acc) vs
+
+/-- The same values without repetition (keeping the last occurrence, in O(n²) instead of O(2^n)). -/
+def once (vs : List Value) : List Value := onceAcc [] vs.reverse
 
 /-- `k` integers from `a` on. -/
 noncomputable def upward (k : Nat) : Int → List Value :=
@@ -124,10 +126,11 @@ noncomputable def side (n : Nat) (up : Bool) (a b : End) (X : Box) : Option Box 
 
 /-- Look for limits of an integer name on both sides. -/
 noncomputable def probe (n : Nat) (X : Box) : Option Box :=
-  if% (X.find n).whole then
-    (s.side n true (X.find n).low (X.find n).high X).rec none fun X =>
-      s.side n false (X.find n).high (X.find n).low X
-  else some X
+  (X.find n).force fun I =>
+    if% I.whole then
+      (s.side n true I.low I.high X).rec none fun X =>
+        (X.find n).force fun J => s.side n false J.high J.low X
+    else some X
 
 /-- The integers of an interval: the first one and their number. If there are many, the conditions
 can exclude those at the far end. -/
@@ -441,12 +444,15 @@ theorem Fits.side (h : s.Fits y) (hX : X.Holds y) (w : Whole (number y n)) (up :
 
 theorem Fits.probe (h : s.Fits y) (hX : X.Holds y) : ∃ Z, s.probe n X = some Z ∧ Z.Holds y := by
   unfold Search.probe
+  rw [Interval.force_eq]
   cases w : (X.find n).whole
   · exact ⟨X, rfl, hX⟩
   · have w := (hX.find n).whole w
     obtain ⟨Z, e, hZ⟩ := h.side hX w true (X.find n).low (X.find n).high
     dsimp only
     rw [e]
+    dsimp only
+    rw [Interval.force_eq]
     exact h.side hZ w false _ _
 
 theorem start_le {a : Num} {i : Int} (h : a.value ≤ i) : a.ceil.top ≤ i := (a.ceil_le i).mpr h
@@ -550,24 +556,35 @@ theorem upward_once : (k : Nat) → (a : Int) → (upward k a).Nodup
     have h1 : a + 1 ≤ a := h1
     omega
 
-theorem mem_once {v : Value} : {vs : List Value} → (v ∈ once vs ↔ v ∈ vs)
-  | [] => .rfl
+private theorem mem_onceAcc {v : Value} (acc : List Value) :
+    {vs : List Value} → (v ∈ onceAcc acc vs ↔ v ∈ acc ∨ v ∈ vs)
+  | [] => by simp [onceAcc]
   | w :: vs => by
-    rw [once]
+    rw [onceAcc]
     split
     · next h =>
-      have h : w ∈ once vs := by simpa using h
-      rw [mem_once, List.mem_cons]
-      exact ⟨.inr, fun k => k.elim (fun e => e ▸ mem_once.mp h) id⟩
-    · rw [List.mem_cons, List.mem_cons, mem_once]
+      have hw : w ∈ acc := by simpa using h
+      rw [mem_onceAcc, List.mem_cons]
+      exact ⟨fun k => k.elim .inl (fun k => .inr (.inr k)),
+        fun k => k.elim .inl (fun k => k.elim (fun e => .inl (e ▸ hw)) .inr)⟩
+    · rw [mem_onceAcc, List.mem_cons, List.mem_cons]
+      grind
 
-theorem nodup_once : (vs : List Value) → (once vs).Nodup
-  | [] => .nil
+theorem mem_once {v : Value} {vs : List Value} : v ∈ once vs ↔ v ∈ vs := by
+  rw [once, mem_onceAcc]
+  simp
+
+private theorem nodup_onceAcc {acc : List Value} (h : acc.Nodup) :
+    (vs : List Value) → (onceAcc acc vs).Nodup
+  | [] => h
   | w :: vs => by
-    rw [once]
+    rw [onceAcc]
     split
-    · exact nodup_once vs
-    · next h => exact List.nodup_cons.mpr ⟨by simpa using h, nodup_once vs⟩
+    · exact nodup_onceAcc h vs
+    · next hn => exact nodup_onceAcc (List.nodup_cons.mpr ⟨by simpa using hn, h⟩) vs
+
+theorem nodup_once (vs : List Value) : (once vs).Nodup :=
+  nodup_onceAcc .nil vs.reverse
 
 namespace Search
 variable {s : Search} {y : Env} {X : Box} {n : Nat} {vs : List Value}

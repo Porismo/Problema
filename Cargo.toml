@@ -70,6 +70,8 @@ sha2 = "0.10"
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
 
+# `panic = "abort"` is intentionally omitted because `problema` is also a library crate
+# whose callers and test harnesses rely on unwinding across crate boundaries.
 [profile.release]
 lto = "fat"
 codegen-units = 1

@@ -578,7 +578,7 @@ pub fn prove(f: &V, expected: Option<&V>, emit: Option<&Path>) -> Result<V> {
     ensure!(used.len() == binding.len(), "unused parameter");
     let actual = j!({"parameters":binding.keys().collect::<Vec<_>>(),"scope":"all integers","statements":statements,"provenance":replay::check(&source,&targets)?});
     ensure!(
-        serde_json::to_vec(&actual)?.len() < limits::BYTES,
+        verify::fits_limit(&actual, limits::BYTES - 1)?,
         "family certificate too large"
     );
     if let Some(old) = expected {

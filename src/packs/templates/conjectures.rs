@@ -164,6 +164,8 @@ struct Theory {
     heads: Vec<usize>,
     sizes: Vec<usize>,
     uses: Vec<Vec<usize>>,
+    head_bits: Vec<u64>,
+    body_masks: Vec<u64>,
 }
 
 impl Theory {
@@ -172,17 +174,25 @@ impl Theory {
             heads: vec![],
             sizes: vec![],
             uses: vec![vec![]; n],
+            head_bits: vec![],
+            body_masks: vec![],
         };
         for r in rs {
             let [guard, head, body @ ..] = op(r)?.1 else {
                 bail!("incomplete Horn clause")
             };
             if fractions::eval(guard)?.is_some_and(|x| x.0.is_positive()) {
+                let mut bmask = 0u64;
                 for a in body {
-                    t.uses[fixed(a)?].push(t.heads.len());
+                    let idx = fixed(a)?;
+                    t.uses[idx].push(t.heads.len());
+                    bmask |= 1u64 << idx;
                 }
-                t.heads.push(fixed(head)?);
+                let h = fixed(head)?;
+                t.heads.push(h);
                 t.sizes.push(body.len());
+                t.head_bits.push(1u64 << h);
+                t.body_masks.push(bmask);
             }
         }
         Ok(t)
@@ -215,22 +225,69 @@ impl Theory {
         depth
     }
 
+    /// Zero-allocation bitmask Horn closure check (all atom indices < 64).
+    fn reaches(&self, mut known: u64, goal_bit: u64) -> bool {
+        if known & goal_bit != 0 {
+            return true;
+        }
+        loop {
+            let before = known;
+            for (&h, &b) in self.head_bits.iter().zip(&self.body_masks) {
+                if b & !known == 0 {
+                    known |= h;
+                }
+            }
+            if known & goal_bit != 0 {
+                return true;
+            }
+            if known == before {
+                return false;
+            }
+        }
+    }
+
+    /// Atoms in the backward cone of `g`: only hypotheses inside this cone can
+    /// belong to a minimal explanation of `g`.
+    fn relevant_cone(&self, g: usize) -> u64 {
+        let mut cone = 1u64 << g;
+        loop {
+            let before = cone;
+            for (&h, &b) in self.head_bits.iter().zip(&self.body_masks) {
+                if cone & h != 0 {
+                    cone |= b;
+                }
+            }
+            if cone == before {
+                return cone;
+            }
+        }
+    }
+
     fn explain(&self, pool: &[usize], g: usize) -> Vec<u64> {
-        let mut minimal = vec![];
+        let goal_bit = 1u64 << g;
+        if self.reaches(0, goal_bit) {
+            return vec![0];
+        }
+        let cone = self.relevant_cone(g);
+        let pool_bits: Vec<u64> = pool.iter().rev().map(|&x| 1u64 << x).collect();
+        let mut minimal: Vec<u64> = vec![];
         // Smaller position masks precede all their strict supersets. The
         // first hypothesis carries the highest position bit.
-        for code in 0..1usize << pool.len() {
-            let h = pool
-                .iter()
-                .rev()
-                .enumerate()
-                .filter_map(|(i, &x)| (code >> i & 1 == 1).then_some(x))
-                .collect::<Vec<_>>();
-            let mask = h.iter().fold(0u64, |m, x| m | 1 << x);
+        for code in 1..1usize << pool.len() {
+            let mut mask = 0u64;
+            let mut c = code;
+            while c != 0 {
+                let i = c.trailing_zeros() as usize;
+                mask |= pool_bits[i];
+                c &= c - 1;
+            }
+            if mask & !cone != 0 {
+                continue;
+            }
             if minimal.iter().any(|&s| s != mask && s & mask == s) {
                 continue;
             }
-            if self.heights(&h)[g].is_some() {
+            if self.reaches(mask, goal_bit) {
                 minimal.push(mask);
             }
         }
@@ -246,13 +303,16 @@ pub fn values(e: &V) -> Result<Vec<Option<Fraction>>> {
     let (n, rs, qs) = problem(e)?;
     let t = Theory::new(n, rs)?;
     let mut out = vec![];
+    let mut height_cache: Map<Vec<usize>, Vec<Option<usize>>> = Map::new();
     for q in qs {
         let h = collect(op(&q[1])?.1.iter().map(fixed))?;
         if q[0] == "explain" {
             out.extend(t.explain(&h, fixed(&q[2])?).into_iter().map(scalar));
             continue;
         }
-        let depths = t.heights(&h);
+        let depths = height_cache
+            .entry(h.clone())
+            .or_insert_with(|| t.heights(&h));
         let true_atoms = depths.iter().enumerate().filter_map(|(a, d)| d.map(|_| a));
         match op(q)? {
             ("theorems", [_]) => out.extend(true_atoms.map(scalar)),

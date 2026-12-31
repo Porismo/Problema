@@ -361,10 +361,19 @@ pub fn expand(e: &V, n: usize) -> Result<Option<Table>> {
             }
         }
         Ok(("pow", [p, k])) => {
-            let Some(a) = child(p)? else { return Ok(None) };
+            let Some(mut base) = child(p)? else {
+                return Ok(None);
+            };
             let mut out = constant(n, whole(1));
-            for _ in 0..degree(k)? {
-                out = product(&out, &a);
+            let mut exp = degree(k)?;
+            while exp > 0 {
+                if exp & 1 == 1 {
+                    out = product(&out, &base);
+                }
+                exp >>= 1;
+                if exp > 0 {
+                    base = product(&base, &base);
+                }
             }
             out
         }
@@ -377,8 +386,15 @@ pub fn expand(e: &V, n: usize) -> Result<Option<Table>> {
     }))
 }
 
+fn rot_mul(a: &Fraction, b: &Fraction, c: &Fraction, s: &Fraction) -> (Fraction, Fraction) {
+    (
+        add(&mul(a, c), &neg(&mul(b, s))),
+        add(&mul(b, c), &mul(a, s)),
+    )
+}
+
 fn evaluate(table: &Table, xs: &[V]) -> Result<Option<Fraction>> {
-    let mut points = Vec::new();
+    let mut points = Vec::with_capacity(xs.len());
     for x in xs {
         let (Some(c), Some(s)) = (fractions::eval(&x[1])?, fractions::eval(&x[2])?) else {
             return Ok(None);
@@ -388,16 +404,38 @@ fn evaluate(table: &Table, xs: &[V]) -> Result<Option<Fraction>> {
         }
         points.push((c, s));
     }
+    let mut max_freq = vec![0usize; points.len()];
+    for (_, k) in table.keys() {
+        for (m, &f) in max_freq.iter_mut().zip(k) {
+            *m = (*m).max(f.unsigned_abs() as usize);
+        }
+    }
+    // Precompute (cos(r*theta), sin(r*theta)) once per coordinate up to max |freq|.
+    let mut rots = Vec::with_capacity(points.len());
+    for ((c, s), &mf) in points.iter().zip(&max_freq) {
+        let mut row = Vec::with_capacity(mf + 1);
+        row.push((whole(1), whole(0)));
+        if mf >= 1 {
+            row.push((c.clone(), s.clone()));
+            for r in 2..=mf {
+                let (pa, pb) = &row[r - 1];
+                row.push(rot_mul(pa, pb, c, s));
+            }
+        }
+        rots.push(row);
+    }
     let mut out = whole(0);
     for ((sine, k), v) in table {
         let (mut a, mut b) = (whole(1), whole(0));
-        for (&freq, (c, s)) in k.iter().zip(&points) {
-            let s = if freq < 0 { neg(s) } else { s.clone() };
-            for _ in 0..freq.abs() {
-                (a, b) = (
-                    add(&mul(&a, c), &neg(&mul(&b, &s))),
-                    add(&mul(&b, c), &mul(&a, &s)),
-                );
+        for (&freq, row) in k.iter().zip(&rots) {
+            if freq == 0 {
+                continue;
+            }
+            let (rc, rs) = &row[freq.unsigned_abs() as usize];
+            if freq < 0 {
+                (a, b) = rot_mul(&a, &b, rc, &neg(rs));
+            } else {
+                (a, b) = rot_mul(&a, &b, rc, rs);
             }
         }
         out = add(&out, &mul(v, if *sine { &b } else { &a }));
@@ -410,17 +448,23 @@ pub fn values(e: &V) -> Result<Vec<Option<Fraction>>> {
     let Some(source) = expand(p, n)? else {
         return Ok(vec![]);
     };
+    let dc = (false, vec![0; n]);
     collect(qs.iter().map(|q| match op(q)? {
         ("identity", [x]) => Ok(expand(x, n)?.map(|t| whole(i32::from(source == t)))),
         ("offset", [x]) => {
-            let Some(mut t) = expand(x, n)? else {
+            let Some(t) = expand(x, n)? else {
                 return Ok(None);
             };
-            let mut a = source.clone();
-            let dc = (false, vec![0; n]);
-            let u = a.remove(&dc).unwrap_or_else(|| whole(0));
-            let v = t.remove(&dc).unwrap_or_else(|| whole(0));
-            Ok((a == t).then(|| add(&u, &neg(&v))))
+            let equal_non_dc = source
+                .iter()
+                .filter(|(k, _)| *k != &dc)
+                .eq(t.iter().filter(|(k, _)| *k != &dc));
+            if !equal_non_dc {
+                return Ok(None);
+            }
+            let u = source.get(&dc).cloned().unwrap_or_else(|| whole(0));
+            let v = t.get(&dc).cloned().unwrap_or_else(|| whole(0));
+            Ok(Some(add(&u, &neg(&v))))
         }
         ("evaluate", xs) => evaluate(&source, xs),
         _ => bail!("invalid trigonometric query"),

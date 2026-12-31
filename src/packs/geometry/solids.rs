@@ -163,8 +163,57 @@ impl Shape {
         }
     }
 
-    // Clear denominators independently on each axis. A run of occupied
-    // cells has two end faces. Count its start and double the area.
+    fn rasterize(&self, cuts: &[Vec<Fraction>; 3], nx: usize, ny: usize, nz: usize) -> Vec<bool> {
+        let total = nx * ny * nz;
+        match self {
+            Self::Block(b) => {
+                let mut grid = vec![false; total];
+                let rx =
+                    cuts[0].partition_point(|c| c < &b[0])..cuts[0].partition_point(|c| c < &b[3]);
+                let ry =
+                    cuts[1].partition_point(|c| c < &b[1])..cuts[1].partition_point(|c| c < &b[4]);
+                let rz =
+                    cuts[2].partition_point(|c| c < &b[2])..cuts[2].partition_point(|c| c < &b[5]);
+                for i in rx {
+                    for j in ry.clone() {
+                        let base = (i * ny + j) * nz;
+                        for k in rz.clone() {
+                            grid[base + k] = true;
+                        }
+                    }
+                }
+                grid
+            }
+            Self::Union(s, t) => {
+                let mut a = s.rasterize(cuts, nx, ny, nz);
+                let b = t.rasterize(cuts, nx, ny, nz);
+                for (x, y) in a.iter_mut().zip(b) {
+                    *x |= y;
+                }
+                a
+            }
+            Self::Intersection(s, t) => {
+                let mut a = s.rasterize(cuts, nx, ny, nz);
+                let b = t.rasterize(cuts, nx, ny, nz);
+                for (x, y) in a.iter_mut().zip(b) {
+                    *x &= y;
+                }
+                a
+            }
+            Self::Difference(s, t) => {
+                let mut a = s.rasterize(cuts, nx, ny, nz);
+                let b = t.rasterize(cuts, nx, ny, nz);
+                for (x, y) in a.iter_mut().zip(b) {
+                    *x &= !y;
+                }
+                a
+            }
+        }
+    }
+
+    // Clear denominators independently on each axis. Rasterize block index
+    // ranges once (zero Fraction comparisons in the 3D loop) and factor the
+    // volume/surface sums to O(N^2) BigInt multiplications.
     fn measure(&self, mut cuts: [Vec<Fraction>; 3], surface: bool) -> Result<Option<Fraction>> {
         for xs in &mut cuts {
             xs.sort();
@@ -180,36 +229,74 @@ impl Shape {
                 .map(|p| scale(&p[1]) - scale(&p[0]))
                 .collect::<Vec<_>>()
         });
-        let mut occupied = vec![];
-        let mut total = Z::zero();
-        for (i, x) in dx.iter().enumerate() {
-            for (j, y) in dy.iter().enumerate() {
-                for (k, z) in dz.iter().enumerate() {
-                    let inside = self.contains([&cuts[0][i], &cuts[1][j], &cuts[2][k]]);
-                    let n = occupied.len();
-                    occupied.push(inside);
-                    if !inside {
-                        continue;
+        let (nx, ny, nz) = (dx.len(), dy.len(), dz.len());
+        let occupied = self.rasterize(&cuts, nx, ny, nz);
+        let total = if !surface {
+            let mut vol = Z::zero();
+            for (i, x) in dx.iter().enumerate() {
+                let mut slice = Z::zero();
+                for (j, y) in dy.iter().enumerate() {
+                    let base = (i * ny + j) * nz;
+                    let mut strip = Z::zero();
+                    for (k, z) in dz.iter().enumerate() {
+                        if occupied[base + k] {
+                            strip += z;
+                        }
                     }
-                    if !surface {
-                        total += x * y * z;
-                        continue;
-                    }
-                    if i == 0 || !occupied[n - dy.len() * dz.len()] {
-                        total += y * z * &den[0]
-                    }
-                    if j == 0 || !occupied[n - dz.len()] {
-                        total += x * z * &den[1]
-                    }
-                    if k == 0 || !occupied[n - 1] {
-                        total += x * y * &den[2]
+                    if !strip.is_zero() {
+                        slice += y * strip;
                     }
                 }
+                if !slice.is_zero() {
+                    vol += x * slice;
+                }
             }
-        }
-        if surface {
-            total *= 2;
-        }
+            vol
+        } else {
+            let stride_x = ny * nz;
+            let (mut ax, mut ay, mut az) = (Z::zero(), Z::zero(), Z::zero());
+            for (i, x_len) in dx.iter().enumerate() {
+                let mut y_strip_total = Z::zero();
+                let mut z_strip_total = Z::zero();
+                for (j, y_len) in dy.iter().enumerate() {
+                    let base = i * stride_x + j * nz;
+                    let mut x_z = Z::zero();
+                    let mut y_z = Z::zero();
+                    let mut z_count = 0usize;
+                    for (k, z_len) in dz.iter().enumerate() {
+                        let idx = base + k;
+                        if !occupied[idx] {
+                            continue;
+                        }
+                        if i == 0 || !occupied[idx - stride_x] {
+                            x_z += z_len;
+                        }
+                        if j == 0 || !occupied[idx - nz] {
+                            y_z += z_len;
+                        }
+                        if k == 0 || !occupied[idx - 1] {
+                            z_count += 1;
+                        }
+                    }
+                    if !x_z.is_zero() {
+                        ax += y_len * x_z;
+                    }
+                    if !y_z.is_zero() {
+                        y_strip_total += y_z;
+                    }
+                    if z_count > 0 {
+                        z_strip_total += y_len * z_count;
+                    }
+                }
+                if !y_strip_total.is_zero() {
+                    ay += x_len * y_strip_total;
+                }
+                if !z_strip_total.is_zero() {
+                    az += x_len * z_strip_total;
+                }
+            }
+            (ax * &den[0] + ay * &den[1] + az * &den[2]) * 2
+        };
         let v = Fraction::new(total, den.into_iter().product()).context("invalid solid scale")?;
         ensure!(
             v.0.bits() <= 8192 && v.1.bits() <= 8192,

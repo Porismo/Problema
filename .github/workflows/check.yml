@@ -52,10 +52,11 @@ jobs:
           lake env lean -DwarningAsError=true examples/Compositions.lean
           lake env lean -DwarningAsError=true tests/Composition.lean
           lake env lean -DwarningAsError=true tests/General.lean
-      - name: Check formatting, clippy across feature matrices, and crate packaging
+      - name: Check formatting, clippy across feature matrices, Perf-Canon gates, and crate packaging
         if: matrix.suite == 'builds'
         run: |
           cargo fmt --all --check
+          cargo test --locked --no-default-features --test perf_canon
           for switches in "" cli algebra analysis geometry topology probability combinatorics templates math math,cli full,cli; do
             cargo clippy --locked --all-targets --no-default-features --features "$switches" -- -D warnings
           done

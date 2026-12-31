@@ -61,10 +61,9 @@ The part that is multiplied by `x` counts at the lower end of `J` if it is never
 noncomputable def along (J : Interval) (ns : List Nat) (least : Form ns → End)
     (p : List (Form ns)) : Option (Form ns) :=
   p.rec (some (constant (.point .zero) ns)) fun c rest R => rest.rec (some c) fun _ _ _ =>
-    R.rec none fun R =>
-      if% (least R).nonneg then J.low.rec none fun a => some (add ns c (scale (.point a) ns R))
-      else J.high.rec none fun b => (least R).rec none fun l =>
-        some (add ns c (constant (.point (b.mul l).neg) ns))
+    R.rec none fun R => (least R).rec none fun l =>
+      if% l.nonneg then J.low.rec none fun a => some (add ns c (scale (.point a) ns R))
+      else J.high.rec none fun b => some (add ns c (constant (.point (b.mul l).neg) ns))
 
 /-- `c - d² / (4 u)`, which is not above `c + d x + e x²` for `e ≥ u > 0`. -/
 noncomputable def square (ns : List Nat) (least : Form ns → End) (c d e : Form ns) :
@@ -73,6 +72,10 @@ noncomputable def square (ns : List Nat) (least : Form ns → End) (c d e : Form
     if% u.positive then
       some (add ns c (scale (.point ((u.mul (.int 4)).inverse.neg)) ns (mul ns d d)))
     else none
+
+/-- Force `a` once before checking positivity so call-by-name kernels never duplicate `least`. -/
+private noncomputable def keepPositive (a : End) (b : Unit → End) : End :=
+  a.rec (b ()) fun u => u.force fun u => if% u.positive then some u else End.both (some u) (b ())
 
 /-- An end of the values of a polynomial for the numbers in a box. -/
 noncomputable def least (X : Box) (ns : List Nat) : Form ns → End :=
@@ -84,7 +87,7 @@ noncomputable def least (X : Box) (ns : List Nat) : Form ns → End :=
       else (horner J (p.map fun c => ⟨least c, least (neg ns c), false⟩)).low
     match p with
     | [c, d, e] =>
-      if% ends.positive then ends else ends.both ((square ns least c d e).rec none least)
+      keepPositive ends fun _ => (square ns least c d e).rec none least
     | _ => ends
 
 /-- The numbers, if each interval has only one. -/
@@ -197,10 +200,11 @@ noncomputable def mod (A B : Number) : Number :=
     some ⟨some .zero, (J.low.either J.high).add (some .one), true⟩
   { image
     narrow := fun T X => (A.image X).rec none fun I =>
-      if% (I.add T.neg).apart then
-        let size := (I.add T.neg).low.either (I.add T.neg).high
-        B.narrow ⟨size, size, false⟩ X
-      else some X
+      (I.add T.neg).force fun D =>
+        if% D.apart then
+          let size := D.low.either D.high
+          B.narrow ⟨size, size, false⟩ X
+        else some X
     form := flat image }
 
 noncomputable def max (A B : Number) : Number :=
@@ -421,10 +425,9 @@ theorem along_le {ns : List Nat} {J : Interval} {x : Rat} (hx : 0 ≤ x) (hJ : J
   | [_], _, ⟨a, _, ha, rfl, rfl⟩, _, rfl =>
     ⟨a, ha, same_le (by rw [Rat.mul_zero, Rat.add_zero])⟩
   | c :: d :: p, _, ⟨a, b, ha, hb, rfl⟩, R, e => by
-    change (along J ns least (d :: p)).rec none (fun R => if% (least R).nonneg
-      then J.low.rec none fun a => some (add ns c (scale (.point a) ns R))
-      else J.high.rec none fun b => (least R).rec none fun l =>
-        some (add ns c (constant (.point (b.mul l).neg) ns))) = some R at e
+    change (along J ns least (d :: p)).rec none (fun R => (least R).rec none fun l =>
+      if% l.nonneg then J.low.rec none fun a => some (add ns c (scale (.point a) ns R))
+      else J.high.rec none fun b => some (add ns c (constant (.point (b.mul l).neg) ns))) = some R at e
     cases k : along J ns least (d :: p) with
     | none => rw [k] at e; nomatch e
     | some S =>
@@ -433,25 +436,26 @@ theorem along_le {ns : List Nat} {J : Interval} {x : Rat} (hx : 0 ≤ x) (hJ : J
       have low := low S s hs
       obtain ⟨l, h, _⟩ := J
       dsimp only at e
-      generalize least S = m at e low
-      cases e1 : m.nonneg <;> rw [e1] at e
-      · cases h with
-        | none => nomatch e
-        | some h =>
-          cases m with
+      cases hm : least S with
+      | none => rw [hm] at e; nomatch e
+      | some m =>
+        rw [hm] at e low
+        dsimp only at e
+        cases e1 : m.nonneg <;> rw [e1] at e
+        · cases h with
           | none => nomatch e
-          | some m =>
+          | some h =>
             cases e
             refine ⟨_, add_has ns ha (constant_has (.point _) ns), Rat.add_le_add_left.mpr ?_⟩
             rw [Num.neg_value, Num.mul_value]
             exact Interval.product_high hJ.high.get hx (Rat.le_of_lt (Num.not_nonneg e1))
               (Rat.le_trans low.get le)
-      · cases l with
-        | none => nomatch e
-        | some l =>
-          cases e
-          refine ⟨_, add_has ns ha (scale_has (.point l) ns hs), Rat.add_le_add_left.mpr ?_⟩
-          exact Interval.product_low hJ.low.get hx (low.nonneg e1) le
+        · cases l with
+          | none => nomatch e
+          | some l =>
+            cases e
+            refine ⟨_, add_has ns ha (scale_has (.point l) ns hs), Rat.add_le_add_left.mpr ?_⟩
+            exact Interval.product_low hJ.low.get hx (low.nonneg e1) le
 
 theorem square_nonneg (a : Rat) : 0 ≤ a * a := by
   rcases Rat.le_total (a := 0) (b := a) with h | h
@@ -490,11 +494,16 @@ theorem square_le {ns : List Nat} {x : Rat} {least : Form ns → End} (low : Low
     rw [Num.neg_value, Num.inverse_value _ ne, Num.mul_value]
     exact square_low hu low.get
 
-theorem either_low {a b : End} (h : a.Below q) (k : b.Below q) :
-    End.Below (if% a.positive then a else a.both b) q := by
-  cases a.positive
-  · exact h.both k
-  · exact h
+theorem either_low {a : End} {b : Unit → End} (h : a.Below q) (k : (b ()).Below q) :
+    End.Below (keepPositive a b) q := by
+  cases a with
+  | none => exact k
+  | some u =>
+    dsimp only [keepPositive]
+    rw [Num.force_eq]
+    cases u.positive
+    · exact h.both k
+    · exact h
 
 theorem least_below {X : Box} (hX : X.Holds y) : (ns : List Nat) → Lower y ns (least X ns)
   | [], _, _, h => Interval.Has.low h
@@ -528,7 +537,7 @@ theorem least_below {X : Box} (hX : X.Holds y) : (ns : List Nat) → Lower y ns 
     · exact ends
     · exact ends
     · exact ends
-    · exact either_low ends (best fun S k => square_le low h k)
+    · exact either_low (b := fun _ => _) ends (best fun S k => square_le low h k)
     · exact ends
 
 theorem exact_has {x : Rat} : {p : List Interval} → {q : Rat} → {cs : List Rat} →
@@ -864,6 +873,7 @@ theorem mod_holds {i j : Int} (hj : j ≠ 0) (h : A.Holds y (i : Rat)) (k : B.Ho
   dsimp only [mod]
   rw [e]
   dsimp only
+  rw [Interval.force_eq]
   have hD := hI.add hT.neg
   cases e1 : (I.add T.neg).apart
   · exact ⟨X, rfl, hX⟩

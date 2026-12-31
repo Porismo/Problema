@@ -188,18 +188,68 @@ impl Layout {
         V::Array(ws)
     }
 
-    // Only search for a witness here. The diagnostic must still pass
-    // both proof checkers against the two independent set readings.
-    pub fn observe(&self, p: &V, row: &V) -> Result<V> {
-        let bits = self.encode(row)?;
-        let program = self.program(p)?;
-        let mut out: Vec<bool> = vec![];
-        for gate in program.gates {
+    /// Encode a public set/relation assignment directly into a packed `u128` bitmask
+    /// (since `labels.len() <= 128`), avoiding intermediate JSON objects and `format!("m{i}")`.
+    pub fn encode_bits(&self, row: &V) -> Result<u128> {
+        fields(
+            row,
+            &self
+                .vars
+                .iter()
+                .map(|x| x.name.as_str())
+                .collect::<Vec<_>>(),
+        )?;
+        let mut mask = 0u128;
+        for slot in &self.vars {
+            let width = self.dims(&slot.shape).1;
+            for member in array(&row[&slot.name])? {
+                let args = if slot.shape.1.is_some() {
+                    array(member)?
+                } else {
+                    std::slice::from_ref(member)
+                };
+                let (i, j) = self.position(&slot.shape, args)?;
+                let bit = slot.offset + limits::cell(i, j, width);
+                let flag = 1u128 << bit;
+                ensure!(mask & flag == 0, "duplicate set member");
+                mask |= flag;
+            }
+        }
+        Ok(mask)
+    }
+
+    /// Decode a packed `u128` bitmask back into a public set/relation JSON assignment.
+    pub fn decode_bits(&self, mask: u128) -> V {
+        let mut out = j!({});
+        for v in &self.vars {
+            let mut members = vec![];
+            for (offset, tag) in self.labels[v.offset..v.offset + v.len].iter().enumerate() {
+                let i = v.offset + offset;
+                if (mask >> i) & 1 != 0 {
+                    members.push(if v.shape.1.is_some() {
+                        j!([tag[1], tag[2]])
+                    } else {
+                        tag[1].clone()
+                    });
+                }
+            }
+            out[&v.name] = V::Array(members);
+        }
+        out
+    }
+
+    /// Evaluate a precompiled set circuit and optional weights directly on a packed `u128`
+    /// bitmask (zero per-row circuit recompilation or JSON bit encoding, Law 6 & Law 9).
+    pub fn observe_compiled(&self, program: &Program, weights: Option<&[Z]>, row: &V) -> Result<V> {
+        let mask = self.encode_bits(row)?;
+        let n = program.names.len();
+        let mut out = Vec::with_capacity(program.gates.len());
+        for gate in &program.gates {
             out.push(match gate {
-                Gate::Bit(i) => bits[&program.names[program.names.len() - 1 - i]] == true,
-                Gate::Literal(b) | Gate::Guard(_, Some(b)) => b,
+                Gate::Bit(i) => (mask >> (n - 1 - i)) & 1 != 0,
+                Gate::Literal(b) | Gate::Guard(_, Some(b)) => *b,
                 Gate::Guard(_, None) => bail!("unexpected parameter"),
-                Gate::If(x, y, z) => out[if out[x] { y } else { z }],
+                Gate::If(x, y, z) => out[if out[*x] { *y } else { *z }],
             });
         }
         let mut value_at = j!({"scope":true,"rule":out[program.root]});
@@ -207,17 +257,30 @@ impl Layout {
             if let Some(i) = program.claim {
                 value_at["claim"] = j!(out[i]);
             }
-            if has(p, "cost") {
+            if let Some(ws) = weights {
                 let mut sum = Z::zero();
-                for (w, name) in self.weights(p)?.iter().zip(&program.names) {
-                    if bits[name] == true {
-                        sum += int(w)?;
-                    }
+                let mut m = mask;
+                while m != 0 {
+                    let bit = m.trailing_zeros() as usize;
+                    sum += &ws[bit];
+                    m &= m - 1;
                 }
                 value_at["cost"] = value(sum);
             }
         }
         Ok(value_at)
+    }
+
+    // Only search for a witness here. The diagnostic must still pass
+    // both proof checkers against the two independent set readings.
+    pub fn observe(&self, p: &V, row: &V) -> Result<V> {
+        let program = self.program(p)?;
+        let weights = if has(p, "cost") {
+            Some(collect(self.weights(p)?.iter().map(int))?)
+        } else {
+            None
+        };
+        self.observe_compiled(&program, weights.as_deref(), row)
     }
 
     // A coefficient can charge a whole set, or each cell separately.

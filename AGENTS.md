@@ -18,7 +18,7 @@ This repository is governed by the single **Porismo Performance Canon** at <http
 **Declared Substrate & Domain Profiles:**
 
 - **Exactness & Search:** `Strict-Exact` (zero approximate answers; every answer carries kernel-checked Fidelity/Stated, Coverage, and Coherence + Validity or formal Refutation).
-- **Substrate & Safety:** `Safe-Rust Exact-BigInt` (`#![forbid(unsafe_code)]`, zero explicit SIMD intrinsics, `num-bigint`/`num-integer`, gold-standard `[profile.release]` with `lto = "fat"`, `codegen-units = 1`, `strip = "symbols"`, plus feature-gated Lean 4 modules compiled minimally via `build.rs`).
+- **Substrate & Safety:** `Safe-Rust Exact-BigInt` (`#![forbid(unsafe_code)]`, zero explicit SIMD intrinsics, `num-bigint`/`num-integer`, gold-standard `[profile.release]` with `lto = "fat"`, `codegen-units = 1`, `strip = "symbols"`, plus feature-gated Lean 4 modules compiled minimally via `build.rs`; set `PROBLEMA_NO_CACHE=1` or `NO_CACHE=1` to bypass cached `.lake` builds for cold-cache measurement).
 - **Concurrency & Cadence:** `Single-Threaded Core` (deterministic execution; each proof subprocess retains its bounded timeout in `src/replay.rs`).
 - **Verification:** `Dual-Kernel Formal` (Lean 4.37.1 + Nanoda allowing only `propext`, `Classical.choice`, and `Quot.sound`, plus Kani `0.68.0` verification of `src/limits.rs`).
 
@@ -26,6 +26,7 @@ This repository is governed by the single **Porismo Performance Canon** at <http
 
 ```sh
 cargo fmt --all --check
+cargo test --locked --no-default-features --test perf_canon
 for switches in "" cli algebra analysis geometry topology probability combinatorics templates math math,cli full,cli; do
   cargo clippy --locked --all-targets --no-default-features --features "$switches" -- -D warnings
 done

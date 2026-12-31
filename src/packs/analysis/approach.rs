@@ -93,48 +93,71 @@ fn coefficients(v: &V) -> Result<Option<Vec<Fraction>>> {
     cs.iter().map(fractions::eval).collect()
 }
 
-fn derivative(cs: Vec<Fraction>) -> Result<Vec<Fraction>> {
-    collect(
-        cs.into_iter()
-            .enumerate()
-            .skip(1)
-            .map(|(i, c)| Fraction::new(c.0 * i, c.1).context("invalid derivative coefficient")),
-    )
+fn horner_int(cs: &[Z], num: &Z, den: &Z) -> Z {
+    let (mut val, mut pow) = (Z::zero(), Z::one());
+    for c in cs.iter().rev() {
+        val = c * &pow + num * val;
+        pow *= den;
+    }
+    val
 }
 
-// The first order for which either derivative is nonzero decides the
-// limit. Equal orders cancel the same factorial in the quotient.
-fn branch(v: &V, a: &Fraction) -> Result<Option<Fraction>> {
-    let (p, q) = match op(v)? {
-        ("values", _) => (coefficients(v)?, Some(vec![Fraction(Z::one(), Z::one())])),
-        ("over", [u, w]) => (coefficients(u)?, coefficients(w)?),
-        _ => bail!("expected rational function"),
-    };
-    let (Some(mut p), Some(mut q)) = (p, q) else {
-        return Ok(None);
-    };
-    let eval = |cs: &[Fraction]| {
-        cs.iter()
-            .rev()
-            .try_fold(Fraction(Z::zero(), Z::one()), |x, c| {
-                let d = x.1 * &a.1;
-                Fraction::new(x.0 * &a.0 * &c.1 + &c.0 * &d, d * &c.1)
-                    .context("invalid polynomial arithmetic")
-            })
-    };
-    while !q.is_empty() {
-        let (x, y) = (eval(&p)?, eval(&q)?);
-        if !x.0.is_zero() || !y.0.is_zero() {
-            let r = Fraction::new(x.0 * y.1, x.1 * y.0);
+fn deriv_int(cs: Vec<Z>) -> Vec<Z> {
+    cs.into_iter()
+        .enumerate()
+        .skip(1)
+        .map(|(i, c)| c * i)
+        .collect()
+}
+
+// Clear denominators once and evaluate derivatives in Z[x] with O(d) Horner.
+pub(crate) fn eval_ratio(p: &[Fraction], q: &[Fraction], a: &Fraction) -> Result<Option<Fraction>> {
+    let dp = p.iter().fold(Z::one(), |d, c| d.lcm(&c.1));
+    let dq = q.iter().fold(Z::one(), |d, c| d.lcm(&c.1));
+    let mut p_int: Vec<Z> = p.iter().map(|c| &c.0 * (&dp / &c.1)).collect();
+    let mut q_int: Vec<Z> = q.iter().map(|c| &c.0 * (&dq / &c.1)).collect();
+    while !q_int.is_empty() {
+        let vp = horner_int(&p_int, &a.0, &a.1);
+        let vq = horner_int(&q_int, &a.0, &a.1);
+        if !vp.is_zero() || !vq.is_zero() {
+            if vq.is_zero() {
+                return Ok(None);
+            }
+            if vp.is_zero() {
+                return Ok(Some(Fraction(Z::zero(), Z::one())));
+            }
+            let p_deg = p_int.len() - 1;
+            let q_deg = q_int.len() - 1;
+            let (mut num, mut den) = (vp * &dq, vq * &dp);
+            if p_deg > q_deg {
+                den *= a.1.pow((p_deg - q_deg) as u32);
+            } else if q_deg > p_deg {
+                num *= a.1.pow((q_deg - p_deg) as u32);
+            }
+            let r = Fraction::new(num, den);
             if let Some(v) = &r {
                 ensure!(v.0.bits() <= 8192 && v.1.bits() <= 8192, "limit too large");
             }
             return Ok(r);
         }
-        p = derivative(p)?;
-        q = derivative(q)?;
+        p_int = deriv_int(p_int);
+        q_int = deriv_int(q_int);
     }
     Ok(None)
+}
+
+// The first order for which either derivative is nonzero decides the
+// limit. Equal orders cancel the same factorial in the quotient.
+pub(crate) fn branch(v: &V, a: &Fraction) -> Result<Option<Fraction>> {
+    let (p, q) = match op(v)? {
+        ("values", _) => (coefficients(v)?, Some(vec![Fraction(Z::one(), Z::one())])),
+        ("over", [u, w]) => (coefficients(u)?, coefficients(w)?),
+        _ => bail!("expected rational function"),
+    };
+    let (Some(p), Some(q)) = (p, q) else {
+        return Ok(None);
+    };
+    eval_ratio(&p, &q, a)
 }
 
 pub fn values(e: &V) -> Result<Vec<Option<Fraction>>> {

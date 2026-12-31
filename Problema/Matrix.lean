@@ -103,26 +103,39 @@ theorem product_exact (a : Table m n) (b : Table n k) : mul a b = lookup (produc
   funext i j
   exact List.sum_eq_foldl
 
-/-- Binary powering over exact products. -/
-def fast (a : Table n n) (e : Nat) : Rows n n :=
-  if h : e = 0 then tabulate (unit n)
-  else
-    let half := lookup (fast a (e / 2))
-    let square := product half half
-    if e % 2 = 0 then square else product (lookup square) a
-termination_by e
-decreasing_by omega
+private def fastAux : Nat → Table n n → Nat → Rows n n
+  | 0, _, _ => tabulate (unit n)
+  | fuel + 1, a, e =>
+    if e = 0 then tabulate (unit n)
+    else
+      let half := lookup (fastAux fuel a (e / 2))
+      let square := product half half
+      if e % 2 = 0 then square else product (lookup square) a
 
-theorem fast_exact (a : Table n n) (e : Nat) : power a e = lookup (fast a e) := by
-  induction e using Nat.strongRecOn with
-  | ind e ih =>
-    rw [fast]
+/-- Binary powering over exact products (structurally recursive, zero `WellFounded.fix`). -/
+def fast (a : Table n n) (e : Nat) : Rows n n :=
+  fastAux (e.log2 + 1) a e
+
+private theorem fastAux_exact (fuel : Nat) (a : Table n n) (e : Nat) (h : e < 2 ^ fuel) :
+    power a e = lookup (fastAux fuel a e) := by
+  induction fuel generalizing e with
+  | zero =>
+    have he : e = 0 := by omega
+    subst he; rw [fastAux, tabulate_exact, power]
+  | succ fuel ih =>
+    rw [fastAux]
     split
     · subst e; rw [tabulate_exact, power]
-    · dsimp only
-      split <;> simp only [← ih (e/2) (by omega), ← product_exact, ← power_add]
+    · have h2 : e / 2 < 2 ^ fuel := by
+        have : 2 ^ (fuel + 1) = 2 * 2 ^ fuel := by rw [Nat.pow_succ, Nat.mul_comm]
+        omega
+      dsimp only
+      split <;> simp only [← ih (e / 2) h2, ← product_exact, ← power_add]
       · exact congrArg (power a) (by omega)
       · rw [← power]; exact congrArg (power a) (by omega)
+
+theorem fast_exact (a : Table n n) (e : Nat) : power a e = lookup (fast a e) :=
+  fastAux_exact (e.log2 + 1) a e Nat.lt_log2_self
 
 /-- First-row cofactor expansion for orders at most three. -/
 def det : {n : Nat} → n ≤ 3 → Table n n → Rat

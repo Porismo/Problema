@@ -178,20 +178,24 @@ impl Row {
     // The direction's denominator cancels in the projection. Divide
     // out the common factor after each elimination, preserving scale.
     pub fn residual(&self, basis: &[Self]) -> Result<Self> {
+        let norms: Vec<Z> = basis.iter().map(|b| dot(&b.xs, &b.xs)).collect();
+        self.residual_with_norms(basis, &norms)
+    }
+
+    fn residual_with_norms(&self, basis: &[Self], norms: &[Z]) -> Result<Self> {
         let mut r = Self {
             xs: self.xs.clone(),
             den: self.den.clone(),
         };
-        for b in basis {
+        for (b, q) in basis.iter().zip(norms) {
             let p = dot(&r.xs, &b.xs);
             if p.is_zero() {
                 continue;
             }
-            let q = dot(&b.xs, &b.xs);
-            r.den *= &q;
+            r.den *= q;
             let mut g = r.den.clone();
             for (x, y) in r.xs.iter_mut().zip(&b.xs) {
-                *x = &*x * &q - &p * y;
+                *x = &*x * q - &p * y;
                 g = g.gcd(x);
             }
             r.den /= &g;
@@ -215,12 +219,14 @@ fn scalar(v: usize) -> Fraction {
 pub fn values(e: &V) -> Result<Vec<Option<Fraction>>> {
     let (n, vs, qs) = span(e)?;
     let mut basis = vec![];
+    let mut norms = vec![];
     for v in vs {
         let Some(row) = Row::read(v, n)? else {
             return Ok(vec![]);
         };
-        let r = row.residual(&basis)?;
+        let r = row.residual_with_norms(&basis, &norms)?;
         if !r.zero() {
+            norms.push(dot(&r.xs, &r.xs));
             basis.push(r);
         }
     }
@@ -239,7 +245,7 @@ pub fn values(e: &V) -> Result<Vec<Option<Fraction>>> {
                 let Some(x) = Row::read(v, n)? else {
                     return Ok(None);
                 };
-                let r = x.residual(&basis)?;
+                let r = x.residual_with_norms(&basis, &norms)?;
                 match (name, args) {
                     ("contains", []) => scalar(usize::from(r.zero())),
                     ("perpendicular", []) => scalar(usize::from(x == r)),

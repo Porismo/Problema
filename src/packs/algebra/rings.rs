@@ -196,21 +196,33 @@ impl Tables {
     pub fn ring(&self) -> bool {
         let (a, m) = (&self.add, &self.mul);
         let n = a.len();
-        // Each additive translation has to permute the carrier.
+        let full = (1u64 << n) - 1;
+        // Check cheap O(n) and O(n^2) axioms before O(n^3) associativity/distributivity.
+        for x in 0..n {
+            if a[x][self.zero] != x || m[x][self.one] != x || m[self.one][x] != x {
+                return false;
+            }
+            let row_mask = a[x].iter().fold(0u64, |bits, &v| bits | (1u64 << v));
+            if row_mask != full {
+                return false;
+            }
+        }
+        for x in 0..n {
+            for y in (x + 1)..n {
+                if a[x][y] != a[y][x] {
+                    return false;
+                }
+            }
+        }
         (0..n).all(|x| {
-            a[x][self.zero] == x
-                && m[x][self.one] == x
-                && m[self.one][x] == x
-                && a[x].iter().collect::<Set<_>>().len() == n
-                && (0..n).all(|y| {
-                    a[x][y] == a[y][x]
-                        && (0..n).all(|z| {
-                            a[a[x][y]][z] == a[x][a[y][z]]
-                                && m[m[x][y]][z] == m[x][m[y][z]]
-                                && m[x][a[y][z]] == a[m[x][y]][m[x][z]]
-                                && m[a[x][y]][z] == a[m[x][z]][m[y][z]]
-                        })
+            (0..n).all(|y| {
+                (0..n).all(|z| {
+                    a[a[x][y]][z] == a[x][a[y][z]]
+                        && m[m[x][y]][z] == m[x][m[y][z]]
+                        && m[x][a[y][z]] == a[m[x][y]][m[x][z]]
+                        && m[a[x][y]][z] == a[m[x][z]][m[y][z]]
                 })
+            })
         })
     }
 
@@ -264,14 +276,14 @@ pub fn values(e: &V) -> Result<Vec<Option<Fraction>>> {
             }
         }
     }
-    let classes = (0..n).filter(|&x| rep[x] == x);
+    let classes: Vec<usize> = (0..n).filter(|&x| rep[x] == x).collect();
     let scalar = |x: usize| Some(Fraction(Z::from(x), Z::one()));
     let mut out = vec![];
     for q in qs {
         match op(q)? {
             ("isring", []) => out.push(scalar(usize::from(ring))),
             ("ideal", []) => out.push(scalar(usize::from(valid))),
-            ("order", []) if valid => out.push(scalar(classes.clone().count())),
+            ("order", []) if valid => out.push(scalar(classes.len())),
             ("coset", [a]) if valid => {
                 if let Some(y) = r.label(a)? {
                     out.extend((0..n).filter(|&x| rep[x] == rep[y]).map(scalar));
@@ -281,17 +293,18 @@ pub fn values(e: &V) -> Result<Vec<Option<Fraction>>> {
                 let one = rep[r.one];
                 out.extend(
                     classes
-                        .clone()
+                        .iter()
+                        .copied()
                         .filter(|&x| {
                             classes
-                                .clone()
-                                .any(|y| rep[r.mul[x][y]] == one && rep[r.mul[y][x]] == one)
+                                .iter()
+                                .any(|&y| rep[r.mul[x][y]] == one && rep[r.mul[y][x]] == one)
                         })
                         .map(scalar),
                 );
             }
             ("roots", [a, b]) if valid => {
-                for x in classes.clone() {
+                for &x in &classes {
                     let l = r.eval(a, x, 1)?;
                     let h = r.eval(b, x, 1)?;
                     if l.zip(h).is_some_and(|(y, z)| rep[y] == rep[z]) {

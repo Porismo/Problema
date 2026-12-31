@@ -26,25 +26,38 @@ theorem power_add (d : Rat) (x : Pair) (n m : Nat) :
     simp only [times,Prod.mk.injEq]
     grind
 
-def fast (d : Rat) (x : Pair) (n : Nat) : Pair :=
-  if h : n = 0 then (1, 0)
-  else
-    let y := fast d x (n / 2)
-    let z := times d y y
-    if n % 2 = 0 then z else times d x z
-termination_by n
-decreasing_by omega
+private def fastAux : Nat → Rat → Pair → Nat → Pair
+  | 0, _, _, _ => (1, 0)
+  | fuel + 1, d, x, n =>
+    if n = 0 then (1, 0)
+    else
+      let y := fastAux fuel d x (n / 2)
+      let z := times d y y
+      if n % 2 = 0 then z else times d x z
 
-theorem fast_exact (d : Rat) (x : Pair) (n : Nat) : power d x n = fast d x n := by
-  induction n using Nat.strongRecOn with
-  | ind n ih =>
-    rw [fast]
+def fast (d : Rat) (x : Pair) (n : Nat) : Pair :=
+  fastAux (n.log2 + 1) d x n
+
+private theorem fastAux_exact (fuel : Nat) (d : Rat) (x : Pair) (n : Nat) (h : n < 2 ^ fuel) :
+    power d x n = fastAux fuel d x n := by
+  induction fuel generalizing n with
+  | zero =>
+    have hn : n = 0 := by omega
+    subst hn; rfl
+  | succ fuel ih =>
+    rw [fastAux]
     split
     · subst n; rfl
-    · dsimp only
-      split <;> simp only [← ih (n/2) (by omega), ← power_add]
+    · have h2 : n / 2 < 2 ^ fuel := by
+        have : 2 ^ (fuel + 1) = 2 * 2 ^ fuel := by rw [Nat.pow_succ, Nat.mul_comm]
+        omega
+      dsimp only
+      split <;> simp only [← ih (n / 2) h2, ← power_add]
       · exact congrArg (power d x) (by omega)
       · rw [← power]; exact congrArg (power d x) (by omega)
+
+theorem fast_exact (d : Rat) (x : Pair) (n : Nat) : power d x n = fast d x n :=
+  fastAux_exact (n.log2 + 1) d x n Nat.lt_log2_self
 
 /-- The regular representation. Multiplication by T swaps the coordinates
     and scales the new constant by d. Products compose linear maps. -/

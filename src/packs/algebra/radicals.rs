@@ -137,6 +137,22 @@ pub struct Number {
 }
 
 impl Number {
+    fn normalize(self) -> Self {
+        if self.h.is_one() {
+            return self;
+        }
+        let g = self.a.gcd(&self.b).gcd(&self.h);
+        if g > Z::one() {
+            Self {
+                a: self.a / &g,
+                b: self.b / &g,
+                h: self.h / g,
+            }
+        } else {
+            self
+        }
+    }
+
     pub fn sum(self, mut y: Self, subtract: bool) -> Self {
         if subtract {
             y.a = -y.a;
@@ -147,6 +163,7 @@ impl Number {
             b: self.b * &y.h + y.b * &self.h,
             h: self.h * y.h,
         }
+        .normalize()
     }
 
     fn product(&self, y: &Self, m: &Z) -> Self {
@@ -155,6 +172,7 @@ impl Number {
             b: &self.a * &y.b + &self.b * &y.a,
             h: &self.h * &y.h,
         }
+        .normalize()
     }
 
     fn norm(&self, m: &Z) -> Z {
@@ -201,16 +219,25 @@ pub fn evaluate(e: &V, m: &Z, den: &Z, copies: usize) -> Result<Option<Number>> 
             Number { b: -v.b, ..v }
         }
         ("power", [x, k]) => {
-            let n = exponent(k)?;
-            let Some(base) = evaluate(x, m, den, copies * n.max(1))? else {
+            let mut n = exponent(k)?;
+            let Some(mut base) = evaluate(x, m, den, copies * n.max(1))? else {
                 return Ok(None);
             };
-            let one = Number {
+            let mut acc = Number {
                 a: Z::one(),
                 b: Z::zero(),
                 h: Z::one(),
             };
-            (0..n).fold(one, |p, _| p.product(&base, m))
+            while n > 0 {
+                if n & 1 == 1 {
+                    acc = acc.product(&base, m);
+                }
+                n >>= 1;
+                if n > 0 {
+                    base = base.product(&base, m);
+                }
+            }
+            acc
         }
         _ => bail!("expected a quadratic expression"),
     };

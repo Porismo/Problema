@@ -520,11 +520,28 @@ fn differentiate<N: Number>(p: &Poly<N>, j: usize) -> Result<Poly<N>> {
 }
 
 fn evaluate<N: Number>(p: &Poly<N>, point: &[Fraction]) -> Result<N> {
+    let mut max_exp = vec![0usize; point.len()];
+    for k in p.keys() {
+        for (m, &e) in max_exp.iter_mut().zip(k) {
+            *m = (*m).max(e);
+        }
+    }
+    let mut pows = Vec::with_capacity(point.len());
+    for (x, &deg) in point.iter().zip(&max_exp) {
+        let mut row = Vec::with_capacity(deg + 1);
+        row.push(N::power(x, 0)?);
+        for e in 1..=deg {
+            row.push(N::power(x, e)?);
+        }
+        pows.push(row);
+    }
     let mut out = N::constant(&whole(0))?;
     for (k, c) in p {
         let mut term = c.clone();
-        for (x, &n) in point.iter().zip(k) {
-            term = term.mul(&N::power(x, n)?)?;
+        for (row, &n) in pows.iter().zip(k) {
+            if n > 0 {
+                term = term.mul(&row[n])?;
+            }
         }
         out = out.add(&term)?;
     }
@@ -732,15 +749,19 @@ impl<'a, N: Number> Solver<'a, N> {
     fn advance(&mut self, steps: usize) -> Result<()> {
         while self.spent.len() <= steps {
             let r = self.spent.len() - 1;
-            let mut next = self.unknowns.clone();
-            for (i, u) in next.iter_mut().enumerate() {
-                let order = self.system.equations[i].initial.len();
+            let mut updates = Vec::with_capacity(self.unknowns.len());
+            for i in 0..self.unknowns.len() {
                 let mut p = self.rate(&self.unknowns, i, Rows(r, r))?;
                 p.retain(|k, _| k[0] == r);
-                let rise = (r + 1..=r + order).map(Z::from).product();
-                self.extend(u, p, r + order, &rise)?;
+                updates.push(p);
             }
-            self.unknowns = next;
+            for (i, p) in updates.into_iter().enumerate() {
+                let order = self.system.equations[i].initial.len();
+                let rise = (r + 1..=r + order).map(Z::from).product();
+                let mut u = std::mem::take(&mut self.unknowns[i]);
+                self.extend(&mut u, p, r + order, &rise)?;
+                self.unknowns[i] = u;
+            }
             self.spent.push(self.work.get());
         }
         Ok(())

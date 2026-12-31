@@ -3,6 +3,8 @@
 //! modules compiled from them, and compiles them itself where there are none.
 use super::*;
 use sha2::{Digest, Sha256};
+use std::borrow::Cow;
+use std::io::Read;
 #[cfg(unix)]
 use std::os::unix::fs::{MetadataExt, symlink};
 use std::path::PathBuf;
@@ -21,8 +23,12 @@ const UNFINISHED: &str = "unfinished-";
 pub(crate) struct Library {
     /// The folder of the Lean installation.
     lean: PathBuf,
+    /// Lean toolchain version and githash queried once per process.
+    lean_meta: V,
     /// The folder with the sources and the compiled modules.
     root: PathBuf,
+    /// Active embedded sources (zero-copy static slices when no extensions are registered).
+    active: ActiveSources,
     /// The state of that folder when it was checked.
     state: String,
 }
@@ -31,10 +37,10 @@ impl Library {
     /// Do some work with the folders of Lean and of the library. Somebody may
     /// change the library at any time. So the work only counts if the library is
     /// still as it was when it was checked.
-    pub(crate) fn with<T>(&self, work: impl FnOnce(&Path, &Path) -> Result<T>) -> Result<T> {
-        let result = work(&self.lean, &self.root);
+    pub(crate) fn with<T>(&self, work: impl FnOnce(&Path, &Path, &V) -> Result<T>) -> Result<T> {
+        let result = work(&self.lean, &self.root, &self.lean_meta);
         ensure!(
-            state(&self.root).is_ok_and(|x| x == self.state),
+            state_sources(&self.root, &self.active).is_ok_and(|x| x == self.state),
             "the Lean library in {} changed during this run. Run the command again",
             self.root.display()
         );
@@ -63,7 +69,7 @@ pub fn checkout() -> &'static Path {
 
 struct ActiveSources {
     hash: String,
-    files: Vec<(String, Vec<u8>)>,
+    files: Vec<(Cow<'static, str>, Cow<'static, [u8]>)>,
     extended: bool,
 }
 
@@ -74,39 +80,41 @@ fn active_sources() -> ActiveSources {
             hash: HASH.to_owned(),
             files: SOURCES
                 .iter()
-                .map(|(k, v)| ((*k).to_owned(), v.to_vec()))
+                .map(|&(k, v)| (Cow::Borrowed(k), Cow::Borrowed(v)))
                 .collect(),
             extended: false,
         };
     }
-    let mut map: Map<String, Vec<u8>> = SOURCES
+    let mut map: Map<Cow<'static, str>, Cow<'static, [u8]>> = SOURCES
         .iter()
-        .map(|(k, v)| ((*k).to_owned(), v.to_vec()))
+        .map(|&(k, v)| (Cow::Borrowed(k), Cow::Borrowed(v)))
         .collect();
     let mut extra_imports = vec![];
     let mut extra_topics = vec![];
     let mut extra_regs = vec![];
     for ext in exts {
-        for (path, bytes) in ext.sources {
-            map.insert((*path).to_owned(), bytes.to_vec());
+        for &(path, bytes) in ext.sources {
+            map.insert(Cow::Borrowed(path), Cow::Borrowed(bytes));
         }
         extra_imports.extend_from_slice(ext.imports);
         extra_topics.extend_from_slice(ext.topics);
         extra_regs.extend_from_slice(ext.registrations);
     }
-    // Splice registered imports into Problema.lean, topics into Meaning.lean, and
-    // registrations into Library.lean.
-    if let Some(root_bytes) = map.get_mut("Problema.lean") {
-        let mut s = String::from_utf8_lossy(root_bytes).into_owned();
-        for imp in &extra_imports {
-            s += &format!("import {imp}\n");
+    // Splice registered imports into Problema.lean and Problema/Runtime.lean,
+    // topics into Meaning.lean, and registrations into Library.lean.
+    for root_file in ["Problema.lean", "Problema/Runtime.lean"] {
+        if let Some(root_bytes) = map.get_mut(root_file) {
+            let mut s = String::from_utf8_lossy(root_bytes.as_ref()).into_owned();
+            for imp in &extra_imports {
+                s += &format!("import {imp}\n");
+            }
+            *root_bytes = Cow::Owned(s.into_bytes());
         }
-        *root_bytes = s.into_bytes();
     }
     if (!extra_imports.is_empty() || !extra_topics.is_empty())
         && let Some(m_bytes) = map.get_mut("Problema/Meaning.lean")
     {
-        let mut s = String::from_utf8_lossy(m_bytes).into_owned();
+        let mut s = String::from_utf8_lossy(m_bytes.as_ref()).into_owned();
         let mut imp_prefix = String::new();
         for imp in &extra_imports {
             imp_prefix += &format!("import {imp}\n");
@@ -133,12 +141,12 @@ fn active_sources() -> ActiveSources {
                 s.insert_str(pos + end, &words_add);
             }
         }
-        *m_bytes = s.into_bytes();
+        *m_bytes = Cow::Owned(s.into_bytes());
     }
     if !extra_regs.is_empty()
         && let Some(l_bytes) = map.get_mut("Problema/Library.lean")
     {
-        let mut s = String::from_utf8_lossy(l_bytes).into_owned();
+        let mut s = String::from_utf8_lossy(l_bytes.as_ref()).into_owned();
         let mut regs = String::new();
         let mut all_add = String::new();
         for (tag, reading, solver) in &extra_regs {
@@ -155,14 +163,14 @@ fn active_sources() -> ActiveSources {
         {
             s.insert_str(pos + end, &all_add);
         }
-        *l_bytes = s.into_bytes();
+        *l_bytes = Cow::Owned(s.into_bytes());
     }
     let mut hash = Sha256::new();
     for (name, bytes) in &map {
         hash.update((name.len() as u64).to_le_bytes());
         hash.update(name.as_bytes());
         hash.update((bytes.len() as u64).to_le_bytes());
-        hash.update(bytes);
+        hash.update(bytes.as_ref());
     }
     let digest = hash.finalize();
     let hex: String = digest.iter().take(16).map(|b| format!("{b:02x}")).collect();
@@ -173,8 +181,17 @@ fn active_sources() -> ActiveSources {
     }
 }
 
+fn no_cache() -> bool {
+    ["PROBLEMA_NO_CACHE", "NO_CACHE"].into_iter().any(|k| {
+        env::var(k).is_ok_and(|v| {
+            let v = v.trim();
+            !v.is_empty() && v != "0" && !v.eq_ignore_ascii_case("false")
+        })
+    })
+}
+
 fn find() -> Result<Library> {
-    let lean = installation()?;
+    let (lean, lean_meta) = installation()?;
     let active = active_sources();
     let variable = |name| env::var_os(name).map(PathBuf::from);
     let program = env::current_exe().unwrap_or_default();
@@ -203,12 +220,18 @@ fn find() -> Result<Library> {
         let root = root.display();
         anyhow::anyhow!("cannot use the Lean library in {root}: {e:#}. {remedy}")
     })?;
-    Ok(Library { lean, root, state })
+    Ok(Library {
+        lean,
+        lean_meta,
+        root,
+        active,
+        state,
+    })
 }
 
-/// The folder of the pinned Lean. Elan downloads it if it is missing, so this
-/// has no time limit and shows what elan reports.
-fn installation() -> Result<PathBuf> {
+/// The folder and metadata (`version`, `githash`) of the pinned Lean.
+/// Elan downloads it if it is missing, so this has no time limit and shows what elan reports.
+fn installation() -> Result<(PathBuf, V)> {
     let pinned = include_str!("../lean-toolchain").trim();
     let version = pinned.split(":v").last().unwrap();
     let advice = format!(
@@ -231,7 +254,18 @@ fn installation() -> Result<PathBuf> {
         "`lean` belongs to {}. {advice}",
         lean.display()
     );
-    Ok(lean)
+    let hash_out = Command::new(lean.join("bin/lean"))
+        .arg("--githash")
+        .output()
+        .with_context(|| format!("cannot query `lean --githash` in {}", lean.display()))?;
+    ensure!(
+        hash_out.status.success(),
+        "`lean --githash` failed in {}",
+        lean.display()
+    );
+    let githash = std::str::from_utf8(&hash_out.stdout)?.trim().to_owned();
+    let lean_meta = j!({"githash": githash, "version": version});
+    Ok((lean, lean_meta))
 }
 
 /// Whether to use the library in the checkout. Only a program inside does. An
@@ -298,36 +332,44 @@ fn fits(lean: &Path, root: &Path) -> Result<String> {
 
 fn fits_sources(lean: &Path, root: &Path, active: &ActiveSources) -> Result<String> {
     let state = state_sources(root, active)?;
-    // Lake needs 0.3 s, so its answer is kept until a module changes.
+    // Lake needs 0.3 s, so its answer is kept until a module changes (bypassed when NO_CACHE is set).
     let answer = root.join(".lake/build/problema");
-    if !fs::read_to_string(&answer).is_ok_and(|x| x == state) {
+    let bypass = no_cache();
+    if bypass || !fs::read_to_string(&answer).is_ok_and(|x| x == state) {
         compiled_sources(lean, root, active)?;
         ensure!(
             state_sources(root, active)? == state,
             "it changed during this check"
         );
         // Lake is asked every time about a folder that cannot be written.
-        let _ = fs::write(answer, &state);
+        if !bypass {
+            let _ = fs::write(answer, &state);
+        }
     }
     Ok(state)
 }
 
 /// Compare the sources in a folder with those of this program. The result is
 /// another one after any change to a module.
-fn state(root: &Path) -> Result<String> {
-    state_sources(root, &active_sources())
-}
-
 fn state_sources(root: &Path, active: &ActiveSources) -> Result<String> {
     let mut state = Sha256::new();
     state.update(active.hash.as_bytes());
+    let mut buf = Vec::with_capacity(64 * 1024);
     for (file, source) in &active.files {
-        let found = fs::read(root.join(file)).with_context(|| format!("cannot read {file}"))?;
+        let path = root.join(file.as_ref());
+        let expected = source.as_ref();
+        buf.clear();
+        fs::File::open(&path)
+            .and_then(|mut f| f.read_to_end(&mut buf))
+            .with_context(|| format!("cannot read {file}"))?;
         ensure!(
-            found == *source,
+            buf.as_slice() == expected,
             "{file} differs from the one this program was built with"
         );
-        let module = root.join(MODULES).join(file).with_extension("olean");
+        let module = root
+            .join(MODULES)
+            .join(file.as_ref())
+            .with_extension("olean");
         if let Ok(x) = module.metadata() {
             state.update([1u8]);
             state.update(x.len().to_le_bytes());
@@ -363,7 +405,7 @@ fn compiled_sources(lean: &Path, root: &Path, active: &ActiveSources) -> Result<
     // Lake compares only what the modules were compiled from. Each trace also
     // has the hash of the module that Lean made then.
     for (file, _) in active.files.iter().filter(|(k, _)| k.ends_with(".lean")) {
-        let module = temp.path().join(MODULES).join(file);
+        let module = temp.path().join(MODULES).join(file.as_ref());
         let Ok(hash) = fs::read_to_string(module.with_extension("olean.hash")) else {
             // Lake does not look at a new file that nothing imports.
             continue;
@@ -393,7 +435,7 @@ fn linked_sources(root: &Path, active: &ActiveSources) -> Result<tempfile::TempD
             (MODULES, "trace"),
             (".lake/build/ir", "c"),
         ] {
-            let part = Path::new(folder).join(file).with_extension(kind);
+            let part = Path::new(folder).join(file.as_ref()).with_extension(kind);
             let link = temp.path().join(&part);
             fs::create_dir_all(link.parent().unwrap())?;
             #[cfg(unix)]
@@ -462,9 +504,9 @@ fn write(root: &Path) -> Result<()> {
 
 fn write_sources(root: &Path, active: &ActiveSources) -> Result<()> {
     for (file, source) in &active.files {
-        let path = root.join(file);
+        let path = root.join(file.as_ref());
         fs::create_dir_all(path.parent().unwrap())?;
-        fs::write(path, source)?;
+        fs::write(path, source.as_ref())?;
     }
     Ok(())
 }
@@ -610,10 +652,12 @@ mod tests {
         fs::copy(source, &module)?;
         let library = Library {
             lean: library.lean.clone(),
+            lean_meta: library.lean_meta.clone(),
             root: temp.path().into(),
+            active: active_sources(),
             state: fits(&library.lean, temp.path())?,
         };
-        library.with(|_, _| Ok(()))?;
+        library.with(|_, _, _| Ok(()))?;
         // This leaves the length and the time of the last change as they were.
         let change = || -> Result<()> {
             let file = fs::File::open(&module)?;
@@ -623,9 +667,9 @@ mod tests {
             let message = result.unwrap_err().to_string();
             assert!(message.contains("changed during this run"), "{message}");
         };
-        refused(library.with(|_, _| change()));
+        refused(library.with(|_, _, _| change()));
         // It also explains why the work has failed.
-        refused(library.with(|_, _| bail!("lean failed")));
+        refused(library.with(|_, _, _| bail!("lean failed")));
         Ok(())
     }
 

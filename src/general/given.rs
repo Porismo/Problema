@@ -4,6 +4,7 @@
 use super::search::{Settled, Stop};
 use super::*;
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use verify::Judgment;
@@ -190,6 +191,7 @@ struct Use {
 #[derive(Debug, Default)]
 pub(crate) struct Given {
     certificates: Rc<RefCell<Vec<Certificate>>>,
+    by_text: Rc<RefCell<HashMap<String, usize>>>,
     /// The time that the searches for them took.
     pub(super) spent: Rc<Cell<Duration>>,
     /// The number of certificates in a submission. They come first.
@@ -202,6 +204,7 @@ impl Given {
     pub(super) fn share(&self) -> Self {
         Self {
             certificates: self.certificates.clone(),
+            by_text: self.by_text.clone(),
             spent: self.spent.clone(),
             ..Self::default()
         }
@@ -226,6 +229,7 @@ impl Given {
         let bundles = array(bundles)?;
         ensure!(bundles.len() <= GIVEN, "too many given answers");
         let mut out = vec![];
+        let mut index = HashMap::with_capacity(bundles.len());
         for b in bundles {
             ensure!(
                 !has(b, "provenance"),
@@ -233,13 +237,16 @@ impl Given {
             );
             model(&b["problem"])?;
             answer(b)?;
+            let question = b["problem"].to_string();
+            index.entry(question.clone()).or_insert(out.len());
             out.push(Certificate {
-                question: b["problem"].to_string(),
+                question,
                 bundle: Ok(b.clone()),
             });
         }
         self.submitted.set(out.len());
         *self.certificates.borrow_mut() = out;
+        *self.by_text.borrow_mut() = index;
         self.forget();
         Ok(())
     }
@@ -254,13 +261,14 @@ impl Given {
         };
         let text = filled.to_string();
         let mut certificates = self.certificates.borrow_mut();
+        let mut by_text = self.by_text.borrow_mut();
         // The fields of a submitted question can stand in any order.
         let other = |(i, c): (usize, &Certificate)| {
             i < self.submitted.get()
                 && c.bundle.as_ref().is_ok_and(|b| b["problem"] == filled)
                 && !self.uses.borrow().iter().any(|u| u.certificate == i)
         };
-        let place = certificates.iter().position(|c| c.question == text);
+        let place = by_text.get(&text).copied();
         let place = match place.or_else(|| certificates.iter().enumerate().position(other)) {
             Some(i) => {
                 let c = &mut certificates[i];
@@ -268,7 +276,8 @@ impl Given {
                     && c.question != text
                 {
                     b["problem"] = filled;
-                    c.question = text;
+                    c.question = text.clone();
+                    by_text.insert(text, i);
                 }
                 i
             }
@@ -281,9 +290,11 @@ impl Given {
             }
             None if certificates.len() < TRIES => {
                 let start = Instant::now();
-                certificates.push(Certificate::new(&filled, text));
+                let idx = certificates.len();
+                certificates.push(Certificate::new(&filled, text.clone()));
+                by_text.insert(text, idx);
                 self.spent.set(self.spent.get() + start.elapsed());
-                certificates.len() - 1
+                idx
             }
             None => {
                 let e = anyhow::anyhow!("this takes the answers to more than {TRIES} questions");

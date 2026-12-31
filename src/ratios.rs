@@ -175,36 +175,82 @@ impl Affine {
     }
 }
 
-pub fn affine(v: &V, names: &[String]) -> Result<Affine> {
+fn affine_inner(v: &V, names: &[String]) -> Result<(Affine, bool)> {
     let n = names.len();
-    if closed(v) {
+    let const_affine = |x: &V| {
         let mut out = vec![None; n + 1];
-        out[n] = Some(v.clone());
-        return Ok(Affine(out));
+        out[n] = Some(x.clone());
+        (Affine(out), true)
+    };
+    if !v.is_array() {
+        return Ok(const_affine(v));
     }
-    let part = |v| affine(v, names);
-    Ok(match op(v)? {
+    let (name, args) = op(v)?;
+    match (name, args) {
         ("var", [u]) => {
             let u = string(u)?;
             let i = names.iter().position(|x| x == u);
             let mut out = vec![None; n + 1];
             out[i.context("undeclared unknown")?] = Some(j!(1));
-            Affine(out)
+            Ok((Affine(out), false))
         }
         ("add", [first, rest @ ..]) if !rest.is_empty() => {
-            let mut s = part(first)?;
+            let (mut s, mut is_closed) = affine_inner(first, names)?;
             for r in rest {
-                s = s.join(part(r)?, "add");
+                let (part, c) = affine_inner(r, names)?;
+                is_closed &= c;
+                s = s.join(part, "add");
             }
-            s
+            Ok(if is_closed {
+                const_affine(v)
+            } else {
+                (s, false)
+            })
         }
-        ("sub", [a, b]) => part(a)?.join(part(b)?, "sub"),
-        ("neg", [a]) => part(a)?.map(|t| j!(["neg", t])),
-        ("mul", [c, a]) if closed(c) => part(a)?.map(|t| j!(["mul", c, t])),
-        ("mul", [a, c]) if closed(c) => part(a)?.map(|t| j!(["mul", t, c])),
-        ("div", [a, c]) if closed(c) => part(a)?.map(|t| j!(["div", t, c])),
+        ("sub", [a, b]) => {
+            let ((sa, ca), (sb, cb)) = (affine_inner(a, names)?, affine_inner(b, names)?);
+            Ok(if ca && cb {
+                const_affine(v)
+            } else {
+                (sa.join(sb, "sub"), false)
+            })
+        }
+        ("neg", [a]) => {
+            let (sa, ca) = affine_inner(a, names)?;
+            Ok(if ca {
+                const_affine(v)
+            } else {
+                (sa.map(|t| j!(["neg", t])), false)
+            })
+        }
+        ("mul", [a, b]) => {
+            let ((sa, ca), (sb, cb)) = (affine_inner(a, names)?, affine_inner(b, names)?);
+            Ok(if ca && cb {
+                const_affine(v)
+            } else if ca {
+                (sb.map(|t| j!(["mul", a, t])), false)
+            } else if cb {
+                (sa.map(|t| j!(["mul", t, b])), false)
+            } else {
+                bail!("expected an affine quantity in the unknowns")
+            })
+        }
+        ("div", [a, b]) => {
+            let ((sa, ca), (_, cb)) = (affine_inner(a, names)?, affine_inner(b, names)?);
+            ensure!(cb, "expected an affine quantity in the unknowns");
+            Ok(if ca {
+                const_affine(v)
+            } else {
+                (sa.map(|t| j!(["div", t, b])), false)
+            })
+        }
+        _ if closed(v) => Ok(const_affine(v)),
         _ => bail!("expected an affine quantity in the unknowns"),
-    })
+    }
+}
+
+pub fn affine(v: &V, names: &[String]) -> Result<Affine> {
+    Ok(affine_inner(v, names)?.0)
 }
 
 fn branches(e: &V) -> Result<usize> {
