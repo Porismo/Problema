@@ -8,6 +8,7 @@ What changed, newest first. Dates are those of the merge.
 
 ### 2026-12-31
 
+- **Adopted [Porismo/Perf-Canon](https://github.com/Porismo/Perf-Canon):** Added root [`AGENTS.md`](AGENTS.md) referencing the single Porismo Performance Canon with Problema's declared profiles, configured gold-standard `[profile.release]` (`lto = "fat"`, `codegen-units = 1`, `strip = "symbols"`), and added deterministic anti-heresy & safety checks in `tests/perf_canon.rs`.
 - **Modular crates.io architecture and open extension registry.**
   - Split the Lean 4 library cleanly (`Problema/Rationals.lean`, `Problema/MeaningCore.lean`,
     `Problema/MeaningRatio.lean`, `Problema/MeaningSets.lean`, `Problema/StandardChance.lean`,

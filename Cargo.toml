@@ -69,3 +69,8 @@ sha2 = "0.10"
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = "symbols"

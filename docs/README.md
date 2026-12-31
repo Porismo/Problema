@@ -12,6 +12,7 @@ Everything about Problema beyond the [README](../README.md), one page per purpos
 ## How it works
 
 - [Specification](specification.md): the mathematics of questions, promises and certificates, with proofs.
+- [Performance canon](https://github.com/Porismo/Perf-Canon): the single Porismo Performance Canon governing every engine (Problema's declared profiles live in [AGENTS.md](../AGENTS.md)).
 
 ## Results
 
