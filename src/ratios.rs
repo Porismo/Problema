@@ -11,7 +11,7 @@ fn variable_x(v: &V) -> bool {
 }
 
 // A quantity is a known value, x, a*x, x+b or a*x+b.
-pub(crate) fn coefficients(v: &V) -> (V, V) {
+pub fn coefficients(v: &V) -> (V, V) {
     if variable_x(v) {
         return (j!(1), j!(0));
     }
@@ -61,13 +61,13 @@ fn compile(e: &V, depth: usize, size: &mut usize) -> Result<String> {
         _ => bail!("expected a proportion or a binary conjunction or disjunction"),
     })
 }
-pub(crate) fn formula(e: &V) -> Result<String> {
+pub fn formula(e: &V) -> Result<String> {
     let ("ratios", [tree]) = op(e)? else {
         bail!("expected one ratio formula")
     };
     compile(tree, 1, &mut 0)
 }
-pub(crate) fn criterion(e: &V, b: &str) -> Result<(String, String)> {
+pub fn criterion(e: &V, b: &str) -> Result<(String, String)> {
     let (f, theorem) = if several(e) {
         (problem(e)?, "Proportion.Problem.criterion")
     } else {
@@ -84,11 +84,11 @@ pub(crate) fn criterion(e: &V, b: &str) -> Result<(String, String)> {
 // Several unknowns: ["ratios", formula, ["observe", quantity]]. The unknowns
 // are the distinct variable names, sorted. Every affine quantity lists one
 // coefficient per unknown and then its constant, and a missing term is zero.
-pub(crate) const UNKNOWNS: usize = 6;
+pub const UNKNOWNS: usize = 6;
 const BRANCHES: usize = 64;
 const NODES: usize = 1024;
 
-pub(crate) fn several(e: &V) -> bool {
+pub fn several(e: &V) -> bool {
     e[0] == "ratios" && e[2][0] == "observe"
 }
 
@@ -126,7 +126,7 @@ fn gather(v: &V, out: &mut Set<String>) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn unknowns(e: &V) -> Result<Vec<String>> {
+pub fn unknowns(e: &V) -> Result<Vec<String>> {
     let ("ratios", [tree, observed]) = op(e)? else {
         bail!("expected a ratio formula and an observation")
     };
@@ -142,7 +142,7 @@ pub(crate) fn unknowns(e: &V) -> Result<Vec<String>> {
 
 /// Coefficient terms for each unknown, then the constant term.
 #[derive(Clone)]
-pub(crate) struct Affine(Vec<Option<V>>);
+pub struct Affine(Vec<Option<V>>);
 
 impl Affine {
     fn map(self, f: impl Fn(V) -> V) -> Self {
@@ -163,19 +163,19 @@ impl Affine {
         )
     }
 
-    pub(crate) fn terms(&self) -> impl Iterator<Item = V> + '_ {
+    pub fn terms(&self) -> impl Iterator<Item = V> + '_ {
         self.0.iter().map(|t| t.clone().unwrap_or(j!(0)))
     }
 
     // Undefined when any term is undefined, as in Proportion.Affine.value.
-    pub(crate) fn numeric(&self) -> Result<Option<Vec<Fraction>>> {
+    pub fn numeric(&self) -> Result<Option<Vec<Fraction>>> {
         Ok(collect(self.terms().map(|t| fractions::eval(&t)))?
             .into_iter()
             .collect())
     }
 }
 
-pub(crate) fn affine(v: &V, names: &[String]) -> Result<Affine> {
+pub fn affine(v: &V, names: &[String]) -> Result<Affine> {
     let n = names.len();
     if closed(v) {
         let mut out = vec![None; n + 1];
@@ -266,7 +266,7 @@ fn problem_tree(
     })
 }
 
-pub(crate) fn problem(e: &V) -> Result<String> {
+pub fn problem(e: &V) -> Result<String> {
     let names = unknowns(e)?;
     ensure!(
         branches(&e[1])? <= BRANCHES,
@@ -282,7 +282,7 @@ pub(crate) fn problem(e: &V) -> Result<String> {
 }
 
 // Membership in the observed values. One unknown evaluates the formula.
-pub(crate) fn member(e: &V, w: &str) -> String {
+pub fn member(e: &V, w: &str) -> String {
     if several(e) {
         format!("by change expr.holds {w}; exact (expr.holds_iff {w}).mpr (by decide +kernel)")
     } else {
@@ -290,7 +290,7 @@ pub(crate) fn member(e: &V, w: &str) -> String {
     }
 }
 
-pub(crate) fn model(p: &V) -> Result<Model> {
+pub fn model(p: &V) -> Result<Model> {
     let q = string(&p["ask"])?;
     if q == "prove-le" {
         fields(p, &["where", "ask", "bound"])?;
@@ -334,7 +334,7 @@ pub(crate) fn model(p: &V) -> Result<Model> {
 }
 
 #[derive(Default)]
-pub(crate) struct Space {
+pub struct Space {
     pub outside: bool,
     pub points: Set<Fraction>,
 }
@@ -446,7 +446,7 @@ fn solve_tree(e: &V) -> Result<Space> {
     }
 }
 
-pub(crate) fn solve(e: &V) -> Result<Space> {
+pub fn solve(e: &V) -> Result<Space> {
     if several(e) {
         return solve_problem(e);
     }
@@ -524,7 +524,7 @@ fn image(n: usize, branch: &[Option<Lit>], o: &[Fraction], f: &Fraction) -> Resu
         return Ok(Space::default());
     };
     let mut rows: Vec<_> = lits.iter().map(|l| l.row.clone()).collect();
-    let (pivots, rank) = crate::linsolve::reduce(&mut rows, n)?;
+    let (pivots, rank) = fractions::reduce(&mut rows, n)?;
     if rows[rank..].iter().any(|r| !r[0].0.is_zero()) {
         return Ok(Space::default());
     }
@@ -600,7 +600,7 @@ fn solve_problem(e: &V) -> Result<Space> {
 
 // Check every exception and one ordinary point. For different upper
 // bounds, sample the interval between them until a point avoids all holes.
-pub(crate) fn candidates(a: &V, b: &V) -> Result<Vec<V>> {
+pub fn candidates(a: &V, b: &V) -> Result<Vec<V>> {
     let l = solve(&a["where"])?;
     let r = solve(&b["where"])?;
     let mut xs: Set<_> = l.points.union(&r.points).cloned().collect();
@@ -635,7 +635,7 @@ pub(crate) fn candidates(a: &V, b: &V) -> Result<Vec<V>> {
     Ok(xs.iter().map(Fraction::pair).collect())
 }
 
-pub(crate) fn proofs(p: &V, b: &V, only: Judgment) -> Result<verify::Proofs> {
+pub fn proofs(p: &V, b: &V, only: Judgment) -> Result<verify::Proofs> {
     use verify::common_answer;
     let q = string(&p["ask"])?;
     let method = match q {

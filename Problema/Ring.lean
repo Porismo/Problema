@@ -1,4 +1,4 @@
-import Problema.Standard
+import Problema.Rationals
 
 namespace Problema.Ring
 

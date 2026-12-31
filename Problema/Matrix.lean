@@ -1,4 +1,4 @@
-import Problema.Standard
+import Problema.Rationals
 import Problema.LinearSystem
 
 namespace Problema.Matrix

@@ -1,4 +1,4 @@
-import Problema.Standard
+import Problema.Rationals
 import Problema.Coordinate
 
 namespace Problema.Plane

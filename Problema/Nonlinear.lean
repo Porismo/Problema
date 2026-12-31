@@ -1,4 +1,5 @@
-import Problema.Standard
+import Problema.Rationals
+import Problema.Quadratic
 
 namespace Problema.Nonlinear
 

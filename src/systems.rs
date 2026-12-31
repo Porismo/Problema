@@ -2,9 +2,9 @@ use super::*;
 use linear::{Form, Key, Line};
 use model::Model;
 
-pub(crate) const OPTIONS: &str =
+pub const OPTIONS: &str =
     "set_option maxHeartbeats 1500000\nset_option linter.unusedSimpArgs false\n";
-pub(crate) fn numeral(n: &Z) -> Result<String> {
+pub fn numeral(n: &Z) -> Result<String> {
     ensure!(n.bits() <= 512, "reduction integer too large");
     Ok(format!("({n} : Int)"))
 }
@@ -36,7 +36,7 @@ fn fold(xs: Vec<String>, op: &str) -> String {
         .reduce(|b, a| format!("({op} {a} {b})"))
         .unwrap_or_else(|| "Expr.free".into())
 }
-pub(crate) fn reduce(p: &V, m: &mut Model) -> Result<Line> {
+pub fn reduce(p: &V, m: &mut Model) -> Result<Line> {
     let line = Line::eliminate(p)?;
     let mut defs = format!("{OPTIONS}{}", m.defs);
     let mut simp="region, Expr.holds, feasible, make, indexOf, Bool.and_eq_true, decide_eq_true_eq, true_iff, iff_true, Bool.false_eq_true, true_and, and_true, false_and, and_false, iff_false, false_iff, eq_self".to_owned();
@@ -79,7 +79,7 @@ def changeOfVars : Reduction region.holds feasible := ⟨make, indexOf, (by intr
     Ok(line)
 }
 
-pub(crate) fn decision(p: &V, m: &mut Model) -> Result<String> {
+pub fn decision(p: &V, m: &mut Model) -> Result<String> {
     let line = reduce(p, m)?;
     let body = match string(&p["ask"])? {
         "min" | "max" => {
@@ -128,7 +128,7 @@ pub(crate) fn decision(p: &V, m: &mut Model) -> Result<String> {
     };
     Ok(format!("({body})"))
 }
-pub(crate) fn image(m: &Model, a: &V) -> Result<(String, String)> {
+pub fn image(m: &Model, a: &V) -> Result<(String, String)> {
     fields(a, &["origin", "step", "lower", "upper"])?;
     let names = m.vars.keys().map(String::as_str).collect::<Vec<_>>();
     fields(&a["origin"], &names)?;

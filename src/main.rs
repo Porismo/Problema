@@ -1,8 +1,6 @@
 #![forbid(unsafe_code)]
 use anyhow::{Result, ensure};
 use clap::{Parser, Subcommand};
-#[cfg(feature = "measure")]
-use problema::standard::{self, Mode};
 use problema::{Check, Judgment, family, language, read};
 use serde_json::json;
 use std::path::PathBuf;
@@ -17,54 +15,26 @@ struct Cli {
     #[command(subcommand)]
     command: Action,
 }
+
 #[derive(Subcommand)]
 enum Action {
-    /// Export a mathematical declaration without solving or certifying it.
-    #[cfg(feature = "manifest")]
-    Manifest {
-        file: PathBuf,
-        /// Expand a family into one standalone JSON document per line.
-        #[arg(long)]
-        family: bool,
-        /// Select a single question (such as all) and vary the family's only parameter.
-        #[arg(long, requires = "count", conflicts_with_all = ["family", "formula", "answer"])]
-        series: Option<String>,
-        /// Number of consecutive parameter values to stream.
-        #[arg(long, requires = "series")]
-        count: Option<u64>,
-        /// First parameter value in a series (default 1).
-        #[arg(long, requires = "series", allow_negative_numbers = true)]
-        start: Option<i128>,
-        /// Declare the problem constructed from a counting formula.
-        #[arg(long, conflicts_with = "family")]
-        formula: bool,
-        /// Emit exhaustive parts as JSONL. With --answer, decode ordered
-        /// JSONL records containing each manifest and its verified answer.
-        #[arg(long, conflicts_with_all = ["family","formula","series"])]
-        parts: bool,
-        /// Decode a verified Nietslov answer field for this concrete question.
-        #[arg(long, conflicts_with_all = ["family","formula"])]
-        answer: Option<PathBuf>,
-    },
     /// Produce a verified answer or a checked refutation.
     Generate {
+        /// Path to a JSON problem file, or `-` for standard input.
         problem: PathBuf,
         #[arg(long)]
         require_coverage: bool,
     },
     /// Construct and certify a problem from a counting formula.
-    Synthesize { formula: PathBuf },
-    /// Compare certified solution strategies. Include diagram search with --baseline.
-    Reformulate {
-        problem: PathBuf,
-        #[arg(long, default_value_t = 1)]
-        runs: usize,
-        #[arg(long)]
-        baseline: bool,
+    Synthesize {
+        /// Path to a JSON counting formula, or `-` for standard input.
+        formula: PathBuf,
     },
     /// Check a submission against an independently supplied problem.
     Verify {
+        /// Path to a JSON problem file, or `-` for standard input.
         problem: PathBuf,
+        /// Path to a JSON certificate bundle, or `-` for standard input.
         bundle: Option<PathBuf>,
         /// all, fidelity, coverage, coherence or validity
         #[arg(long, default_value = "all")]
@@ -73,11 +43,15 @@ enum Action {
         intent: Option<PathBuf>,
         #[arg(long)]
         require_coverage: bool,
+        /// Require provenance.lean version and githash to match the running Lean exactly.
+        #[arg(long)]
+        strict_provenance: bool,
         #[arg(long)]
         emit: Option<PathBuf>,
     },
     /// Render a controlled statement, or parse one back to JSON.
     Language {
+        /// Path to a JSON or controlled-English file, or `-` for standard input.
         file: PathBuf,
         #[arg(long)]
         parse: bool,
@@ -112,84 +86,14 @@ enum Action {
         #[arg(long, conflicts_with = "symbolic")]
         require_coverage: bool,
     },
-    /// Replay the coverage standard and check or publish the register.
-    #[cfg(feature = "measure")]
-    Measure {
-        #[arg(long, group = "mode")]
-        check: bool,
-        #[arg(long, group = "mode")]
-        write: bool,
-        #[arg(long, group = "mode")]
-        json: bool,
-        #[arg(long)]
-        summary: Option<PathBuf>,
-    },
 }
-fn run(cmd: Action) -> Result<bool> {
-    match cmd {
-        #[cfg(feature = "manifest")]
-        Action::Manifest {
-            file,
-            family,
-            series,
-            count,
-            start,
-            formula,
-            parts,
-            answer,
-        } => {
-            let input = read(file)?;
-            if parts {
-                if let Some(path) = answer {
-                    use std::io::Read;
-                    let mut data = String::new();
-                    const MAX: usize = 4 * 1024 * 1024;
-                    std::fs::File::open(path)?
-                        .take(MAX as u64 + 1)
-                        .read_to_string(&mut data)?;
-                    ensure!(data.len() <= MAX, "answer records exceed 4 MiB");
-                    let records = data
-                        .lines()
-                        .map(problema::parse_json)
-                        .collect::<Result<Vec<_>>>()?;
-                    println!("{}", problema::manifest_parts_answer(&input, &records)?);
-                } else {
-                    for doc in problema::manifest_parts(&input)? {
-                        println!("{doc}");
-                    }
-                }
-            } else if let Some(path) = answer {
-                println!("{}", problema::manifest_answer(&input, &read(path)?)?);
-            } else if let (Some(ask), Some(n)) = (series, count) {
-                for grid in family::series(&input, &ask, start.unwrap_or(1), n)? {
-                    for document in family::manifests(&grid)? {
-                        println!("{document}");
-                    }
-                }
-            } else if family {
-                for document in family::manifests(&input)? {
-                    println!("{document}");
-                }
-            } else if formula {
-                println!("{}", problema::reformulation::manifest(&input)?);
-            } else {
-                println!("{}", problema::manifest(&input)?);
-            }
-        }
+
+fn run(command: Action) -> Result<bool> {
+    match command {
         Action::Synthesize { formula } => {
             let result = problema::reformulation::synthesize(&read(formula)?)?;
             println!("{}", result.certificate);
             eprintln!("{}", result.status);
-        }
-        Action::Reformulate {
-            problem,
-            runs,
-            baseline,
-        } => {
-            println!(
-                "{}",
-                problema::reformulation::compare(&read(problem)?, runs, baseline)?
-            );
         }
         Action::Generate {
             problem,
@@ -220,6 +124,7 @@ fn run(cmd: Action) -> Result<bool> {
             only,
             intent,
             require_coverage,
+            strict_provenance,
             emit,
         } => {
             let p = read(problem)?;
@@ -249,6 +154,7 @@ fn run(cmd: Action) -> Result<bool> {
                 Check {
                     only,
                     require_coverage,
+                    strict_provenance,
                     emit: emit.as_deref(),
                 },
             )?;
@@ -304,27 +210,10 @@ fn run(cmd: Action) -> Result<bool> {
                 }
             }
         }
-        #[cfg(feature = "measure")]
-        Action::Measure {
-            check,
-            write,
-            json,
-            summary,
-        } => {
-            let mode = if check {
-                Mode::Check
-            } else if write {
-                Mode::Write
-            } else if json {
-                Mode::Json
-            } else {
-                Mode::Show
-            };
-            standard::run(mode, summary.as_deref())?;
-        }
     }
     Ok(false)
 }
+
 fn main() -> ExitCode {
     let cli = match Cli::try_parse() {
         Ok(c) => c,
@@ -338,11 +227,7 @@ fn main() -> ExitCode {
         }
     };
     let label = match &cli.command {
-        #[cfg(feature = "manifest")]
-        Action::Manifest { .. } => "manifest export failed",
         Action::Compare { .. } => "inconclusive",
-        #[cfg(feature = "measure")]
-        Action::Measure { .. } => "coverage check failed",
         _ => "unverified",
     };
     match run(cli.command) {

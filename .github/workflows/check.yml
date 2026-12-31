@@ -7,8 +7,6 @@ on:
     branches: [main]
 permissions:
   contents: read
-# A new push replaces the unfinished run of the same pull request.
-# Every commit on main keeps its own run.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
@@ -37,8 +35,6 @@ jobs:
       - name: Build the library
         if: matrix.suite != 'builds'
         run: lake build
-      # In this suite the installed program builds the library, in the user's
-      # cache. The steps below use it as well, because this checkout has none.
       - name: Install the program, delete its sources and verify a certificate
         if: matrix.suite == 'builds'
         run: |
@@ -56,57 +52,58 @@ jobs:
           lake env lean -DwarningAsError=true examples/Compositions.lean
           lake env lean -DwarningAsError=true tests/Composition.lean
           lake env lean -DwarningAsError=true tests/General.lean
-      - name: Check the Rust package with every choice of build switches
+      - name: Check formatting, clippy across feature matrices, and crate packaging
         if: matrix.suite == 'builds'
         run: |
           cargo fmt --all --check
-          for switches in "" manifest measure manifest,measure; do
+          for switches in "" cli algebra analysis geometry topology probability combinatorics templates math math,cli full,cli; do
             cargo clippy --locked --all-targets --no-default-features --features "$switches" -- -D warnings
           done
-      - name: Test the core alone
+          cargo package --locked --no-verify
+      - name: Test the generic core alone (no domain packs, no CLI)
         if: matrix.suite == 'builds'
-        run: cargo test --locked --no-default-features --test cli -- --test-threads=4
-      # The solver for evolution equations holds a part of the exporter.
-      - name: Compare certificates from the core with those from the default build
-        if: matrix.suite == 'builds'
-        run: |
-          certify() {
-            cargo run --locked "$@" -- generate examples/roots.json
-            cargo run --locked "$@" -- family examples/evolution.json
-          }
-          certify --no-default-features > "$RUNNER_TEMP/core.jsonl"
-          certify > "$RUNNER_TEMP/default.jsonl"
-          cmp "$RUNNER_TEMP/core.jsonl" "$RUNNER_TEMP/default.jsonl"
-      - name: Recheck proofs and run falsification suite
+        run: cargo test --locked --no-default-features --lib -- --test-threads=4 open_registry_and_error_kinds audit_p0_p1_regressions
+      - name: Recheck proofs and run full falsification suite
         if: matrix.suite == 'proofs'
-        run: cargo test --locked --features measure -- --test-threads=4
+        run: cargo test --locked --all-features -- --test-threads=4
       - name: Replay mathematical coverage and check the published register
         if: matrix.suite == 'coverage'
-        run: cargo run --locked --features measure -- measure --check --summary "$GITHUB_STEP_SUMMARY"
+        run: |
+          git clone --depth 1 https://github.com/Porismo/Problema-research.git "$RUNNER_TEMP/problema-research"
+          PROBLEMA_ROOT="$GITHUB_WORKSPACE" cargo test \
+            --manifest-path "$RUNNER_TEMP/problema-research/benchmarks/Cargo.toml" \
+            --config "patch.\"https://github.com/Porismo/Problema\".problema.path=\"$GITHUB_WORKSPACE\"" \
+            -- --test-threads=4
+          PROBLEMA_ROOT="$GITHUB_WORKSPACE" cargo run --release \
+            --manifest-path "$RUNNER_TEMP/problema-research/benchmarks/Cargo.toml" \
+            --config "patch.\"https://github.com/Porismo/Problema\".problema.path=\"$GITHUB_WORKSPACE\"" \
+            --bin problema-benchmarks -- measure --check --summary "$GITHUB_STEP_SUMMARY"
   nietslov:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    env:
-      REVISION: e32467b058a0b0f907c8ba42e69bfc337a4df713
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
-      - name: Restore pinned Nietslov
-        id: nietslov
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: ~/nietslov
-          key: nietslov-${{ env.REVISION }}
-      - name: Build pinned Nietslov
-        if: steps.nietslov.outputs.cache-hit != 'true'
-        run: cargo install --locked --root ~/nietslov --git https://github.com/Porismo/Nietslov --rev "$REVISION" nietslov
-      - name: Read, solve and compare every published question
-        shell: bash # Report a failed test through the pipe.
+      - name: Install pinned Lean and external checker
         run: |
-          NIETSLOV=~/nietslov/bin/nietslov cargo test --locked --features measure --lib -- --ignored --nocapture nietslov | tee "$RUNNER_TEMP/nietslov.log"
-          # A missing total means that the comparison did not run.
-          grep -o "Nietslov reads .*" "$RUNNER_TEMP/nietslov.log" >> "$GITHUB_STEP_SUMMARY"
+          version=$(sed "s/^.*:v//" lean-toolchain)
+          curl -fsSL --retry 4 -o "$RUNNER_TEMP/lean.tar.zst" "https://github.com/leanprover/lean4/releases/download/v$version/lean-$version-linux.tar.zst"
+          echo "dd354d8f12414de3ca9c53290c70c38f4272bd6d6c9b659da24fd3438873bea1  $RUNNER_TEMP/lean.tar.zst" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/lean"
+          tar --zstd -xf "$RUNNER_TEMP/lean.tar.zst" --strip-components=1 -C "$RUNNER_TEMP/lean"
+          echo "$RUNNER_TEMP/lean/bin" >> "$GITHUB_PATH"
+      - name: Check Nietslov manifest bridge against this Problema revision
+        run: |
+          git clone --depth 1 https://github.com/Porismo/Nietslov.git "$RUNNER_TEMP/nietslov"
+          cargo clippy \
+            --manifest-path "$RUNNER_TEMP/nietslov/crates/problema-manifest/Cargo.toml" \
+            --config "patch.\"https://github.com/Porismo/Problema\".problema.path=\"$GITHUB_WORKSPACE\"" \
+            --all-targets -- -D warnings
+          cargo test \
+            --manifest-path "$RUNNER_TEMP/nietslov/crates/problema-manifest/Cargo.toml" \
+            --config "patch.\"https://github.com/Porismo/Problema\".problema.path=\"$GITHUB_WORKSPACE\"" \
+            --test manifest
   kani:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -114,8 +111,6 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
-      # The verdict depends only on the rules and on the verifier pinned here.
-      # Check each version of them once.
       - name: Look for an earlier verdict on the same rules
         id: verdict
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9

@@ -6,12 +6,19 @@ use std::io::{Read, Write};
 const MAX: i128 = 10i128.pow(30);
 const PARAM: &str = "\0parameter";
 
-/// Read one JSON file within the 64 KiB wire limit.
+/// Read one JSON file (or stdin when `path` is `-`) within the 64 KiB wire limit.
 pub fn read(path: impl AsRef<Path>) -> Result<V> {
+    let path = path.as_ref();
     let mut data = String::new();
-    File::open(path)?
-        .take((BYTES + 1) as u64)
-        .read_to_string(&mut data)?;
+    if path == Path::new("-") {
+        std::io::stdin()
+            .take((BYTES + 1) as u64)
+            .read_to_string(&mut data)?;
+    } else {
+        File::open(path)?
+            .take((BYTES + 1) as u64)
+            .read_to_string(&mut data)?;
+    }
     parse_json(&data)
 }
 
@@ -23,7 +30,7 @@ pub fn parse_json(text: &str) -> Result<V> {
 
 // serde_json normally accepts duplicate keys. Inspect the quoted tokens,
 // including escaped spellings, before allowing the object to become a map.
-pub(crate) fn decode(text: &str) -> Result<V> {
+pub fn decode(text: &str) -> Result<V> {
     let mut keys = Vec::<Set<String>>::new();
     let bytes = text.as_bytes();
     let mut i = 0;
@@ -64,7 +71,7 @@ pub(crate) fn decode(text: &str) -> Result<V> {
     Ok(v)
 }
 
-pub(crate) fn external(v: &V) -> Result<()> {
+pub fn external(v: &V) -> Result<()> {
     fn walk(v: &V, depth: usize) -> Result<()> {
         ensure!(depth < 128, "input too deep");
         match v {
@@ -83,9 +90,14 @@ pub(crate) fn external(v: &V) -> Result<()> {
                 }
             }
             V::Number(n) => {
-                ensure!(!n.as_str().contains(['.', 'e', 'E']), "expected integer");
+                let s = n.as_str();
                 // Lean reads the JSON text back, and it writes zero as 0.
-                ensure!(n.as_str() != "-0", "write 0 instead of -0");
+                ensure!(s != "-0", "write 0 instead of -0");
+                let digits = s.strip_prefix('-').unwrap_or(s);
+                let canonical = !digits.is_empty()
+                    && digits.bytes().all(|b| b.is_ascii_digit())
+                    && (digits.len() == 1 || !digits.starts_with('0'));
+                ensure!(canonical, "expected integer");
             }
             _ => (),
         }
@@ -94,7 +106,7 @@ pub(crate) fn external(v: &V) -> Result<()> {
     walk(v, 0)
 }
 
-pub(crate) fn write_new(path: &Path, text: &str) -> Result<()> {
+pub fn write_new(path: &Path, text: &str) -> Result<()> {
     OpenOptions::new()
         .create_new(true)
         .write(true)
@@ -103,19 +115,19 @@ pub(crate) fn write_new(path: &Path, text: &str) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn string(v: &V) -> Result<&str> {
+pub fn string(v: &V) -> Result<&str> {
     v.as_str().context("expected string")
 }
-pub(crate) fn array(v: &V) -> Result<&[V]> {
+pub fn array(v: &V) -> Result<&[V]> {
     Ok(v.as_array().context("expected list")?)
 }
-pub(crate) fn obj(v: &V) -> Result<&serde_json::Map<String, V>> {
+pub fn obj(v: &V) -> Result<&serde_json::Map<String, V>> {
     v.as_object().context("expected object")
 }
-pub(crate) fn has(v: &V, k: &str) -> bool {
+pub fn has(v: &V, k: &str) -> bool {
     v.get(k).is_some()
 }
-pub(crate) fn fields(v: &V, names: &[&str]) -> Result<()> {
+pub fn fields(v: &V, names: &[&str]) -> Result<()> {
     let o = obj(v)?;
     ensure!(
         o.len() == names.len() && names.iter().all(|k| o.contains_key(*k)),
@@ -123,13 +135,13 @@ pub(crate) fn fields(v: &V, names: &[&str]) -> Result<()> {
     );
     Ok(())
 }
-pub(crate) fn identifier(name: &str) -> bool {
+pub fn identifier(name: &str) -> bool {
     let mut c = name.chars();
     c.next()
         .is_some_and(|x| x == '_' || unicode_ident::is_xid_start(x))
         && c.all(unicode_ident::is_xid_continue)
 }
-pub(crate) fn variable(name: &str) -> Result<()> {
+pub fn variable(name: &str) -> Result<()> {
     ensure!(
         identifier(name) && name.chars().count() <= 32,
         "invalid variable name"
@@ -137,38 +149,38 @@ pub(crate) fn variable(name: &str) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn op(v: &V) -> Result<(&str, &[V])> {
+pub fn op(v: &V) -> Result<(&str, &[V])> {
     let (head, args) = array(v)?.split_first().context("missing operator")?;
     Ok((string(head)?, args))
 }
 
-pub(crate) fn param(i: usize) -> V {
+pub fn param(i: usize) -> V {
     j!({(PARAM):i})
 }
-pub(crate) fn index(v: &V) -> Option<u64> {
+pub fn index(v: &V) -> Option<u64> {
     v.get(PARAM)?.as_u64().filter(|i| *i < 8)
 }
-pub(crate) fn int(v: &V) -> Result<Z> {
+pub fn int(v: &V) -> Result<Z> {
     let V::Number(n) = v else {
         bail!("expected integer")
     };
     Ok(n.as_str().parse::<Z>()?)
 }
-pub(crate) fn value(z: impl ToString) -> V {
+pub fn value(z: impl ToString) -> V {
     V::Number(z.to_string().parse().expect("internal integer"))
 }
-pub(crate) fn small(v: &V) -> Result<i128> {
+pub fn small(v: &V) -> Result<i128> {
     let n = int(v)?.to_i128().context("integer too large")?;
     ensure!((-MAX..=MAX).contains(&n), "expected integer within ±10^30");
     Ok(n)
 }
-pub(crate) fn integer(v: &V) -> Result<()> {
+pub fn integer(v: &V) -> Result<()> {
     if index(v).is_none() {
         small(v)?;
     }
     Ok(())
 }
-pub(crate) fn number(v: &V) -> Result<String> {
+pub fn number(v: &V) -> Result<String> {
     if let Some(i) = index(v) {
         return Ok(format!("_p{i}"));
     }
@@ -176,7 +188,7 @@ pub(crate) fn number(v: &V) -> Result<String> {
     ensure!(n.abs() <= Z::from(64 * MAX), "invalid proof integer");
     Ok(format!("({n} : Int)"))
 }
-pub(crate) fn quote(s: &str) -> Result<String> {
+pub fn quote(s: &str) -> Result<String> {
     ensure!(
         (1..=32).contains(&s.len()) && s.bytes().all(|x| (32..127).contains(&x)),
         "invalid label"
@@ -186,7 +198,7 @@ pub(crate) fn quote(s: &str) -> Result<String> {
         s.bytes().map(|b| format!("\\x{b:02x}")).collect::<String>()
     ))
 }
-pub(crate) fn literal(v: &V) -> Result<String> {
+pub fn literal(v: &V) -> Result<String> {
     match v {
         V::String(s) => quote(s),
         V::Bool(b) => Ok(b.to_string()),
@@ -197,7 +209,7 @@ pub(crate) fn literal(v: &V) -> Result<String> {
     }
 }
 
-pub(crate) fn spaced(v: &V) -> String {
+pub fn spaced(v: &V) -> String {
     match v {
         V::Array(xs) => format!("[{}]", xs.iter().map(spaced).collect::<Vec<_>>().join(", ")),
         V::Object(o) => format!(
@@ -210,22 +222,22 @@ pub(crate) fn spaced(v: &V) -> String {
         _ => v.to_string(),
     }
 }
-pub(crate) fn point(mut v: Vec<String>) -> String {
+pub fn point(mut v: Vec<String>) -> String {
     let Some(last) = v.pop() else {
         return "()".into();
     };
     v.into_iter().rev().fold(last, |b, a| format!("({a}, {b})"))
 }
 
-pub(crate) fn sorted(v: &V) -> Result<Vec<&str>> {
+pub fn sorted(v: &V) -> Result<Vec<&str>> {
     let mut names = obj(v)?.keys().map(String::as_str).collect::<Vec<_>>();
     names.sort();
     Ok(names)
 }
-pub(crate) fn collect<T>(xs: impl IntoIterator<Item = Result<T>>) -> Result<Vec<T>> {
+pub fn collect<T>(xs: impl IntoIterator<Item = Result<T>>) -> Result<Vec<T>> {
     xs.into_iter().collect()
 }
-pub(crate) fn cartesian(axes: &[(String, Vec<V>)]) -> Vec<V> {
+pub fn cartesian(axes: &[(String, Vec<V>)]) -> Vec<V> {
     let mut rows = vec![j!({})];
     for (name, values) in axes {
         let mut next = Vec::new();

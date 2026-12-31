@@ -1,4 +1,4 @@
-import Problema.Standard
+import Problema.Rationals
 /-!
 Processes with a reserve. A step leads from one node to another. It needs a reserve of at
 least `take`, takes `take` away and then adds `give`. A run takes one step after another and

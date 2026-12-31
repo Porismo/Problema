@@ -1,4 +1,5 @@
-import Problema.Standard
+import Problema.Rationals
+import Problema.Graph
 import Problema.Topology
 import Problema.Counting
 

@@ -132,6 +132,7 @@ pub fn audit(p: &V, probes: Option<&V>, require_all: bool, emit: Option<&Path>) 
             only: Judgment::Coverage,
             require_coverage: require_all,
             emit,
+            ..Check::default()
         },
     )?;
     Ok(V::Object(

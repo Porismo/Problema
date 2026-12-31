@@ -1,4 +1,5 @@
 import Problema.Reading
+import Problema.StandardChance
 import Problema.Probability
 import Problema.Moments
 import Problema.Regression

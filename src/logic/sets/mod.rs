@@ -1,24 +1,24 @@
 //! Finite sets and binary relations. One decision variable per possible
 //! member, including each ordered pair. Expressions introduce no free bits.
 use super::*;
-mod circuit;
+pub mod circuit;
 mod reading;
-pub(crate) mod reform;
+pub mod reform;
 use model::Ty;
-pub(crate) use reading::meaning;
+pub use reading::meaning;
 
 #[derive(Clone, PartialEq, Eq)]
-pub(crate) struct Shape(String, Option<String>);
+pub struct Shape(pub String, pub Option<String>);
 
-struct Slot {
-    name: String,
-    shape: Shape,
-    offset: usize,
-    len: usize,
+pub struct Slot {
+    pub name: String,
+    pub shape: Shape,
+    pub offset: usize,
+    pub len: usize,
 }
-pub(crate) struct Layout {
-    universes: Map<String, Vec<V>>,
-    vars: Vec<Slot>,
+pub struct Layout {
+    pub universes: Map<String, Vec<V>>,
+    pub vars: Vec<Slot>,
     pub labels: Vec<V>,
 }
 
@@ -99,7 +99,7 @@ impl Layout {
             None => j!([name, s.0]),
         }
     }
-    fn dims(&self, s: &Shape) -> (usize, usize) {
+    pub fn dims(&self, s: &Shape) -> (usize, usize) {
         (
             self.universes[&s.0].len(),
             s.1.as_ref().map_or(1, |b| self.universes[b].len()),
@@ -111,7 +111,7 @@ impl Layout {
             .find(|x| v == &x.name)
             .context("unknown set or relation")
     }
-    fn at(&self, name: &str, v: &V) -> Result<usize> {
+    pub fn at(&self, name: &str, v: &V) -> Result<usize> {
         self.universes[name]
             .iter()
             .position(|x| x == v)

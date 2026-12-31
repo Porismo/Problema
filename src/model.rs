@@ -2,7 +2,7 @@
 use super::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum Ty {
+pub enum Ty {
     Int,
     Bool,
     Label,
@@ -28,9 +28,9 @@ impl Ty {
     }
 }
 
-pub(crate) type Vars = Map<String, (Ty, String)>;
+pub type Vars = Map<String, (Ty, String)>;
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Kind {
+pub enum Kind {
     Logic,
     Scalar,
     Rational,
@@ -42,7 +42,7 @@ pub(crate) enum Kind {
 }
 use Kind::*;
 
-pub(crate) struct Model {
+pub struct Model {
     pub kind: Kind,
     pub rational: Option<std::sync::Arc<fractions::Prepared>>,
     pub sets: Option<logic::sets::Layout>,
@@ -51,10 +51,10 @@ pub(crate) struct Model {
     pub vars: Vars,
     pub axes: Vec<(String, Vec<V>)>,
     pub volume: usize,
-    pub general: Option<general::Question>,
+    pub(crate) general: Option<general::Question>,
 }
 
-pub(crate) fn projections(names: &[String]) -> Vars {
+pub fn projections(names: &[String]) -> Vars {
     names
         .iter()
         .enumerate()
@@ -68,7 +68,7 @@ pub(crate) fn projections(names: &[String]) -> Vars {
         .collect()
 }
 
-pub(crate) fn scalar(e: &V) -> Result<String> {
+pub fn scalar(e: &V) -> Result<String> {
     fn visit(e: &V, depth: usize, n: &mut usize, ty: &str) -> Result<String> {
         *n += 1;
         ensure!(*n <= 63 && depth <= 12, "constraint too large");
@@ -104,7 +104,7 @@ pub(crate) fn scalar(e: &V) -> Result<String> {
         if unions::active(e) { "Region" } else { "Expr" },
     )
 }
-pub(crate) fn quadratic_args(e: &V) -> Result<String> {
+pub fn quadratic_args(e: &V) -> Result<String> {
     let ("quadratic", [a, b, c]) = op(e)? else {
         bail!("expected three quadratic coefficients")
     };
@@ -113,7 +113,7 @@ pub(crate) fn quadratic_args(e: &V) -> Result<String> {
     }
     Ok(format!("{} {} {}", number(a)?, number(b)?, number(c)?))
 }
-pub(crate) fn power_args(e: &V) -> Result<String> {
+pub fn power_args(e: &V) -> Result<String> {
     let ("power", [m, n]) = op(e)? else {
         bail!("expected exponent and target")
     };
@@ -121,7 +121,7 @@ pub(crate) fn power_args(e: &V) -> Result<String> {
     integer(n)?;
     Ok(format!("{} {}", number(m)?, number(n)?))
 }
-pub(crate) fn predicate(e: &V) -> Result<String> {
+pub fn predicate(e: &V) -> Result<String> {
     if e[0] == "power" {
         Ok(format!("(power {})", power_args(e)?))
     } else if e[0] == "quadratic" {
@@ -144,7 +144,7 @@ fn widest(e: &V) -> usize {
     parts.iter().map(widest).fold(columns, usize::max)
 }
 
-pub(crate) fn expression(e: &V, vars: &Vars, ty: Ty) -> Result<String> {
+pub fn expression(e: &V, vars: &Vars, ty: Ty) -> Result<String> {
     fn visit(v: &V, vars: &Vars, depth: usize, n: &mut usize) -> Result<(Ty, String)> {
         *n += 1;
         ensure!(depth <= 12 && *n <= 127, "finite expression too large");
@@ -232,7 +232,7 @@ impl Model {
 
     /// A question with `domains` that the small language refuses can still be
     /// one of the general language.
-    pub(crate) fn compile(
+    pub fn compile(
         p: &V,
         symbolic: bool,
         cached: &mut Option<std::sync::Arc<fractions::Prepared>>,
@@ -252,7 +252,7 @@ impl Model {
         if has(p, "domains") {
             return general::model(p);
         }
-        general::advised(p, typed)
+        typed
     }
 
     /// The part of a batch that this question fills. A general question knows
@@ -263,9 +263,9 @@ impl Model {
             .map_or(self.volume, general::Question::size)
     }
 
-    /// Some commands read questions of the small language only.
-    #[cfg(feature = "manifest")]
-    pub(crate) fn plain(self) -> Result<Self> {
+    /// Some bridge exporters read questions of the small language only.
+    #[allow(dead_code)]
+    pub fn plain(self) -> Result<Self> {
         ensure!(
             self.general.is_none(),
             "this command has no translation for questions in the general language"

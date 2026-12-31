@@ -3,15 +3,15 @@
 use super::*;
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
-pub(crate) enum Key {
+pub enum Key {
     Constant,
     Parameter(u64),
     Quotient(usize),
     Variable(String),
 }
 use Key::*;
-pub(crate) type Form = Map<Key, Z>;
-pub(crate) type Cut = (Z, Form);
+pub type Form = Map<Key, Z>;
+pub type Cut = (Z, Form);
 fn term(k: Key, n: Z) -> Form {
     if n.is_zero() {
         Form::new()
@@ -62,14 +62,14 @@ fn substitute(f: &Form, rows: &Map<Key, Form>) -> Result<Form> {
     }
     Ok(result)
 }
-pub(crate) fn constant(f: &Form) -> Result<Z> {
+pub fn constant(f: &Form) -> Result<Z> {
     ensure!(
         f.keys().all(|k| *k == Constant),
         "expected fixed integer multipliers"
     );
     Ok(f.get(&Constant).cloned().unwrap_or_default())
 }
-pub(crate) fn affine(e: &V) -> Result<Form> {
+pub fn affine(e: &V) -> Result<Form> {
     if let Some(i) = index(e) {
         return Ok(term(Parameter(i), Z::one()));
     }
@@ -93,7 +93,7 @@ pub(crate) fn affine(e: &V) -> Result<Form> {
         _ => bail!("expected an affine integer term"),
     }
 }
-pub(crate) fn bounds(e: &V) -> Result<Vec<Form>> {
+pub fn bounds(e: &V) -> Result<Vec<Form>> {
     if let Some(b) = e.as_bool() {
         return Ok(if b {
             vec![]
@@ -171,14 +171,14 @@ fn bezout(mut a: Z, mut b: Z) -> (Z, Z, Z) {
     }
 }
 
-pub(crate) struct Line {
+pub struct Line {
     pub origin: Map<String, Form>,
     pub step: Map<String, Z>,
     pub cuts: Vec<Cut>,
     pub quotients: Vec<(Form, Z)>,
 }
 #[derive(Default, Clone)]
-pub(crate) struct Interval {
+pub struct Interval {
     pub lo: Option<Z>,
     pub hi: Option<Z>,
 }
@@ -251,7 +251,7 @@ impl Interval {
         }
     }
 }
-pub(crate) fn optional(v: &Option<Z>) -> V {
+pub fn optional(v: &Option<Z>) -> V {
     v.as_ref().map(value).unwrap_or_default()
 }
 

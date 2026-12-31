@@ -1,3 +1,4 @@
+#![cfg(feature = "cli")]
 use problema::{Value, read};
 use std::fs;
 use std::process::{Command, Output};
@@ -19,44 +20,6 @@ fn cli(args: &[&str], code: i32) -> Output {
     output
 }
 
-#[cfg(feature = "manifest")]
-#[test]
-fn manifest_before_search_and_atomic_family_failure() {
-    let output = Command::new(env!("CARGO_BIN_EXE_problema"))
-        .env("PATH", "")
-        .args(["manifest", "examples/sum.json"])
-        .output()
-        .unwrap();
-    assert!(output.status.success() && output.stderr.is_empty());
-    let d: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(
-        d,
-        serde_json::json!({"version":1,"unknowns":{"x":"0..10","y":"0..10"},
-        "constraints":["(x+y)=10"], "goal":{"count":"all"}})
-    );
-    let output = cli(&["manifest", "--family", "examples/split.json"], 0);
-    assert_eq!(
-        String::from_utf8(output.stdout).unwrap().lines().count(),
-        24
-    );
-    let output = cli(
-        &[
-            "manifest",
-            "--formula",
-            "examples/reformulation/product.json",
-        ],
-        0,
-    );
-    let d: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(d["goal"], serde_json::json!({"count":"all"}));
-    assert!(d["unknowns"].is_object() && d.get("formula").is_none());
-    cli(&["manifest", "tests/roots-proof.json"], 1);
-    let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("bad.json");
-    fs::write(&file,r#"{"parameters":{},"where":["square",9],"questions":[{"ask":"count"},{"ask":"prove-le"}]}"#).unwrap();
-    cli(&["manifest", "--family", file.to_str().unwrap()], 1);
-}
-
 #[test]
 fn optional_commands_follow_the_build_switches() {
     let help = String::from_utf8(cli(&["--help"], 0).stdout).unwrap();
@@ -64,20 +27,10 @@ fn optional_commands_follow_the_build_switches() {
         help.lines()
             .any(|l| l.split_whitespace().next() == Some(name))
     };
-    assert!(listed("generate") && listed("verify"));
-    assert_eq!(listed("manifest"), cfg!(feature = "manifest"));
-    assert_eq!(listed("measure"), cfg!(feature = "measure"));
-    // CI runs these tests with other choices, so check the default where it is stated.
+    assert!(listed("generate") && listed("verify") && listed("language") && listed("family"));
+    assert!(!listed("manifest") && !listed("measure") && !listed("reformulate"));
     let package = fs::read_to_string("Cargo.toml").unwrap();
-    assert!(package.contains("\ndefault = [\"manifest\"]\n"));
-}
-
-#[cfg(feature = "measure")]
-#[test]
-fn coverage_modes_exclude_each_other() {
-    let refused = cli(&["measure", "--check", "--write"], 1);
-    let reason = String::from_utf8(refused.stderr).unwrap();
-    assert!(reason.contains("cannot be used with"), "{reason}");
+    assert!(package.contains("\ndefault = [\"math\", \"cli\"]\n"));
 }
 
 #[test]
@@ -232,6 +185,7 @@ fn recover_duration_from_rate() {
     cli(&["verify", p, b], 1);
 }
 
+#[cfg(feature = "probability")]
 #[test]
 fn conditional_independence_roundtrip() {
     let dir = tempfile::tempdir().unwrap();
@@ -254,6 +208,7 @@ fn conditional_independence_roundtrip() {
     cli(&["verify", p, b], 1);
 }
 
+#[cfg(feature = "probability")]
 #[test]
 fn weighted_variance_roundtrip() {
     let dir = tempfile::tempdir().unwrap();
@@ -275,6 +230,7 @@ fn weighted_variance_roundtrip() {
     cli(&["verify", p, b], 1);
 }
 
+#[cfg(feature = "probability")]
 #[test]
 fn regression_residual_roundtrip() {
     let dir = tempfile::tempdir().unwrap();
@@ -297,6 +253,7 @@ fn regression_residual_roundtrip() {
     cli(&["verify", p, b], 1);
 }
 
+#[cfg(feature = "probability")]
 #[test]
 fn estimation_point_probability_roundtrip() {
     let dir = tempfile::tempdir().unwrap();
@@ -318,52 +275,4 @@ fn estimation_point_probability_roundtrip() {
     bundle["answer"] = serde_json::json!([1, 3]);
     fs::write(b, bundle.to_string()).unwrap();
     cli(&["verify", p, b], 1);
-}
-
-#[cfg(feature = "manifest")]
-#[test]
-fn manifest_series_continues_across_grids() {
-    let file = "examples/coordinate.json";
-    let args = ["manifest", file, "--series", "all", "--count"];
-    let stream = cli(&[&args[..], &["514", "--start", "-1"]].concat(), 0);
-    let lines = String::from_utf8(stream.stdout).unwrap();
-    assert_eq!(lines.lines().count(), 514);
-    let next = cli(&[&args[..], &["2", "--start", "511"]].concat(), 0);
-    assert_eq!(
-        lines.lines().skip(512).collect::<Vec<_>>(),
-        String::from_utf8(next.stdout)
-            .unwrap()
-            .lines()
-            .collect::<Vec<_>>()
-    );
-    cli(&args[..4], 1);
-    cli(&["manifest", file, "--count", "1"], 1);
-    cli(&["manifest", file, "--start", "1"], 1);
-    cli(&[&args[..], &["2", "--family"]].concat(), 1);
-}
-
-#[cfg(feature = "manifest")]
-#[test]
-fn ordered_manifest_parts_round_trip() {
-    let dir = tempfile::tempdir().unwrap();
-    let input = dir.path().join("input.json");
-    let records = dir.path().join("answers.jsonl");
-    fs::write(&input, r#"{"where":["values",2,4],"ask":"count"}"#).unwrap();
-    let f = input.to_str().unwrap();
-    let file = records.to_str().unwrap();
-    let out = String::from_utf8(cli(&["manifest", f, "--parts"], 0).stdout).unwrap();
-    let lines = out
-        .lines()
-        .zip(["2", "4"])
-        .map(|(line, x)| {
-            let doc: Value = serde_json::from_str(line).unwrap();
-            serde_json::json!({"manifest":doc,"answer":{"kind":"image","values":[x]}}).to_string()
-        })
-        .collect::<Vec<_>>();
-    fs::write(file, lines.join("\n")).unwrap();
-    let args = ["manifest", f, "--parts", "--answer", file];
-    assert_eq!(cli(&args, 0).stdout, b"2\n");
-    fs::write(file, &lines[0]).unwrap();
-    cli(&args, 1);
-    cli(&["manifest", f, "--parts", "--family"], 1);
 }

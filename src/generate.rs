@@ -5,7 +5,7 @@ use model::{Kind, Model};
 mod finite;
 pub(crate) use finite::issue;
 
-pub(crate) fn evaluate(e: &V, row: &V) -> Result<V> {
+pub fn evaluate(e: &V, row: &V) -> Result<V> {
     if !e.is_array() {
         return Ok(e.clone());
     }
@@ -53,7 +53,7 @@ fn apply(name: &str, xs: &[V]) -> Result<V> {
     })
 }
 
-pub(crate) fn band(e: &V) -> Result<Interval> {
+pub fn band(e: &V) -> Result<Interval> {
     Ok(match op(e)? {
         ("free", []) => Interval::default(),
         ("le", [a, b]) => Interval::cut(&int(a)?, &int(b)?),
@@ -80,7 +80,7 @@ pub(crate) fn band(e: &V) -> Result<Interval> {
         _ => bail!("invalid band"),
     })
 }
-pub(crate) fn power_hit(e: &V, x: &Z) -> Result<bool> {
+pub fn power_hit(e: &V, x: &Z) -> Result<bool> {
     let (m, n) = (small(&e[1])?, int(&e[2])?);
     // Beyond the bit length only zero and units can be solutions.
     // Preserve sign and parity without constructing a huge power.
@@ -130,7 +130,7 @@ fn power_region(e: &V) -> Result<(V, Interval)> {
 
 // For isolated roots we store extrema. Never use interval cardinality or
 // interval membership for a pair of distinct roots.
-pub(crate) fn scalar_region(e: &V) -> Result<(V, Interval)> {
+pub fn scalar_region(e: &V) -> Result<(V, Interval)> {
     if e[0] == "power" {
         power_region(e)
     } else if e[0] == "quadratic" {
@@ -162,7 +162,7 @@ fn observe(x: Option<V>) -> V {
         None => j!({"status":"empty"}),
     }
 }
-pub(crate) fn support(p: &V, m: &Model) -> Result<V> {
+pub fn support(p: &V, m: &Model) -> Result<V> {
     general::advised(p, solution(p, m))
 }
 
@@ -260,17 +260,17 @@ fn ratio(p: &V, q: &str) -> Result<V> {
 }
 
 /// Equations list their integer solutions as points instead of runs.
-pub(crate) fn sparse(e: &V) -> bool {
+pub fn sparse(e: &V) -> bool {
     matches!(e[0].as_str(), Some("square" | "quadratic" | "power"))
 }
 
-#[cfg(test)]
-pub(crate) fn propose(p: &V) -> Result<V> {
-    candidate(p, &Model::new(p, false)?)
+pub fn propose(p: &V) -> Result<V> {
+    let m = general::advised(p, Model::new(p, false))?;
+    candidate(p, &m)
 }
 
 /// An answer or a refutation that is still to be checked.
-pub(crate) fn candidate(p: &V, m: &Model) -> Result<V> {
+pub fn candidate(p: &V, m: &Model) -> Result<V> {
     general::advised(p, search(p, m))
 }
 

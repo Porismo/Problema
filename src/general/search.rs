@@ -341,7 +341,7 @@ fn apply(tag: &str, xs: &[Atom]) -> Result<Option<Atom>> {
             }
         }
         ("pow", [N(a), N(n)]) => {
-            if !n.whole() {
+            if !n.whole() || (a.0.is_zero() && n.0.is_negative()) {
                 None
             } else {
                 let size = n.0.magnitude().to_u32().filter(|&k| {

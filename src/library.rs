@@ -2,7 +2,8 @@
 //! what a certificate means, so the program holds the sources. It only uses
 //! modules compiled from them, and compiles them itself where there are none.
 use super::*;
-use std::hash::{DefaultHasher, Hash, Hasher};
+use sha2::{Digest, Sha256};
+#[cfg(unix)]
 use std::os::unix::fs::{MetadataExt, symlink};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -41,28 +42,149 @@ impl Library {
     }
 }
 
+static LIBRARY: OnceLock<Result<Library>> = OnceLock::new();
+
+/// Whether the Lean library has already been resolved for this process.
+pub(crate) fn is_initialized() -> bool {
+    LIBRARY.get().is_some()
+}
+
 /// Find the library, once for the whole process. A failed build is not tried
 /// again for the next batch.
 pub(crate) fn get() -> Result<&'static Library> {
-    static LIBRARY: OnceLock<Result<Library>> = OnceLock::new();
     let library = LIBRARY.get_or_init(find).as_ref();
     library.map_err(|e| anyhow::anyhow!("{e:#}"))
 }
 
 /// The folder this program was built in. It may be gone.
-pub(crate) fn checkout() -> &'static Path {
+pub fn checkout() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
+}
+
+struct ActiveSources {
+    hash: String,
+    files: Vec<(String, Vec<u8>)>,
+    extended: bool,
+}
+
+fn active_sources() -> ActiveSources {
+    let exts = registry::lean_extensions();
+    if exts.is_empty() {
+        return ActiveSources {
+            hash: HASH.to_owned(),
+            files: SOURCES
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), v.to_vec()))
+                .collect(),
+            extended: false,
+        };
+    }
+    let mut map: Map<String, Vec<u8>> = SOURCES
+        .iter()
+        .map(|(k, v)| ((*k).to_owned(), v.to_vec()))
+        .collect();
+    let mut extra_imports = vec![];
+    let mut extra_topics = vec![];
+    let mut extra_regs = vec![];
+    for ext in exts {
+        for (path, bytes) in ext.sources {
+            map.insert((*path).to_owned(), bytes.to_vec());
+        }
+        extra_imports.extend_from_slice(ext.imports);
+        extra_topics.extend_from_slice(ext.topics);
+        extra_regs.extend_from_slice(ext.registrations);
+    }
+    // Splice registered imports into Problema.lean, topics into Meaning.lean, and
+    // registrations into Library.lean.
+    if let Some(root_bytes) = map.get_mut("Problema.lean") {
+        let mut s = String::from_utf8_lossy(root_bytes).into_owned();
+        for imp in &extra_imports {
+            s += &format!("import {imp}\n");
+        }
+        *root_bytes = s.into_bytes();
+    }
+    if (!extra_imports.is_empty() || !extra_topics.is_empty())
+        && let Some(m_bytes) = map.get_mut("Problema/Meaning.lean")
+    {
+        let mut s = String::from_utf8_lossy(m_bytes).into_owned();
+        let mut imp_prefix = String::new();
+        for imp in &extra_imports {
+            imp_prefix += &format!("import {imp}\n");
+        }
+        s.insert_str(0, &imp_prefix);
+        if !extra_topics.is_empty() {
+            let mut defs = String::new();
+            let mut dict_add = String::new();
+            let mut words_add = String::new();
+            for (tag, reading) in &extra_topics {
+                defs += &format!("def {tag} : Topic := family w!\"{tag}\" {reading}\n");
+                dict_add += &format!(", .{tag}");
+                words_add += &format!(", w!\"{tag}\"");
+            }
+            s = s.replacen("end Topic", &format!("{defs}\nend Topic"), 1);
+            if let Some(pos) = s.find("def dictionary : List Topic := [")
+                && let Some(end) = s[pos..].find(']')
+            {
+                s.insert_str(pos + end, &dict_add);
+            }
+            if let Some(pos) = s.find("def Topic.words : List Nat := [")
+                && let Some(end) = s[pos..].find(']')
+            {
+                s.insert_str(pos + end, &words_add);
+            }
+        }
+        *m_bytes = s.into_bytes();
+    }
+    if !extra_regs.is_empty()
+        && let Some(l_bytes) = map.get_mut("Problema/Library.lean")
+    {
+        let mut s = String::from_utf8_lossy(l_bytes).into_owned();
+        let mut regs = String::new();
+        let mut all_add = String::new();
+        for (tag, reading, solver) in &extra_regs {
+            regs += &format!("register {tag} := {reading} by {solver}\n");
+            all_add += &format!(", {tag}");
+        }
+        s = s.replacen(
+            "/-- Every family. -/",
+            &format!("{regs}\n/-- Every family. -/"),
+            1,
+        );
+        if let Some(pos) = s.find("noncomputable def all : List Family := [")
+            && let Some(end) = s[pos..].find(']')
+        {
+            s.insert_str(pos + end, &all_add);
+        }
+        *l_bytes = s.into_bytes();
+    }
+    let mut hash = Sha256::new();
+    for (name, bytes) in &map {
+        hash.update((name.len() as u64).to_le_bytes());
+        hash.update(name.as_bytes());
+        hash.update((bytes.len() as u64).to_le_bytes());
+        hash.update(bytes);
+    }
+    let digest = hash.finalize();
+    let hex: String = digest.iter().take(16).map(|b| format!("{b:02x}")).collect();
+    ActiveSources {
+        hash: hex,
+        files: map.into_iter().collect(),
+        extended: true,
+    }
 }
 
 fn find() -> Result<Library> {
     let lean = installation()?;
+    let active = active_sources();
     let variable = |name| env::var_os(name).map(PathBuf::from);
     let program = env::current_exe().unwrap_or_default();
-    let (root, remedy) = choose(
-        variable("PROBLEMA_ROOT"),
-        uses_checkout(checkout(), &program).then(checkout),
+    let checkout_ok = ALL_PACKS && !active.extended && uses_checkout(checkout(), &program);
+    let (root, remedy) = choose_with_hash(
+        variable("PROBLEMA_ROOT").filter(|_| !active.extended),
+        checkout_ok.then(checkout),
         variable("XDG_CACHE_HOME"),
         env::home_dir(),
+        &active.hash,
     )?;
     if !root.exists() {
         eprintln!(
@@ -72,11 +194,12 @@ fn find() -> Result<Library> {
         let build = |folder: &Path| {
             let built = lake(&lean, folder, &["build"], io::stderr().into())?;
             ensure!(built, "`lake build` failed");
-            fits(&lean, folder).map(drop)
+            fits_sources(&lean, folder, &active).map(drop)
         };
-        fill(&root, build).with_context(|| format!("cannot build {}", root.display()))?;
+        fill_sources(&root, &active, build)
+            .with_context(|| format!("cannot build {}", root.display()))?;
     }
-    let state = fits(&lean, &root).map_err(|e| {
+    let state = fits_sources(&lean, &root, &active).map_err(|e| {
         let root = root.display();
         anyhow::anyhow!("cannot use the Lean library in {root}: {e:#}. {remedy}")
     })?;
@@ -124,11 +247,22 @@ fn uses_checkout(checkout: &Path, program: &Path) -> bool {
 }
 
 /// The folder to use, and what helps if its library does not fit.
+#[cfg(test)]
 fn choose(
     named: Option<PathBuf>,
     checkout: Option<&Path>,
     cache: Option<PathBuf>,
     home: Option<PathBuf>,
+) -> Result<(PathBuf, &'static str)> {
+    choose_with_hash(named, checkout, cache, home, HASH)
+}
+
+fn choose_with_hash(
+    named: Option<PathBuf>,
+    checkout: Option<&Path>,
+    cache: Option<PathBuf>,
+    home: Option<PathBuf>,
+    hash: &str,
 ) -> Result<(PathBuf, &'static str)> {
     if let Some(root) = named {
         let root = root
@@ -152,18 +286,26 @@ fn choose(
         .find(|folder| folder.is_absolute())
         .context("no folder for the Lean library. Set HOME, XDG_CACHE_HOME or PROBLEMA_ROOT")?;
     let remedy = "Delete that folder and run the command again";
-    Ok((cache.join("problema").join(HASH), remedy))
+    Ok((cache.join("problema").join(hash), remedy))
 }
 
 /// Check that a folder has the sources of this program and modules compiled
 /// from them. Return its state.
+#[cfg(test)]
 fn fits(lean: &Path, root: &Path) -> Result<String> {
-    let state = state(root)?;
+    fits_sources(lean, root, &active_sources())
+}
+
+fn fits_sources(lean: &Path, root: &Path, active: &ActiveSources) -> Result<String> {
+    let state = state_sources(root, active)?;
     // Lake needs 0.3 s, so its answer is kept until a module changes.
     let answer = root.join(".lake/build/problema");
     if !fs::read_to_string(&answer).is_ok_and(|x| x == state) {
-        compiled(lean, root)?;
-        ensure!(self::state(root)? == state, "it changed during this check");
+        compiled_sources(lean, root, active)?;
+        ensure!(
+            state_sources(root, active)? == state,
+            "it changed during this check"
+        );
         // Lake is asked every time about a folder that cannot be written.
         let _ = fs::write(answer, &state);
     }
@@ -173,37 +315,54 @@ fn fits(lean: &Path, root: &Path) -> Result<String> {
 /// Compare the sources in a folder with those of this program. The result is
 /// another one after any change to a module.
 fn state(root: &Path) -> Result<String> {
-    let mut state = DefaultHasher::new();
-    HASH.hash(&mut state);
-    for (file, source) in SOURCES {
+    state_sources(root, &active_sources())
+}
+
+fn state_sources(root: &Path, active: &ActiveSources) -> Result<String> {
+    let mut state = Sha256::new();
+    state.update(active.hash.as_bytes());
+    for (file, source) in &active.files {
         let found = fs::read(root.join(file)).with_context(|| format!("cannot read {file}"))?;
         ensure!(
             found == *source,
             "{file} differs from the one this program was built with"
         );
         let module = root.join(MODULES).join(file).with_extension("olean");
-        let data = module.metadata().ok();
-        // A program can set the time of the last change, but not `ctime`.
-        data.map(|x| (x.len(), x.modified().ok(), x.ctime(), x.ctime_nsec()))
-            .hash(&mut state);
+        if let Ok(x) = module.metadata() {
+            state.update([1u8]);
+            state.update(x.len().to_le_bytes());
+            if let Ok(m) = x.modified().and_then(|t| {
+                t.duration_since(std::time::UNIX_EPOCH)
+                    .map_err(io::Error::other)
+            }) {
+                state.update(m.as_secs().to_le_bytes());
+                state.update(m.subsec_nanos().to_le_bytes());
+            }
+            // A program can set the time of the last change, but not `ctime` or `ino`.
+            #[cfg(unix)]
+            {
+                state.update(x.dev().to_le_bytes());
+                state.update(x.ino().to_le_bytes());
+                state.update(x.ctime().to_le_bytes());
+                state.update(x.ctime_nsec().to_le_bytes());
+            }
+        } else {
+            state.update([0u8]);
+        }
     }
-    Ok(state.finish().to_string())
+    let digest = state.finalize();
+    Ok(digest.iter().map(|b| format!("{b:02x}")).collect())
 }
 
-/// Check that the modules in a folder were compiled from the sources of this
-/// program. Lake can tell, but it would believe its old hashes of the modules,
-/// and another `lakefile` in that folder. So it gets a new folder without them.
-/// Lake's own records can be wrong if somebody edits a file while it builds, so
-/// the advice after a refusal is always to build from the start.
-fn compiled(lean: &Path, root: &Path) -> Result<()> {
-    let temp = linked(root)?;
+fn compiled_sources(lean: &Path, root: &Path, active: &ActiveSources) -> Result<()> {
+    let temp = linked_sources(root, active)?;
     ensure!(
         lake(lean, temp.path(), &["build", "--no-build"], Stdio::null())?,
         "its modules are missing or were compiled from other sources"
     );
     // Lake compares only what the modules were compiled from. Each trace also
     // has the hash of the module that Lean made then.
-    for file in modules() {
+    for (file, _) in active.files.iter().filter(|(k, _)| k.ends_with(".lean")) {
         let module = temp.path().join(MODULES).join(file);
         let Ok(hash) = fs::read_to_string(module.with_extension("olean.hash")) else {
             // Lake does not look at a new file that nothing imports.
@@ -218,12 +377,15 @@ fn compiled(lean: &Path, root: &Path) -> Result<()> {
     Ok(())
 }
 
-/// A new folder with the sources of this program and links to the modules in
-/// another folder.
+#[cfg(test)]
 fn linked(root: &Path) -> Result<tempfile::TempDir> {
+    linked_sources(root, &active_sources())
+}
+
+fn linked_sources(root: &Path, active: &ActiveSources) -> Result<tempfile::TempDir> {
     let temp = tempfile::tempdir()?;
-    write(temp.path())?;
-    for file in modules() {
+    write_sources(temp.path(), active)?;
+    for (file, _) in active.files.iter().filter(|(k, _)| k.ends_with(".lean")) {
         // Lake wants to see all of these.
         for (folder, kind) in [
             (MODULES, "olean"),
@@ -234,16 +396,13 @@ fn linked(root: &Path) -> Result<tempfile::TempDir> {
             let part = Path::new(folder).join(file).with_extension(kind);
             let link = temp.path().join(&part);
             fs::create_dir_all(link.parent().unwrap())?;
-            symlink(root.join(part), link)?;
+            #[cfg(unix)]
+            symlink(root.join(&part), link)?;
+            #[cfg(not(unix))]
+            fs::copy(root.join(&part), link)?;
         }
     }
     Ok(temp)
-}
-
-/// The sources that Lean compiles.
-fn modules() -> impl Iterator<Item = &'static str> {
-    let files = SOURCES.iter().map(|x| x.0);
-    files.filter(|x| x.ends_with(".lean"))
 }
 
 /// Run Lake in a folder and tell whether it succeeds. These settings of a user
@@ -264,7 +423,16 @@ fn lake(lean: &Path, root: &Path, args: &[&str], output: Stdio) -> Result<bool> 
 
 /// Build the library under another name and rename it when it is complete. So
 /// no process ever sees a part of it, and an interrupted build is not used.
+#[cfg(test)]
 fn fill(root: &Path, build: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
+    fill_sources(root, &active_sources(), build)
+}
+
+fn fill_sources(
+    root: &Path,
+    active: &ActiveSources,
+    build: impl FnOnce(&Path) -> Result<()>,
+) -> Result<()> {
     let cache = root.parent().unwrap();
     fs::create_dir_all(cache)?;
     // One process builds and the others wait. The lock ends with its process.
@@ -282,13 +450,18 @@ fn fill(root: &Path, build: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
     let temp = tempfile::Builder::new()
         .prefix(UNFINISHED)
         .tempdir_in(cache)?;
-    write(temp.path())?;
+    write_sources(temp.path(), active)?;
     build(temp.path())?;
     Ok(fs::rename(temp.path(), root)?)
 }
 
+#[cfg(test)]
 fn write(root: &Path) -> Result<()> {
-    for (file, source) in SOURCES {
+    write_sources(root, &active_sources())
+}
+
+fn write_sources(root: &Path, active: &ActiveSources) -> Result<()> {
+    for (file, source) in &active.files {
         let path = root.join(file);
         fs::create_dir_all(path.parent().unwrap())?;
         fs::write(path, source)?;

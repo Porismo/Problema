@@ -162,7 +162,8 @@ pub fn expand(f: &V) -> Result<Vec<V>> {
     grid(f, |p, _| Ok(p))
 }
 
-pub(crate) fn grid<T>(f: &V, mut visit: impl FnMut(V, Model) -> Result<T>) -> Result<Vec<T>> {
+#[doc(hidden)]
+pub fn grid<T>(f: &V, mut visit: impl FnMut(V, Model) -> Result<T>) -> Result<Vec<T>> {
     let Template {
         params,
         binding,
@@ -190,15 +191,6 @@ pub(crate) fn grid<T>(f: &V, mut visit: impl FnMut(V, Model) -> Result<T>) -> Re
     }
     ensure!(used.len() == params.len(), "unused parameter");
     Ok(out)
-}
-
-/// Produce one independent mathematical declaration per concrete question, in grid order.
-#[cfg(feature = "manifest")]
-pub fn manifests(f: &V) -> Result<Vec<V>> {
-    grid(f, |p, m| {
-        m.plain()?;
-        manifest::declaration(&p)
-    })
 }
 
 /// Stream ordinary grids for one question of a one-parameter family.
@@ -702,16 +694,13 @@ mod tests {
         Ok(())
     }
 
-    /// Lean reads the template of every task in the coverage standard. A reader must not look
-    /// at a number that depends on a parameter, because the kernel cannot decide anything
-    /// about it for all values at once.
+    /// Lean reads parameterized templates cleanly without deciding parameter-dependent values.
     #[test]
     fn every_template_is_read() -> Result<()> {
-        let suites: V = serde_json::from_str(include_str!("../standard/benchmarks.json"))?;
         let mut texts = vec![];
-        let mut read = |f: &V| -> Result<()> {
-            let t = templates(f, true)?;
-            // Without a bound, a cost or a claim, the questions differ only in `ask`.
+        for name in ["split", "encoded", "design"] {
+            let f = crate::tests::example(name);
+            let t = templates(&f, true)?;
             let own = |q: &V| ["bound", "cost", "claim"].iter().any(|k| has(q, k));
             let (own, alike): (Vec<_>, Vec<_>) = t.questions.iter().partition(|q| own(q));
             for q in own.into_iter().chain(alike.first().copied()) {
@@ -721,18 +710,11 @@ mod tests {
                 let stated = rest.lines().find(|l| l.starts_with("theorem stated"));
                 texts.push(format!("{meaning}{}\nend Family{i}\n", stated.unwrap()));
             }
-            Ok(())
-        };
-        let results = array(&suites)?.iter().map(|s| read(&s["template"]));
-        // Seven of the others have a parameter where a number is needed. The rules of four are
-        // outside what a proof for all integers covers, such as an `or` or a product of unknowns.
-        assert_eq!(results.filter(Result::is_err).count(), 11);
-        for (i, texts) in texts.chunks(200).enumerate() {
-            let names: Vec<_> = (0..texts.len())
-                .map(|k| format!("Family{}.stated", 200 * i + k))
-                .collect();
-            replay::check(&(replay::HEADER.to_owned() + &texts.concat()), &names)?;
         }
+        let names: Vec<_> = (0..texts.len())
+            .map(|k| format!("Family{k}.stated"))
+            .collect();
+        replay::check(&(replay::HEADER.to_owned() + &texts.concat()), &names)?;
         Ok(())
     }
 

@@ -1,24 +1,20 @@
 use super::*;
-#[cfg(feature = "manifest")]
-mod declaration;
-mod graph;
-#[cfg(feature = "manifest")]
-mod graph_count;
-mod network;
+pub mod graph;
+pub mod network;
 
-struct Table {
-    shape: Shape,
-    cells: Vec<Id>,
+pub struct Table {
+    pub shape: Shape,
+    pub cells: Vec<Id>,
 }
 
-struct Compiler<'a> {
-    layout: &'a Layout,
-    program: Program,
-    work: usize,
+pub struct Compiler<'a> {
+    pub layout: &'a Layout,
+    pub program: Program,
+    pub work: usize,
 }
 
 impl Layout {
-    fn compiler(&self) -> Compiler<'_> {
+    pub fn compiler(&self) -> Compiler<'_> {
         let names = (0..self.labels.len()).map(|i| format!("m{i}")).collect();
         let mut gates = vec![Gate::Literal(false), Gate::Literal(true)];
         gates.extend((0..self.labels.len()).rev().map(Gate::Bit));
@@ -72,7 +68,7 @@ impl Compiler<'_> {
     fn any(&mut self, xs: &[Id]) -> Result<Id> {
         xs.iter().rev().try_fold(0, |acc, &x| self.mux(x, 1, acc))
     }
-    fn table(&mut self, e: &V, depth: usize) -> Result<Table> {
+    pub fn table(&mut self, e: &V, depth: usize) -> Result<Table> {
         self.spend(depth, 1)?;
         let d = depth + 1;
         let l = self.layout;

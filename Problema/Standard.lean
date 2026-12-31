@@ -7,11 +7,8 @@ import Problema.Quadratic
 import Problema.Power
 import Problema.Unions
 import Problema.Fractions
+import Problema.Rationals
 import Problema.Ratios
-import Problema.Probability
-import Problema.Moments
-import Problema.Regression
-import Problema.Estimation
 
 namespace Problema.Standard
 
@@ -51,115 +48,7 @@ theorem complete : Complete reference run := composable.1
 
 end Unions
 
-namespace Rationals
 
-open Fraction
-
-structure Input where
-  terms : List Term
-  bound : Term
-
-def reference (i : Input) : Spec Rat Rat :=
-  ⟨none, fun x => ∃ t ∈ i.terms, t.denotes x, fun x => x,
-    fun x => ∃ y, i.bound.denotes y ∧ x ≤ y, .finite⟩
-
-def solve (d : Domain Rat) (b : Option Rat) : Engine Rat Rat :=
-  let claim := upper b
-  ⟨⟨none, d.holds, fun x => x, fun x => claim x = true, .finite⟩,
-    d.choose, d.single, d.enumerate, d.cardinality, d.optimum fun x => x,
-    d.optimum fun x => -x, d.checkAll claim, d.shape⟩
-
-def run (i : Input) := solve (domain (i.terms.map Term.eval)) i.bound.eval
-
-theorem composable : Composable reference run :=
-  certify fun i => by
-    unfold reference
-    rw [Fraction.exact,show (fun x => ∃ y, i.bound.denotes y ∧ x ≤ y) =
-      (fun x => upper i.bound.eval x = true) from funext fun x => propext (upper_exact _ x)]
-    rfl
-
-theorem complete : Complete reference run := composable.1
-
-def values (xs : List (Option Rat)) (b : Option Rat) : Spec Rat Rat :=
-  ⟨none, fun x => some x ∈ xs, fun x => x,
-    fun x => ∃ y, b = some y ∧ x ≤ y, .finite⟩
-
-theorem agree (xs ys : List (Option Rat)) (b : Option Rat) (h : xs = ys) :
-    values xs b = (solve (domain ys) b).model := by
-  unfold values
-  rw [h, show (fun x => ∃ y, b = some y ∧ x ≤ y) =
-    (fun x => upper b x = true) from by
-      funext x; simp [upper,Option.any_eq_true]]
-  rfl
-
-end Rationals
-
-namespace Events
-
-open Probability Fraction
-
-structure Input where
-  weights : List (Option Rat)
-  queries : List Query
-  bound : Option Rat
-
-def reference (i : Input) : Spec Rat Rat :=
-  Rationals.values (reading i.weights i.queries) i.bound
-
-def run (i : Input) := Rationals.solve (domain (Probability.solve i.weights i.queries)) i.bound
-
-theorem composable : Composable reference run :=
-  certify fun i => Rationals.agree _ _ i.bound (Probability.exact i.weights i.queries)
-
-theorem complete : Complete reference run := composable.1
-
-end Events
-
-namespace Moments
-
-structure Input where
-  weights : Moment.Column
-  queries : List Moment.Query
-  bound : Option Rat
-
-def reference (i : Input) : Spec Rat Rat :=
-  Rationals.values (Moment.reading i.weights i.queries) i.bound
-
-def run (i : Input) :=
-  Rationals.solve (Fraction.domain (Moment.solve i.weights i.queries)) i.bound
-
-theorem composable : Composable reference run :=
-  certify fun i => Rationals.agree _ _ i.bound (Moment.exact i.weights i.queries)
-
-theorem complete : Complete reference run := composable.1
-
-end Moments
-
-namespace Estimators
-
-structure Input where
-  design : Estimation.Design
-  queries : List Estimation.Query
-  bound : Option Rat
-
-def reference (i : Input) : Spec Rat Rat :=
-  let xs := Estimation.reading i.design i.queries
-  { Rationals.values xs i.bound with rule := Estimation.denotes i.design i.queries }
-
-def run (i : Input) :=
-  Rationals.solve (Fraction.domain (Estimation.solve i.design i.queries)) i.bound
-
-theorem composable : Composable reference run :=
-  certify fun i => by
-    unfold reference
-    rw [show Estimation.denotes i.design i.queries =
-      (fun z => some z ∈ Estimation.reading i.design i.queries) from
-        funext fun z => propext (Estimation.identified _ _ z).symm]
-    exact Rationals.agree _ _ i.bound (Estimation.exact i.design i.queries)
-
-theorem complete : Complete reference run := composable.1
-
-end Estimators
 
 namespace Squares
 

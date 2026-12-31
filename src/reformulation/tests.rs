@@ -185,23 +185,6 @@ fn witnesses_uniqueness_and_classification() -> Result<()> {
 }
 
 #[test]
-fn compare_same_question_including_legacy_certificate() -> Result<()> {
-    let p = design(&j!(["choose", 4, 2]))?;
-    assert!(compare(&p, 2, true).is_err());
-    let report = compare(&p, 1, true)?;
-    let routes = array(&report["routes"])?;
-    assert_eq!(routes.len(), 3);
-    assert_eq!(routes[2]["route"], "diagram");
-    for r in routes {
-        assert!(r["lean_bytes"].as_u64().unwrap() > 0);
-        assert_eq!(r["total_ns"][0], r["median_total_ns"]);
-    }
-    assert_eq!(report["fastest"]["problem"], p);
-    assert_eq!(report["fastest"]["answer"], 6);
-    Ok(())
-}
-
-#[test]
 fn same_reformulation_for_every_role() -> Result<()> {
     let f = read("examples/reformulation/roles.json")?;
     let ps = family::expand(&f)?;

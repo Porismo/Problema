@@ -3,7 +3,7 @@
 use super::*;
 use linear::{Interval, optional};
 
-pub(crate) fn active(e: &V) -> bool {
+pub fn active(e: &V) -> bool {
     match e[0].as_str() {
         Some("or" | "except" | "not") => true,
         Some("and") => active(&e[1]) || active(&e[2]),
@@ -13,7 +13,7 @@ pub(crate) fn active(e: &V) -> bool {
     }
 }
 
-pub(crate) fn join(mut a: Vec<Interval>, b: Vec<Interval>) -> Vec<Interval> {
+pub fn join(mut a: Vec<Interval>, b: Vec<Interval>) -> Vec<Interval> {
     a.extend(b);
     a.sort_by(|x, y| x.lo.cmp(&y.lo));
     let mut result: Vec<Interval> = Vec::new();
@@ -52,7 +52,7 @@ fn gaps(xs: Vec<Interval>) -> Vec<Interval> {
     result
 }
 
-pub(crate) fn runs(e: &V) -> Result<Vec<Interval>> {
+pub fn runs(e: &V) -> Result<Vec<Interval>> {
     Ok(match op(e)? {
         ("or", [a, b]) => join(runs(a)?, runs(b)?),
         ("and", [a, b]) => gaps(join(gaps(runs(a)?), gaps(runs(b)?))),
@@ -83,7 +83,7 @@ pub(crate) fn runs(e: &V) -> Result<Vec<Interval>> {
     })
 }
 
-pub(crate) fn normal(xs: &[Interval]) -> V {
+pub fn normal(xs: &[Interval]) -> V {
     V::Array(
         xs.iter()
             .map(|x| j!([optional(&x.lo), optional(&x.hi)]))
@@ -91,7 +91,7 @@ pub(crate) fn normal(xs: &[Interval]) -> V {
     )
 }
 
-pub(crate) fn all(xs: &[Interval]) -> V {
+pub fn all(xs: &[Interval]) -> V {
     let span = |x: &Interval| j!(["span", optional(&x.lo), optional(&x.hi)]);
     match xs {
         [] => j!(["set"]),
@@ -104,7 +104,7 @@ pub(crate) fn all(xs: &[Interval]) -> V {
     }
 }
 
-pub(crate) fn count(xs: &[Interval]) -> V {
+pub fn count(xs: &[Interval]) -> V {
     let mut n = Z::zero();
     for x in xs {
         let (Some(l), Some(h)) = (&x.lo, &x.hi) else {

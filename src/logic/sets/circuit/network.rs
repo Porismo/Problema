@@ -1,14 +1,14 @@
 //! An arc has a stable name even when its endpoints coincide with another arc.
 use super::*;
 
-pub(super) struct Network<'a> {
+pub struct Network<'a> {
     edges: &'a str,
-    pub(super) vertices: &'a str,
-    pub(super) arcs: Vec<(usize, usize)>,
+    pub vertices: &'a str,
+    pub arcs: Vec<(usize, usize)>,
 }
 
 impl Layout {
-    pub(super) fn network<'a>(&self, spec: &'a V) -> Result<Network<'a>> {
+    pub fn network<'a>(&self, spec: &'a V) -> Result<Network<'a>> {
         let ("arcs", [es, vs, pairs @ ..]) = op(spec)? else {
             bail!("expected named arcs")
         };
@@ -42,13 +42,13 @@ impl Compiler<'_> {
         self.mux(side.cells[s], outside, 0)
     }
 
-    pub(super) fn cut(&mut self, side: &Table, s: &V, t: &V) -> Result<Id> {
+    pub fn cut(&mut self, side: &Table, s: &V, t: &V) -> Result<Id> {
         ensure!(side.shape.1.is_none(), "a cut requires a vertex set");
         let v = &side.shape.0;
         self.separates(side, self.layout.at(v, s)?, self.layout.at(v, t)?)
     }
 
-    pub(super) fn crossing(&mut self, side: &Table, spec: &V) -> Result<Table> {
+    pub fn crossing(&mut self, side: &Table, spec: &V) -> Result<Table> {
         let a = self.layout.network(spec)?;
         ensure!(
             side.shape.1.is_none() && side.shape.0 == a.vertices,
@@ -71,14 +71,14 @@ impl Compiler<'_> {
         Ok(ok)
     }
 
-    pub(super) fn matching(&mut self, r: &Table) -> Result<Id> {
+    pub fn matching(&mut self, r: &Table) -> Result<Id> {
         let cols = self.inverse(r)?;
         let rows = self.partial_map(r)?;
         let cols = self.partial_map(&cols)?;
         self.mux(rows, cols, 0)
     }
 
-    pub(super) fn flow(
+    pub fn flow(
         &mut self,
         f: &Table,
         spec: &V,

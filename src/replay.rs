@@ -6,7 +6,7 @@ use std::process::Command;
 use std::time::Duration;
 use wait_timeout::ChildExt;
 
-pub(crate) const HEADER: &str = "import Problema\nopen Problema\nset_option autoImplicit false\n";
+pub const HEADER: &str = "import Problema\nopen Problema\nset_option autoImplicit false\n";
 
 // Files keep the subprocess pipes from deadlocking during large proof exports.
 fn run(cmd: &mut Command, input: &[u8]) -> Result<Vec<u8>> {
@@ -204,13 +204,13 @@ run_cmd do
     Ok(report)
 }
 
-pub(crate) fn check(source: &str, targets: &[String]) -> Result<V> {
+pub fn check(source: &str, targets: &[String]) -> Result<V> {
     let temp = tempfile::tempdir()?;
     release("Submission", targets, Some(temp.path()), Some(source))
 }
 
 #[cfg(test)]
-pub(crate) fn independent(module: &str, targets: &[String], extra: Option<&Path>) -> Result<V> {
+pub fn independent(module: &str, targets: &[String], extra: Option<&Path>) -> Result<V> {
     release(module, targets, extra, None)
 }
 
@@ -227,7 +227,7 @@ fn live_and_imported_dependencies_agree() -> Result<()> {
     assert!(check(source, &["Example.absent".into()]).is_err());
     Ok(())
 }
-pub(crate) fn emit(path: Option<&Path>, mut source: String, targets: &[String]) -> Result<()> {
+pub fn emit(path: Option<&Path>, mut source: String, targets: &[String]) -> Result<()> {
     if let Some(path) = path {
         for target in targets {
             source += &format!("#print axioms {target}\n");
