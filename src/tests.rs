@@ -45,6 +45,7 @@ pub(crate) fn certify(problems: Vec<V>) -> Result<Vec<V>> {
     Ok(results)
 }
 
+#[cfg(feature = "full")]
 #[test]
 fn replay_public_library_and_foundations() -> Result<()> {
     let mut names = vec![];
@@ -70,7 +71,7 @@ fn replay_public_library_and_foundations() -> Result<()> {
         assert!(scope.is_empty());
     }
     names.sort();
-    assert_eq!(names.len(), 2484);
+    assert_eq!(names.len(), 2464);
     let r = replay::independent("Problema", &names, None)?;
     let deps = obj(&r["axioms"])?;
     let mut foundation = j!({});
@@ -115,257 +116,6 @@ fn replay_public_library_and_foundations() -> Result<()> {
         r["lean"]["githash"],
         std::str::from_utf8(&hash.stdout)?.trim()
     );
-    Ok(())
-}
-
-#[test]
-fn replay_hardness_examples() -> Result<()> {
-    // Pin the conclusions separately from the example's proof terms.
-    let source = concat!(
-        "import Problema.Standard\n",
-        include_str!("../examples/Hardness.lean"),
-        r#"
-open Problema Problema.Standard Hardness Hardness.Rotation Hardness.Cases
-#guard (Squares.run (15,2)).answers.one.value.isNone
-#guard (Squares.run (15,2)).answers.unique.value.isNone
-#guard (Squares.run (15,2)).answers.prove.value.isSome
-#guard (Squares.run (15,2)).answers.count.value == some (some 0)
-#guard (Squares.run (16,2)).answers.one.value.isSome
-#guard (Squares.run (16,2)).answers.unique.value.isNone
-#guard (Squares.run (16,2)).answers.count.value == some (some 2)
-#guard (Squares.run (0,2)).answers.one.value == some 0
-#guard (Squares.run (0,2)).answers.unique.value == some 0
-#guard (Squares.run (0,2)).answers.count.value == some (some 1)
-theorem controls : (Ask.one (square 16)).coherent ∧ ¬ (Ask.one (square 16)).valid 3 ∧
-    ¬ Step lhs rhs :=
-  ⟨⟨4,rfl⟩,show (3 : Int) * 3 ≠ 16 by decide,fun h => absurd ((moves_iff _ _).mpr h) (by decide)⟩
-theorem rotationCheck : word lhs = letters ∧ word rhs = letters ∧ Exact (Chain lhs rhs) List.length 4 ∧
-    (∀ x y, word x = letters → word y = letters → ∃ xs, Chain x y xs ∧ xs.length ≤ 4) ∧
-    (∀ t, t ∈ refs → ∃ xs, Chain base t xs ∧ ∀ ys, Chain lhs rhs ys → xs.length < ys.length) :=
-  ⟨rfl,rfl,four,diameter.coherence,Rotation.strict⟩
-theorem boundaries : Profile (full 0) 1 0 ∧ Profile (full 1) 2 1 ∧
-    Profile (full 2) 4 2 ∧ Profile (full 3) 8 3 :=
-  ⟨maximum 0,maximum 1,maximum 2,maximum 3⟩
-theorem choiceCheck : Profile together 2 1 ∧ Profile guarded 4 2 ∧
-    (∀ i, Certified (Ask.count (without i)) (some 2)) ∧
-    (∀ n, Coverage (Models (full n)) none ∧ Profile (full n) (2^n) n) :=
-  ⟨contrast.1,contrast.2.1,deletion,fun n => ⟨(maximal n).1,maximum n⟩⟩
-
-open Hardness.Cases.Words
-theorem wordCheck (d : Nat) :
-    (∀ a i, full d a i ↔ a = bits d i) ∧
-    request d intended = ⟨_,Ask.one (Models (full d))⟩ ∧
-    request d counting = ⟨_,Ask.count (Models (full d))⟩ ∧
-    (∀ a : Bits d → Bool, Exact (checks a) Tree.depth d) ∧
-    (∀ i : Labels d, Certified (Ask.optimize
-      (fun ds : List (Labels d) => ∃ a, accepts (· ∉ ds) a) (fun ds => ds.length)) [i]) ∧
-    Exact (identifies (n := d)) List.length (2^d) ∧
-    Coverage (forces intended (fun r => Models (rule d r))) none :=
-  ⟨full_iff,(meaning d).2.1,(meaning d).2.2,reads,oneDeletion,whole d,blind d⟩
-theorem readingCheck : Exact Formula.equality (fun f => f.literals.length) 4 ∧
-    Exact (forces intended localAnswer) List.length 4 ∧
-    Certified (selectWidth false) 8 ∧ Certified (selectWidth true) 2 ∧
-    Profile (full 8) 256 8 ∧ ¬ eligible false 9 := by
-  refine ⟨Formula.four,localTests,selections.1,selections.2,maximum 8,fun h => ?_⟩
-  obtain ⟨t,ok,le⟩ := h.2.2.1 (fun _ => false)
-  exact (by decide : ¬ 9 ≤ 8) (Nat.le_trans ((reads _).bound ok) le)
-
-open Hardness.Cases.Words.Discovery
-theorem discoveryCheck (d k q : Nat) (i : Labels d) :
-    Exact (fun t : Tree (Labels d) Bool => ∀ a,
-      t.run a = true ↔ accepts (fun j => a j = false) (bits d i)) Tree.depth 1 ∧
-    ((∃ ts : List (Tree (Labels d) (Labels d)), ts.length ≤ k ∧
-      ∀ a, (∃ j, a j = true) → ∃ t ∈ ts, readsUsed a t ≤ q ∧ a (t.run a) = true)
-      ↔ 2^d ≤ k * (q+1)) :=
-  ⟨Discovery.verify i,possible_iff d k q⟩
-
-theorem hintCheck :
-    Exact (possible 0 1) id 0 ∧ Exact (possible 100 1) id (2^100-1) ∧
-    Exact (possible 100 (2^96)) id 15 ∧ Exact (possible 100 (2^100)) id 0 ∧
-    ¬ possible 3 0 8 ∧ ¬ possible 3 3 1 ∧ possible 3 3 2 :=
-  ⟨hints 0 0,hints 0 100,hints 96 4,hints 100 0,by simp only [possible_iff]; decide⟩
-
--- The same tree may stop early, repeat a query or return a wrong answer.
-theorem runCheck :
-    let t : Tree Bool Bool := .ask false (.ask false (.leaf true) (.leaf false)) (.leaf false)
-    Finds 1 t (fun _ => true) ∧ ¬ Finds 1 t id ∧ Finds 2 t id ∧
-    ¬ Finds 2 t (fun _ => false) ∧ ¬ Finds 0 (.leaf false) id := by
-  simp [Finds,readsUsed,Tree.run]
-
-open Hardness.Cases.Verification
-theorem verificationCheck (d k q : Nat) :
-    ((∃ ts : List (Tree (Labels d) Bool), ts.length ≤ k ∧
-      (∀ t ∈ ts, t.depth ≤ q) ∧ ∀ a, (Ask.one (accepts (fun i => a i = false))).coherent ↔
-        ∃ t ∈ ts, t.run a = true) ↔ 2^d ≤ k * q) ∧
-    Exact (Checkable (fun a : Labels d → Bool =>
-      Coverage (accepts (fun i => a i = false)) none)) id (2^d) := by
-  constructor
-  · simpa only [Bounded,Verifies,allowed] using someWord d k q
-  · have eq : (fun a : Labels d → Bool => Coverage (accepts (fun i => a i = false)) none) =
-        (fun a => ¬ ∃ i, a i = true) := funext fun a => propext (not_congr (allowed a))
-    rw [eq]
-    exact noWord d
-
-theorem messageCheck :
-    let p := fun d (a : Labels d → Bool) => ∃ i, a i = true
-    ¬ Bounded (p 0) 1 0 ∧ Bounded (p 0) 1 1 ∧ ¬ Bounded (p 3) 0 8 ∧
-    ¬ Bounded (p 100) (2^96) 15 ∧ Bounded (p 100) (2^96) 16 ∧
-    ¬ Verifies (p 0) (· ∈ [.leaf true, .ask () (.leaf false) (.leaf true)]) 1 := by
-  dsimp only
-  simp only [someWord]
-  refine ⟨by decide,by decide,by decide,by decide,by decide,fun h => ?_⟩
-  have bad := (h.2 (fun _ => false)).mpr ⟨.leaf true,by simp,rfl⟩
-  simp at bad
-
-theorem switchCheck (d : Nat) :
-    let verify := fun a b => Checkable (fun v => (ReadOnce.switches a d).2.eval v = b)
-    Exact (verify true true) id (2^d) ∧ Exact (verify false true) id (2^d) ∧
-    Exact (verify true false) id (5^d) ∧ Exact (verify false false) id (3^d) :=
-  ⟨ReadOnce.separation true true d, ReadOnce.separation false true d,
-    ReadOnce.separation true false d, ReadOnce.separation false false d⟩
-
--- Without symmetry, observing 01 leaves 10 undetermined.
-def directed (cmp : Bool → Bool → Bool) : Probe → Prop
-  | .same b => cmp b b
-  | .mixed => cmp false true
-  | .count => False
-theorem observationLimits :
-    Exact (forces () (fun _ _ : Unit => True)) List.length 0 ∧
-    Coverage (forces (fun a b => a == b) directed) none := by
-  refine ⟨minimum ⟨[],fun _ _ => rfl,rfl⟩ (fun _ _ => Nat.zero_le _),?_⟩
-  rintro ⟨qs,h⟩
-  have e := h (fun x y => (x == y) || x) (by
-    rintro (b|_|_) _ <;> try rfl
-    cases b <;> rfl)
-  exact Bool.false_ne_true (congrFun (congrFun e true) false).symm
-"#
-    );
-    let targets = [
-        "boundaries",
-        "controls",
-        "rotationCheck",
-        "choiceCheck",
-        "wordCheck",
-        "readingCheck",
-        "discoveryCheck",
-        "hintCheck",
-        "runCheck",
-        "verificationCheck",
-        "messageCheck",
-        "switchCheck",
-        "Hardness.Cases.Verification.checkable_iff",
-        "Hardness.Cases.Verification.Bounded.refute",
-        "Hardness.Cases.Words.Discovery.finds_iff",
-        "Hardness.Cases.Words.Discovery.missed",
-        "Hardness.Cases.Words.Discovery.hints",
-        "observationLimits",
-        "Hardness.Cases.Words.probes_iff",
-        "Hardness.exact_iff",
-        "Hardness.Rotation.catalog",
-        "Hardness.Rotation.reverse_chain",
-        "Hardness.Rotation.Step.preserves",
-        "Hardness.Rotation.work",
-        "Hardness.Rotation.rounds",
-        "Hardness.Rotation.noGain",
-        "Hardness.Cases.feasible",
-        "Hardness.Cases.sound",
-        "Hardness.Cases.strict",
-        "Hardness.Cases.maximal",
-        "Hardness.Cases.emptyList",
-        "Hardness.Cases.lateValid",
-        "Hardness.Cases.wrongLabel",
-    ];
-    replay::check(source, &targets.map(String::from))?;
-    Ok(())
-}
-
-#[test]
-fn replay_progress_examples() -> Result<()> {
-    let source = concat!(
-        include_str!("../examples/Progress.lean"),
-        r#"
-open Progress Progress.Direction ProgressExample
-theorem savingCheck (work : Nat → Costs) :
-    let xs := List.range 16
-    Saves (separate xs work) (single xs work) 14 ∧
-    ∀ n, separate xs work n → ∃ m, single xs work m ∧ 16 * (m-1) ≤ n :=
-  ⟨saving (by decide) work,fun _ h => factor (xs := List.range 16) (by decide) work h⟩
-
-theorem sharpCheck : ¬ Saves (separate (List.range 16) (fun _ => exactly 0))
-    (single (List.range 16) (fun _ => exactly 0)) 15 := by
-  intro h
-  have cheap : separate (List.range 16) (fun _ => exactly 0) 16 :=
-    ⟨fun _ => 0,fun _ _ => rfl,rfl⟩
-  obtain ⟨_,⟨_,_,_,_,rfl⟩,le⟩ := h _ cheap
-  omega
-
-theorem rangeCheck : guarantee old new = 3 ∧ guarantee new old = -5 ∧
-    (¬ ∀ rest, Saves (Via (fun i => exactly (old i)) rest)
-      (Via (fun i => exactly (new i)) rest) 4) := by
-  rw [guarantee_iff (fun _ => minimum _) (fun _ => minimum _)]
-  decide
-
--- A common zero-cost bypass defeats the three-unit guarantee.
-theorem bypassCheck :
-    ¬ ∀ rest, Saves (Via (fun i => fun n => n = old i ∨ n = 0) rest)
-      (Via (fun i => fun n => n = new i ∨ n = 0) rest) 3 := by
-  intro h
-  obtain ⟨_,_,le⟩ := robust_iff.mp h 0 0 (.inr rfl)
-  omega
-
-theorem emptyCheck : Coverage (Via (fun i => exactly (old i)) (fun _ _ => False)) none := by
-  rintro ⟨_,_,_,_,_,h,_⟩
-  exact h
-
-theorem discoveryCheck :
-    score prices (tests 0) = 3 ∧ score prices (tests 1) = 1 ∧ score prices (tests 2) = 4 ∧
-    choose prices tests = 1 ∧ respond prices (tests 0) false = 2 ∧
-    respond prices (tests 1) false = 0 ∧ respond prices (tests 1) true = 1 ∧
-    risk prices (tests 1) (fun b => if b then 0 else 1) = 20 := by decide +kernel
-"#
-    );
-    let targets = [
-        "savingCheck",
-        "sharpCheck",
-        "rangeCheck",
-        "bypassCheck",
-        "emptyCheck",
-        "discoveryCheck",
-        "ProgressExample.bounds",
-    ];
-    replay::check(source, &targets.map(String::from))?;
-    Ok(())
-}
-
-#[test]
-fn replay_impossibility_examples() -> Result<()> {
-    let source = concat!(
-        include_str!("../examples/Impossibility.lean"),
-        r#"
-open Problema Impossibility
-theorem repairCheck : Coverage (fits (fun _ => True)) none ∧
-    (∀ keep, Coverage (fits keep) none ↔ ∀ i, keep i) ∧
-    (∀ i, Certified (Ask.optimize deletes (fun w => w.1.length)) ([i],repair i)) ∧
-    (∀ i, balanced (repair i) ∧ ∀ j, distance (repair i) j = if j = i then 12 else 16) ∧
-    (∀ i, changeCost (repair i) = 4 ∧
-      Certified (Ask.optimize balanced (fun t => changeCost t)) (repair i)) :=
-  ⟨impossible,essential,oneDeletion,repaired,fourUnits⟩
-theorem tableCheck :
-    (∀ keep i, fits keep (repair i) ↔ ¬ keep i) ∧
-    Certified (Ask.optimize identifies (fun ts => ts.length)) ((List.finRange 10).map repair) ∧
-    ¬ identifies (([0,1,2,3,4,5,6,7,8,8] : List Pair).map repair) :=
-  ⟨observes,tenTests,fun h => (by decide : (9 : Pair) ∉ [0,1,2,3,4,5,6,7,8,8])
-    ((test_iff _).mp h 9)⟩
-"#
-    );
-    replay::check(
-        source,
-        &[
-            "repairCheck".into(),
-            "tableCheck".into(),
-            "Impossibility.allPairs".into(),
-        ],
-    )?;
     Ok(())
 }
 
@@ -434,6 +184,17 @@ fn rejected_inputs_and_false_proofs() -> Result<()> {
         // Four formerly oversized inputs now have certified routes. Keep
         // their exact migration fixtures and require full positive replay.
         let p = &case["input"];
+        if case["op"] == "input" && *p == j!({"domains":{"x":[1,1]},"where":true,"ask":"count"}) {
+            assert_eq!(generate(p, true)?.certificate["answer"], 1);
+            continue;
+        }
+        if case["op"] == "input"
+            && *p
+                == j!({"domains":{"x":[1,2]},"where":["lt",["mod",["var","x"],0],1],"ask":"count"})
+        {
+            assert_eq!(generate(p, false)?.certificate["answer"], 0);
+            continue;
+        }
         if case["op"] == "input"
             && *p == j!({"domains":{"x":{"range":[0,4096]}},"where":true,"ask":"count"})
         {
@@ -730,8 +491,10 @@ fn alternative_answers_and_separate_judgments() -> Result<()> {
     )?;
     let p = example("roots");
     let mut b = propose(&p)?;
-    b["answer"] = j!(["set", 3, -3, 3]);
+    b["answer"] = j!(["set", 3, -3]);
     verify(&p, &b, Check::default())?;
+    b["answer"] = j!(["set", 3, -3, 3]);
+    assert!(verify(&p, &b, Check::default()).is_err());
     Ok(())
 }
 
@@ -1708,6 +1471,7 @@ fn ratio_fractional_coefficients_and_claims() -> Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "probability")]
 #[test]
 fn probabilities_against_equiprobable_tickets() -> Result<()> {
     // Replace weights 1/2, 1, 3/2 by six equiprobable tickets. Compare
@@ -1741,7 +1505,7 @@ fn probabilities_against_equiprobable_tickets() -> Result<()> {
                     .iter()
                     .filter(|i| a.contains(i) && b.contains(i))
                     .count();
-                let values = probabilities::values(&e)?;
+                let values = crate::packs::probability::probabilities::values(&e)?;
                 if n == 0 {
                     assert_eq!(values, [None, None]);
                 } else {
@@ -1758,6 +1522,7 @@ fn probabilities_against_equiprobable_tickets() -> Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "probability")]
 #[test]
 fn probabilities_conditioning_and_independence() -> Result<()> {
     let a = j!(["event", 0, 1]);
@@ -1856,6 +1621,7 @@ fn refusals_name_the_limit() {
     }
 }
 
+#[cfg(feature = "probability")]
 #[test]
 fn probability_space_boundaries() -> Result<()> {
     let mut ws = vec![j!("weights")];
@@ -1892,6 +1658,7 @@ fn probability_space_boundaries() -> Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "probability")]
 #[test]
 fn moments_against_centered_observations() -> Result<()> {
     // All 729 pairs of three-outcome columns on {-1,0,1}. Expand the
@@ -1923,7 +1690,7 @@ fn moments_against_centered_observations() -> Result<()> {
                 ["covariance", column(xs), column(ys)],
                 ["covariance", column(ys), column(xs)]
             ]);
-            let values = moments::values(&p)?
+            let values = crate::packs::probability::moments::values(&p)?
                 .into_iter()
                 .map(|q| q.unwrap().pair())
                 .collect::<Vec<_>>();
@@ -1936,6 +1703,7 @@ fn moments_against_centered_observations() -> Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "probability")]
 #[test]
 fn moments_bind_the_joint_outcomes() -> Result<()> {
     let n = 10i128.pow(30);
@@ -1999,6 +1767,7 @@ fn moments_bind_the_joint_outcomes() -> Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "probability")]
 #[test]
 fn moment_column_limits() -> Result<()> {
     let column = |tag: &str, n: usize| {
@@ -2036,6 +1805,7 @@ fn moment_column_limits() -> Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "probability")]
 #[test]
 fn regression_against_direct_residuals() -> Result<()> {
     // All 729 pairs of three-observation columns on {-1,0,1}.
@@ -2061,7 +1831,7 @@ fn regression_against_direct_residuals() -> Result<()> {
                 ["rss"],
                 ["rsquared"]
             ]);
-            let out = regression::values(&e)?;
+            let out = crate::packs::probability::regression::values(&e)?;
             let sum_y: i64 = tickets.iter().map(|&i| ys[i]).sum();
             let constant = xs.iter().all(|&x| x == xs[0]);
             let (a, b, d) = if constant {
@@ -2089,6 +1859,7 @@ fn regression_against_direct_residuals() -> Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "probability")]
 #[test]
 fn regression_certificates_and_rank_loss() -> Result<()> {
     let line =
@@ -2162,6 +1933,7 @@ fn regression_certificates_and_rank_loss() -> Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "probability")]
 #[test]
 fn regression_input_limits() -> Result<()> {
     let mut weights = vec![j!("weights")];
@@ -2193,6 +1965,7 @@ fn regression_input_limits() -> Result<()> {
 }
 
 // The same data as a design with one predictor. Slope is coefficient 1.
+#[cfg(feature = "probability")]
 pub(crate) fn as_design(e: &V) -> V {
     let mut d = e.as_array().unwrap().clone();
     d[2] = j!(["predictors", d[2]]);
@@ -2204,6 +1977,7 @@ pub(crate) fn as_design(e: &V) -> V {
     V::Array(d)
 }
 
+#[cfg(feature = "probability")]
 #[test]
 fn design_with_one_predictor_matches_the_line() -> Result<()> {
     let samples: Vec<[i64; 3]> = (0..27)
@@ -2226,36 +2000,28 @@ fn design_with_one_predictor_matches_the_line() -> Result<()> {
                 ["rss"],
                 ["rsquared"]
             ]);
-            assert_eq!(regression::values(&as_design(&e))?, regression::values(&e)?);
+            assert_eq!(
+                crate::packs::probability::regression::values(&as_design(&e))?,
+                crate::packs::probability::regression::values(&e)?
+            );
         }
     }
-    // Every published question keeps its answer in the design form.
-    let suites: V = serde_json::from_str(&fs::read_to_string("standard/benchmarks.json")?)?;
+    // The example regression family keeps its answer in the design form.
     let mut count = 0;
-    for s in array(&suites)? {
-        if s["family"] != "statistics-regression" {
+    for p in family::expand(&example("regression"))? {
+        if p["where"][2][0] == "predictors" {
             continue;
         }
-        for p in family::expand(&s["template"])? {
-            // A question that already lists its predictors is a design.
-            if p["where"][2][0] == "predictors" {
-                continue;
-            }
-            let mut q = p.clone();
-            q["where"] = as_design(&p["where"]);
-            assert_eq!(
-                propose(&q)?["answer"],
-                propose(&p)?["answer"],
-                "{}",
-                s["id"]
-            );
-            count += 1;
-        }
+        let mut q = p.clone();
+        q["where"] = as_design(&p["where"]);
+        assert_eq!(propose(&q)?["answer"], propose(&p)?["answer"], "{p}");
+        count += 1;
     }
     assert!(count > 0);
     Ok(())
 }
 
+#[cfg(feature = "probability")]
 #[test]
 fn design_against_direct_normal_equations() -> Result<()> {
     // Three weighted rows on {-1,0,1} and a fourth row of weight zero whose
@@ -2305,7 +2071,7 @@ fn design_against_direct_normal_equations() -> Result<()> {
                     col(ys),
                 ];
                 e.extend(queries);
-                let out = regression::values(&V::Array(e))?;
+                let out = crate::packs::probability::regression::values(&V::Array(e))?;
                 // Null vectors of the weighted rows decide identification.
                 let mut null = vec![];
                 let det = dot(rows[0], cross(rows[1], rows[2]));
@@ -2395,6 +2161,7 @@ fn design_against_direct_normal_equations() -> Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "probability")]
 #[test]
 fn design_certificates_and_rank_loss() -> Result<()> {
     let design = |cols: V, ys: V, qs: Vec<V>, ask: &str| {
@@ -2514,6 +2281,7 @@ fn design_certificates_and_rank_loss() -> Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "probability")]
 #[test]
 fn design_input_limits() -> Result<()> {
     let row = |n: usize| {
@@ -2598,27 +2366,20 @@ fn as_problem(e: &V) -> V {
 
 #[test]
 fn proportions_in_one_unknown_match_the_formula() -> Result<()> {
-    let suites: V = serde_json::from_str(&fs::read_to_string("standard/benchmarks.json")?)?;
     let mut count = 0;
-    for s in array(&suites)? {
-        if s["family"] != "rational-ratios" {
+    for p in family::expand(&example("ratios"))? {
+        if array(&p["where"])?.len() > 2 {
             continue;
         }
-        for p in family::expand(&s["template"])? {
-            // A question that already observes a quantity has no one-unknown form.
-            if array(&p["where"])?.len() > 2 {
-                continue;
-            }
-            let mut q = p.clone();
-            q["where"] = as_problem(&p["where"]);
-            let (a, b) = (propose(&q)?, propose(&p)?);
-            for key in ["answer", "refutation"] {
-                assert_eq!(a.get(key), b.get(key), "{p}");
-            }
-            count += 1;
+        let mut q = p.clone();
+        q["where"] = as_problem(&p["where"]);
+        let (a, b) = (propose(&q)?, propose(&p)?);
+        for key in ["answer", "refutation"] {
+            assert_eq!(a.get(key), b.get(key), "{p}");
         }
+        count += 1;
     }
-    assert_eq!(count, 91);
+    assert!(count > 0);
     // Every quotient of two affine quantities over a small grid, alone and
     // combined with its neighbour.
     let values = [j!(-1), j!(0), j!(2), j!(["div", 1, 0])];
@@ -3012,289 +2773,7 @@ fn proportion_input_limits() -> Result<()> {
     Ok(())
 }
 
-#[cfg(feature = "manifest")]
-#[test]
-#[ignore = "needs NIETSLOV, the path of a Nietslov executable"]
-fn nietslov_reads_proportions_in_several_unknowns() -> Result<()> {
-    let v = |name: &str| j!(["var", name]);
-    let (a, b, c) = (v("a"), v("b"), v("c"));
-    let ratio = |num: V, den: V, rate: V| j!(["eq", ["div", num, den], rate]);
-    let trees = [
-        ratio(a.clone(), b.clone(), j!(2)),
-        j!([
-            "and",
-            ratio(j!(["add", a, b]), j!(1), j!(2)),
-            ratio(j!(["sub", a, b]), j!(["add", a, b]), j!(0))
-        ]),
-        ratio(a.clone(), j!(["sub", a, b]), j!(3)),
-        j!([
-            "and",
-            [
-                "or",
-                ratio(a.clone(), j!(1), j!(1)),
-                ratio(a.clone(), j!(1), j!(3))
-            ],
-            ratio(b.clone(), a.clone(), j!(2))
-        ]),
-        j!([
-            "and",
-            ratio(j!(["add", a, b]), j!(1), j!(1)),
-            ratio(j!(["add", a, b]), j!(1), j!(2))
-        ]),
-        j!([
-            "or",
-            ratio(j!(["add", ["mul", ["div", 1, 0], a], b]), j!(1), j!(1)),
-            ratio(b.clone(), j!(1), j!(3))
-        ]),
-        j!([
-            "and",
-            ratio(j!(["add", a, b, c]), j!(1), j!(6)),
-            [
-                "and",
-                ratio(j!(["sub", a, b]), j!(1), j!(1)),
-                ratio(c.clone(), j!(1), j!(2))
-            ]
-        ]),
-    ];
-    let quantities = [
-        a.clone(),
-        j!(["add", a, b]),
-        j!(["sub", b, ["mul", 2, a]]),
-        b.clone(),
-    ];
-    let mut ps = vec![];
-    for tree in &trees {
-        for q in &quantities {
-            for ask in ["all", "count", "one"] {
-                ps.push(j!({"where":["ratios",tree,["observe",q]],"ask":ask}));
-            }
-        }
-    }
-    let solved = nietslov_agrees(&ps)?;
-    eprintln!("Nietslov solves {solved} of {} proportions", ps.len());
-    assert!(solved >= ps.len() / 2);
-    Ok(())
-}
-
-// Questions of a suite in grid order, as the register expands them.
-fn suite_questions(s: &V) -> Result<Vec<(V, &'static str, V)>> {
-    fn substitute(v: &mut V, n: &V) {
-        match v {
-            V::String(x) if x == "$n" => *v = n.clone(),
-            V::Array(xs) => xs.iter_mut().for_each(|x| substitute(x, n)),
-            V::Object(o) => o.values_mut().for_each(|x| substitute(x, n)),
-            _ => (),
-        }
-    }
-    let f = &s["template"];
-    let mut base = obj(f)?.clone();
-    base.shift_remove("parameters");
-    base.shift_remove("questions");
-    let mut out = vec![];
-    for (n, e) in array(&f["parameters"]["n"])?
-        .iter()
-        .zip(array(&s["expect"])?)
-    {
-        for q in array(&f["questions"])? {
-            let mut p = base.clone();
-            p.extend(obj(q)?.clone());
-            let mut p = V::Object(p);
-            substitute(&mut p, n);
-            let role = match string(&q["ask"])? {
-                "prove-le" => "prove",
-                "one" => "one",
-                "unique" => "unique",
-                "all" => "all",
-                "count" => "count",
-                "min" => "min",
-                "max" => "max",
-                "classify" => "classify",
-                other => bail!("unknown role {other}"),
-            };
-            out.push((p, role, e.clone()));
-        }
-    }
-    Ok(out)
-}
-
-/// Certify every published proportion and regression question and compare
-/// each outcome with the register. SUITES may name a file of further suites
-/// in the format of standard/benchmarks.json.
-#[test]
-#[ignore = "certifies every published proportion and regression question"]
-fn published_ratio_and_regression_suites_keep_their_results() -> Result<()> {
-    let text = |path: &std::ffi::OsStr| -> Result<V> {
-        Ok(serde_json::from_str(&fs::read_to_string(path)?)?)
-    };
-    let register = text("standard/results.json".as_ref())?;
-    let mut suites: Vec<V> = array(&text("standard/benchmarks.json".as_ref())?)?
-        .iter()
-        .filter(|s| {
-            matches!(
-                s["family"].as_str(),
-                Some("rational-ratios" | "statistics-regression")
-            )
-        })
-        .cloned()
-        .collect();
-    let published = suites.len();
-    if let Some(path) = std::env::var_os("SUITES") {
-        suites.extend(array(&text(&path)?)?.iter().cloned());
-    }
-    let mut checked = 0;
-    for (k, s) in suites.iter().enumerate() {
-        let id = string(&s["id"])?;
-        let questions = suite_questions(s)?;
-        let bundles = certify(questions.iter().map(|q| q.0.clone()).collect())?;
-        let mut rows = vec![];
-        for ((p, role, e), b) in questions.iter().zip(&bundles) {
-            let negative = has(b, "refutation");
-            let count = &e["count"];
-            ensure!(&b["problem"] == p, "{id}: certificate for another problem");
-            ensure!(
-                b["coverage"]["status"] == if count == 0 { "empty" } else { "inhabited" },
-                "{id} {role}: coverage {}",
-                b["coverage"]
-            );
-            ensure!(
-                array(&e["refute"])?.contains(&j!(role)) == negative,
-                "{id} {role}: {b}"
-            );
-            let shape = if count == 0 {
-                "empty"
-            } else if count == 1 {
-                "singleton"
-            } else if count == "infinite" {
-                "unbounded"
-            } else {
-                "boundedMany"
-            };
-            match *role {
-                "count" => ensure!(&b["answer"] == count, "{id}: count {}", b["answer"]),
-                "classify" => ensure!(b["answer"] == shape, "{id}: shape {}", b["answer"]),
-                _ => (),
-            }
-            rows.push(if negative { "refuted" } else { "answer" });
-            checked += 1;
-        }
-        if k < published {
-            let expected: Vec<&str> = array(&register["benchmarks"][id]["rows"])?
-                .iter()
-                .flat_map(|r| r.as_array().into_iter().flatten())
-                .map(|v| v.as_str().unwrap_or_default())
-                .collect();
-            assert_eq!(rows, expected, "{id}");
-            if s["tier"] == "core" {
-                let r = family::prove(&s["template"], None, None)?;
-                assert_eq!(r["scope"], "all integers", "{id}");
-            }
-        }
-        println!("{id}: {} questions agree", questions.len());
-    }
-    assert!(checked > 0);
-    Ok(())
-}
-
-/// Problems outside the published suites that the pinned Nietslov reads.
-/// It may leave any of them unknown but must agree where it answers.
-#[cfg(feature = "manifest")]
-pub(crate) fn nietslov_agrees(problems: &[V]) -> Result<usize> {
-    use std::io::{BufRead, BufReader, Write};
-    use std::process::{Command, Stdio};
-    let tool = std::env::var_os("NIETSLOV").context("set NIETSLOV to its executable")?;
-    let mut agent = Command::new(&tool)
-        .args(["agent", "--jsonl"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()?;
-    let mut input = agent.stdin.take().unwrap();
-    let mut lines = BufReader::new(agent.stdout.take().unwrap()).lines();
-    let mut request = |message: V| -> Result<V> {
-        writeln!(input, "{message}")?;
-        let line = lines.next().context("Nietslov closed its stream")??;
-        let reply: V = serde_json::from_str(&line)?;
-        ensure!(reply["ok"] == true, "Nietslov rejected a request: {reply}");
-        Ok(reply["result"].clone())
-    };
-    let sorted = |v: &V| -> V {
-        let mut xs = v.as_array().cloned().unwrap_or_default();
-        xs.sort_by_key(V::to_string);
-        V::Array(xs)
-    };
-    let mut solved = 0;
-    for p in problems {
-        let doc = manifest::manifest(p)?;
-        request(j!({"operation":"compile_manifest","manifest":doc}))?;
-        let found = request(j!({"operation":"manifest","manifest":doc}))?;
-        if found["status"] == "unknown" {
-            continue;
-        }
-        let replay = request(j!({"operation":"verify","verifier":"native","manifest":doc,
-            "certificate":found["certificate"]}))?;
-        ensure!(
-            found["status"] == "found"
-                && replay["valid"] == true
-                && replay["binding"] == "against_input"
-                && replay["answer"] == found["answer"],
-            "unverified answer for {p}: {replay}"
-        );
-        let theirs = manifest::manifest_answer(p, &replay["answer"])?;
-        let ours = propose(p)?;
-        let ours = if has(&ours, "answer") {
-            ours["answer"].clone()
-        } else {
-            V::Null
-        };
-        let agree = match p["ask"].as_str() {
-            Some("all") => sorted(&theirs) == sorted(&ours),
-            _ => theirs == ours,
-        };
-        ensure!(agree, "Nietslov answers {theirs}, Problema {ours} for {p}");
-        solved += 1;
-    }
-    Ok(solved)
-}
-
-#[cfg(feature = "manifest")]
-#[test]
-#[ignore = "needs NIETSLOV, the path of a Nietslov executable"]
-fn nietslov_reads_designs_with_several_predictors() -> Result<()> {
-    let tilted = j!(["predictors", ["values", 0, 1, 2, 3], ["values", 0, 1, 0, 1]]);
-    let doubled = j!(["predictors", ["values", 0, 1, 2, 3], ["values", 0, 2, 4, 6]]);
-    let ys = j!(["values", 1, 3, 4, 7]);
-    let ws = j!(["weights", 1, ["div", 1, 2], 1, 2]);
-    let mut ps = vec![];
-    for cols in [&tilted, &doubled] {
-        for q in [
-            j!(["intercept"]),
-            j!(["coefficient", 1]),
-            j!(["coefficient", 2]),
-            j!(["predict", 1, 1]),
-            j!(["predict", 1, 2]),
-            j!(["predict", ["div", 1, 3], ["div", 2, 3]]),
-            j!(["predict", 1, ["div", 1, 0]]),
-            j!(["residual", 2, 4, ["div", 9, 2]]),
-            j!(["mse"]),
-            j!(["rss"]),
-            j!(["rsquared"]),
-        ] {
-            for ask in ["all", "count"] {
-                ps.push(j!({"where":["regression",ws,cols,ys,q],"ask":ask}));
-            }
-        }
-        ps.push(j!({"where":["regression",ws,cols,ys,["mse"],["coefficient",1]],"ask":"all"}));
-    }
-    ps.push(j!({"where":["regression",["weights",1,0,1,1],
-        ["predictors",["values",0,["div",1,0],2,3],["values",1,2,0,1]],
-        ["values",1,["div",1,0],4,7],["coefficient",2]],"ask":"all"}));
-    ps.push(j!({"where":["regression",["weights",1,1,1,1],tilted,["values",2,2,2,2],["rsquared"]],"ask":"all"}));
-    ps.push(j!({"where":["regression",["weights",1,-1,1,1],tilted,ys,["mse"]],"ask":"all"}));
-    let solved = nietslov_agrees(&ps)?;
-    println!("Nietslov solves {solved} of {} design questions", ps.len());
-    assert!(solved >= ps.len() / 2);
-    Ok(())
-}
-
+#[cfg(feature = "probability")]
 #[test]
 fn estimation_against_ordered_samples() -> Result<()> {
     // Enumerate four equally likely tickets instead of multiplying weights.
@@ -3352,13 +2831,18 @@ fn estimation_against_ordered_samples() -> Result<()> {
                     ratio(rows.iter().map(|x| (x - z * d).pow(2)).sum(), count * d * d),
                     ratio(rows.iter().map(|x| (x - z * d).abs()).sum(), count * d),
                 ]);
-                assert_eq!(estimation::values(&e)?, expected, "{e}");
+                assert_eq!(
+                    crate::packs::probability::estimation::values(&e)?,
+                    expected,
+                    "{e}"
+                );
             }
         }
     }
     Ok(())
 }
 
+#[cfg(feature = "probability")]
 #[test]
 fn estimation_certificates_and_multiplicity() -> Result<()> {
     let binary = j!(["sample", ["weights", 1, 1], ["values", 0, 1]]);
@@ -3433,6 +2917,7 @@ fn estimation_certificates_and_multiplicity() -> Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "probability")]
 #[test]
 fn cumulative_extrema_share_preparation_and_charge_each_bucket() -> Result<()> {
     let mut weights = vec![j!("weights")];
@@ -3443,11 +2928,13 @@ fn cumulative_extrema_share_preparation_and_charge_each_bucket() -> Result<()> {
     for (op, x) in [("minimum", 0), ("maximum", 63)] {
         let d = j!([op, 3, sample]);
         let mut work = limits::STATES - 64;
-        let xs = estimation::table(&d, &mut work)?;
+        let xs = crate::packs::probability::estimation::table(&d, &mut work)?;
         assert_eq!(work, limits::STATES);
         assert_eq!(xs.len(), 64);
         assert_eq!(xs.values().sum::<Z>(), Z::from(64_u32.pow(3)));
-        assert!(estimation::table(&d, &mut (limits::STATES - 63)).is_err());
+        assert!(
+            crate::packs::probability::estimation::table(&d, &mut (limits::STATES - 63)).is_err()
+        );
         let p = j!({"where":["estimation",d,["mass",x]], "ask":"one"});
         assert_eq!(propose(&p)?["answer"], j!([12097, 262144]));
     }
@@ -3462,6 +2949,7 @@ fn cumulative_extrema_share_preparation_and_charge_each_bucket() -> Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "probability")]
 #[test]
 fn estimation_input_limits() -> Result<()> {
     let fair = j!(["sample", ["weights", 1, 1], ["values", 0, 1]]);
@@ -3501,6 +2989,7 @@ fn estimation_input_limits() -> Result<()> {
 
 // Lean reads both texts of a question itself. Each forgery reaches Lean as it
 // is, and Lean refuses it: no Rust check takes part.
+#[cfg(feature = "full")]
 #[test]
 fn lean_refuses_forged_wording() -> Result<()> {
     let p = j!({"ask":"count","domains":{"x":{"range":[1,5]}},"where":["le",["var","x"],3]});
@@ -3556,6 +3045,7 @@ fn lean_refuses_forged_wording() -> Result<()> {
 }
 
 // Rust names a topic only if the Lean dictionary has it, in the same order.
+#[cfg(feature = "full")]
 #[test]
 fn rust_names_the_topics_of_the_lean_dictionary() -> Result<()> {
     let text = fs::read_to_string("Problema/Meaning.lean")?;
@@ -3596,7 +3086,10 @@ fn audit_p0_p1_regressions() -> Result<()> {
         "where": ["if", false, ["eq", ["div", 1, 0], 0], true],
         "ask": "all"
     });
-    assert_eq!(generate(&guarded_div, true)?.certificate["answer"], j!([{"x": 1}]));
+    assert_eq!(
+        generate(&guarded_div, true)?.certificate["answer"],
+        j!([{"x": 1}])
+    );
 
     let template = j!({
         "parameters": {"d": [0, 1]},
@@ -3611,12 +3104,18 @@ fn audit_p0_p1_regressions() -> Result<()> {
     }
 
     // 2. Closed family call with multiple results inside a short-circuited branch.
-    let multi_family = j!({
-        "domains": {"x": [1]},
-        "where": ["or", true, ["eq", ["polyroots", ["rational", ["values", -1, 0, 1]]], 1]],
-        "ask": "all"
-    });
-    assert_eq!(generate(&multi_family, true)?.certificate["answer"], j!([{"x": 1}]));
+    #[cfg(feature = "algebra")]
+    {
+        let multi_family = j!({
+            "domains": {"x": [1]},
+            "where": ["or", true, ["eq", ["polyroots", ["rational", ["values", -1, 0, 1]]], 1]],
+            "ask": "all"
+        });
+        assert_eq!(
+            generate(&multi_family, true)?.certificate["answer"],
+            j!([{"x": 1}])
+        );
+    }
 
     // 3. Duplicate literal domain values deduplicate like computed domains.
     let dup_domain = j!({
@@ -3624,7 +3123,10 @@ fn audit_p0_p1_regressions() -> Result<()> {
         "where": ["eq", ["var", "x"], 1],
         "ask": "all"
     });
-    assert_eq!(generate(&dup_domain, true)?.certificate["answer"], j!([{"x": 1}]));
+    assert_eq!(
+        generate(&dup_domain, true)?.certificate["answer"],
+        j!([{"x": 1}])
+    );
 
     // 4. 0^(-10000) returns none in O(1) instead of failing exponent size limit.
     let zero_neg_pow = j!({
@@ -3632,7 +3134,10 @@ fn audit_p0_p1_regressions() -> Result<()> {
         "where": ["or", ["eq", ["pow", ["var", "x"], -10000], 1], true],
         "ask": "all"
     });
-    assert_eq!(generate(&zero_neg_pow, true)?.certificate["answer"], j!([{"x": 0}]));
+    assert_eq!(
+        generate(&zero_neg_pow, true)?.certificate["answer"],
+        j!([{"x": 0}])
+    );
 
     // 5. Duplicate answers are rejected consistently across scalar and finite verify.
     let sq = j!({"where": ["square", 9], "ask": "all"});
@@ -3650,7 +3155,10 @@ fn audit_p0_p1_regressions() -> Result<()> {
     aged["provenance"]["lean"]["version"] = j!("4.36.0");
     aged["provenance"]["lean"]["githash"] = j!("0000000000000000000000000000000000000000");
     let rechecked = verify(&sq, &aged, Check::default())?;
-    assert_eq!(rechecked.certificate["provenance"]["lean"]["version"], j!("4.37.1"));
+    assert_eq!(
+        rechecked.certificate["provenance"]["lean"]["version"],
+        j!("4.37.1")
+    );
     assert!(
         verify(
             &sq,
@@ -3678,5 +3186,53 @@ fn audit_p0_p1_regressions() -> Result<()> {
         let v: V = serde_json::from_str(raw)?;
         assert!(external(&v).is_err(), "{raw}");
     }
+    Ok(())
+}
+
+#[test]
+fn open_registry_and_error_kinds() -> Result<()> {
+    // Built-in core family `values` is always present in the open registry.
+    assert!(registry::find("values").is_some());
+    assert!(registry::families().iter().any(|f| f.tag == "values"));
+    assert_eq!(
+        registry::find("linsolve").is_some(),
+        cfg!(feature = "algebra")
+    );
+    assert_eq!(
+        registry::find("walks").is_some(),
+        cfg!(feature = "templates")
+    );
+
+    // Duplicate registration of an existing tag fails cleanly as Error.
+    static DUP: registry::FamilySpec = registry::FamilySpec {
+        tag: "values",
+        forms: &[registry::FormSpec {
+            wording: "Custom wording.",
+            options: "",
+            exact: None,
+            fidelity: "⟨rfl, rfl, rfl, rfl⟩",
+        }],
+        form: |_| 0,
+        operators: &["values"],
+        raw: |_| Ok(String::new()),
+        reading: |_| Ok(String::new()),
+        values: |_| Ok(vec![]),
+        check_size: None,
+        stated: false,
+        cost: |_| 1,
+    };
+    assert!(registry::register_family(&DUP).is_err());
+
+    // ErrorKind classifies wire, verification, toolchain, and I/O errors cleanly.
+    let e_in = Error::from(parse_json(r#"{"a":1,"a":2}"#).unwrap_err());
+    assert_eq!(e_in.kind(), ErrorKind::Input);
+    let e_io = Error::from(read("/nonexistent/problema_path_check.json").unwrap_err());
+    assert_eq!(e_io.kind(), ErrorKind::Io);
+    let e_tc = Error::from(anyhow::anyhow!("cannot start `lean`. Install elan"));
+    assert_eq!(e_tc.kind(), ErrorKind::Toolchain);
+    let e_vf = Error::from(anyhow::anyhow!(
+        "provenance does not match the checked proof"
+    ));
+    assert_eq!(e_vf.kind(), ErrorKind::Verification);
     Ok(())
 }

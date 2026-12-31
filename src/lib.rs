@@ -1,98 +1,71 @@
-//! Generate and independently certify mathematical problems.
-//! All public release paths replay proofs in Lean and Nanoda.
+//! Generate and independently certify mathematical problems with Lean 4 and Nanoda.
 //!
-//! The feature `manifest`, on by default, adds declarations for other solvers.
-//! The feature `measure` adds the coverage standard.
+//! All public release paths replay proofs through Lean and an independent external
+//! type checker (`nanoda_bin`) with strict axiom checking (`Quot.sound`,
+//! `Classical.choice`, `propext`).
+//!
+//! # Feature Architecture
+//!
+//! - **Generic core (`default-features = false`)**: wire format, proof replay,
+//!   controlled-English fidelity, parameterized families, exact rational
+//!   arithmetic, finite-domain/integer/logic models, the General language, and
+//!   the open [`registry`] for custom domain extensions.
+//! - **Reusable math packs (`math`, on by default)**: granular domain packs
+//!   `algebra`, `analysis`, `geometry`, `topology`, `probability`, and
+//!   `combinatorics`.
+//! - **Opt-in templates (`templates` / `full`)**: graph walks, reserve
+//!   processes, inductive rules, and Horn theories.
+//! - **CLI (`cli`, on by default)**: gates `clap` and the `problema` binary so
+//!   library-only callers do not pull CLI dependencies.
 #![forbid(unsafe_code)]
+
 mod arithmetic;
 mod diagnostics;
-mod exact;
+pub mod error;
+#[cfg(feature = "algebra")]
+#[doc(hidden)]
+pub mod exact;
 pub mod family;
-mod fractions;
-mod fragments;
+#[doc(hidden)]
+pub mod fractions;
+#[doc(hidden)]
+pub mod fragments;
 mod general;
-mod generate;
+#[doc(hidden)]
+pub mod generate;
 pub mod language;
-mod library;
-mod limits;
-mod linear;
-mod logic;
-#[cfg(feature = "manifest")]
-mod manifest;
-mod model;
-mod ratios;
-mod reference;
+#[doc(hidden)]
+pub mod library;
+#[doc(hidden)]
+pub mod limits;
+#[doc(hidden)]
+pub mod linear;
+#[doc(hidden)]
+pub mod logic;
+#[doc(hidden)]
+pub mod model;
+#[doc(hidden)]
+pub mod packs;
+#[doc(hidden)]
+pub mod ratios;
+#[doc(hidden)]
+pub mod reference;
 pub mod reformulation;
-mod replay;
-#[cfg(feature = "measure")]
-pub mod standard;
-mod systems;
-mod unions;
-mod verify;
-mod wire;
-
-// Finite rational families registered in fragments.rs.
-mod approach;
-mod compactness;
-mod components;
-mod conjectures;
-mod continuity;
-mod convergence;
-mod coordinate;
-mod counting;
-mod derivatives;
-mod distribution;
-mod divisors;
-mod equations;
-mod estimation;
-mod evolution;
-mod extensions;
-mod factors;
-mod fieldsolve;
-mod finitegroups;
-mod generating;
-mod homeomorphism;
-mod induction;
-mod inference;
-mod integrals;
-mod linsolve;
-mod matrices;
-mod measure;
-mod moments;
-mod nonlinear;
-mod ode;
-mod pde;
-mod piecewise;
-mod plane;
-mod polynomial;
-mod polyroots;
-mod polysys;
-mod probabilities;
-mod projections;
-mod quantified;
-mod radicals;
-mod recurrence;
-mod regions;
-mod regression;
-mod ringpoly;
-mod rings;
-mod rotations;
-mod runs;
-mod signs;
-mod solids;
-mod spectrum;
-mod subspaces;
-mod summation;
-mod symmetry;
-mod topology;
-mod triangles;
-mod trigpoly;
+pub mod registry;
+#[doc(hidden)]
+pub mod replay;
+#[doc(hidden)]
+pub mod systems;
+#[doc(hidden)]
+pub mod unions;
 mod values;
-mod walks;
+#[doc(hidden)]
+pub mod verify;
+#[doc(hidden)]
+pub mod wire;
 
 pub use diagnostics::{audit, compare};
-#[cfg(feature = "manifest")]
-pub use manifest::{manifest, manifest_answer, manifest_parts, manifest_parts_answer};
+pub use error::{Error, ErrorKind};
 pub use serde_json::Value;
 pub use verify::{Check, Judgment, Outcome, generate, verify};
 pub use wire::{parse_json, read};

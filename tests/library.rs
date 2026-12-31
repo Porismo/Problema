@@ -1,3 +1,4 @@
+#![cfg(all(feature = "cli", feature = "full"))]
 //! These tests need the library that `lake build` puts into the checkout.
 use std::fs;
 use std::os::unix::fs::symlink;

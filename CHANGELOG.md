@@ -8,7 +8,39 @@ What changed, newest first. Dates are those of the merge.
 
 ### 2026-12-31
 
-- The [questions that nobody here wrote](standard/outside/README.md) are now a blind
+- **Modular crates.io architecture and open extension registry.**
+  - Split the Lean 4 library cleanly (`Problema/Rationals.lean`, `Problema/MeaningCore.lean`,
+    `Problema/MeaningRatio.lean`, `Problema/MeaningSets.lean`, `Problema/StandardChance.lean`,
+    and per-pack `Reading*.lean` modules) and made `build.rs` compute the minimal transitive
+    Lean module closure for enabled Cargo features (`--no-default-features` cuts the Lean
+    build from 287 to 149 jobs).
+  - Organized the domain families into feature-gated packs (`algebra`, `analysis`, `geometry`,
+    `topology`, `probability`, `combinatorics`, opt-in `templates`) under `src/packs/`, gated
+    `clap` and the binary behind `cli`, added a typed [`Error`](src/error.rs)/`ErrorKind`
+    surface and open [`registry`](src/registry.rs) (`register_family`, `register_lean_extension`),
+    and enabled crates.io packaging metadata with an explicit `include` allowlist.
+  - Moved the Nietslov v1 manifest exporter (`src/manifest/*`, `tests/manifest.rs`,
+    `examples/nietslov.rs`) into `Porismo/Nietslov` (`crates/problema-manifest`).
+  - Moved the coverage standard, blind DeepMind benchmark harness, solver-route timing
+    benchmark, and standalone demo Lean proofs (`Examples.lean`, `Progress.lean`,
+    `Hardness.lean`, `Impossibility.lean`) into `Porismo/Problema-research` (`benchmarks/`).
+- **Correctness, spec parity, and certificate longevity fixes.**
+  - Aligned the General-language Rust `Reader` with `Problema/General.lean`: deferred literal
+    division/modulo by 0, closed family calls with 0 or multiple results, and duplicate literal
+    domain elements to Lean's partial/deduplicating semantics so parameterized templates work
+    cleanly at boundary values; short-circuited `0^(-k)` to `none` before exponent size bounds.
+  - Enforced duplicate-answer rejection consistently across scalar (`["set", ...]`), finite
+    (blocked and non-blocked), and General `verify`.
+  - Isolated `general::advised` solver search to solving entry points (`generate`), keeping
+    read-only commands (`language`, `verify`, `audit`, `compare`) search-free on error paths.
+  - Made `provenance.lean` advisory by default in `verify` (while always checking
+    `provenance.axioms` strictly and failing fast on malformed provenance) so archived
+    certificates survive Lean patch upgrades; added `Check::strict_provenance` /
+    `--strict-provenance` for exact version pinning.
+  - Included submitted `given` certificate targets in Nanoda external replay and `#print axioms`.
+  - Hardened `wire::external` integer validation, replaced `DefaultHasher` with deterministic
+    SHA-256 in `build.rs` and `src/library.rs`, added `-` stdin support in the CLI.
+- The [questions that nobody here wrote](https://github.com/Porismo/Problema-research/tree/main/benchmarks/standard/outside) are now a blind
   test: 1,420 new questions, drawn after the program and the translator were finished.
   Problema can state 1,348 of them and certifies 1,305. The earlier questions, whose
   gaps had guided the work, gave 1,355 and 1,298, so the difference is within chance. No

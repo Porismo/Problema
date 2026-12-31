@@ -49,7 +49,7 @@ pub(super) struct Diagram {
 const BUDGET: usize = 8192;
 
 #[derive(Debug)]
-pub(crate) struct DiagramLimit(&'static str);
+pub struct DiagramLimit(&'static str);
 
 impl std::fmt::Display for DiagramLimit {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

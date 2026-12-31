@@ -189,7 +189,7 @@ impl Layout {
     }
 }
 
-pub(crate) struct Plan {
+pub struct Plan {
     pub normal: V,
     pub formula: V,
     pub steps: Vec<&'static str>,
@@ -428,7 +428,7 @@ impl Plan {
         rule
     }
 
-    pub(crate) fn bundle(&self, p: &V) -> V {
+    pub fn bundle(&self, p: &V) -> V {
         let mut b = j!({"problem":p,"coverage":{"status":"inhabited","witness":self.witness}});
         let q = p["ask"].as_str().unwrap();
         if (q == "unique" && !self.count.is_one()) || self.counter.is_some() {
@@ -571,7 +571,7 @@ impl Plan {
 
 /// Prefer reducing the number of cells before applying a recurrence. Preserve
 /// the direct word route for comparison and for replay of earlier certificates.
-pub(crate) fn candidates(p: &V) -> Result<Vec<Plan>> {
+pub fn candidates(p: &V) -> Result<Vec<Plan>> {
     if !has(p, "sets")
         || !matches!(
             p["ask"].as_str(),
@@ -598,15 +598,15 @@ pub(crate) fn candidates(p: &V) -> Result<Vec<Plan>> {
     Ok(plans)
 }
 
-pub(crate) fn propose(p: &V) -> Result<Option<V>> {
+pub fn propose(p: &V) -> Result<Option<V>> {
     Ok(candidates(p)?.first().map(|a| a.bundle(p)))
 }
 
-pub(crate) fn support(p: &V) -> Result<Option<V>> {
+pub fn support(p: &V) -> Result<Option<V>> {
     Ok(candidates(p)?.into_iter().next().map(|a| a.witness))
 }
 
-pub(crate) fn proofs(p: &V, b: &V, m: &mut Model, only: Judgment) -> Result<Option<Proofs>> {
+pub fn proofs(p: &V, b: &V, m: &mut Model, only: Judgment) -> Result<Option<Proofs>> {
     let rule = b.get("refutation").unwrap_or(&b["validity"]);
     if rule[0] != "reformulate" {
         return Ok(None);

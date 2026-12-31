@@ -18,11 +18,6 @@ import Problema.Symmetry
 import Problema.TrigIdentity
 import Problema.Divisors
 import Problema.Nonlinear
-import Problema.Summation
-import Problema.Recurrence
-import Problema.Generating
-import Problema.CountingSieve
-import Problema.Walks
 /-!
 The dictionary for algebra. Each family has one entry, named after the word
 that starts its rules, and one reader for the words of its questions.
@@ -475,97 +470,6 @@ def nonlinear : Items → Option Values
   | i![l, e!["equations" | rows] | qs] => do
     some (Nonlinear.reading (← level l) (← each (numbers 6 w!"conic") rows)
       (← each nonlinearQuery qs))
-  | _ => none
-
-/-! ### Finite sums -/
-
-def sequence : Data → Option (Option Summation.Series)
-  | e!["powers", x, d, p] => do
-    some (Summation.grid (← fraction x) (← fraction d) (some 1) (← column w!"values" p))
-  | e!["geometric", q, x, d, p] => do
-    some (Summation.grid (← fraction x) (← fraction d) (← fraction q) (← column w!"values" p))
-  | e!["delta", s] => do some (Summation.delta (← sequence s))
-  | e!["add", a, b] => do some (Summation.add (← sequence a) (← sequence b))
-  | e!["sub", a, b] => do some (Summation.sub (← sequence a) (← sequence b))
-  | _ => none
-termination_by structural d => d
-
-def summationQuery : Data → Option Summation.Query
-  | e!["sum", n, s] => do some (← nat n, ← sequence s)
-  | _ => none
-
-def summation (qs : Items) : Option Values := do
-  some (Summation.reading (← each summationQuery qs))
-
-/-! ### Linear recurrences -/
-
-/-- A constant and one coefficient for each of d coordinates. -/
-def affineRow (d : Nat) : Data → Option Values := numbers (d + 1) w!"affine"
-
-def recurrenceQuery (d : Nat) : Data → Option Recurrence.Query
-  | e!["at", t, r] => do some (← nat t, ← affineRow d r)
-  | _ => none
-
-def recurrence : Items → Option Values
-  | i![start, e!["step" | rows] | qs] => do
-    let start ← column w!"initial" start
-    let d := start.length
-    some (Recurrence.reading start (← exactly d (← each (affineRow d) rows))
-      (← each (recurrenceQuery d) qs))
-  | _ => none
-
-/-! ### Power series -/
-
-def series : Data → Option Generating.Expr
-  | e!["series" | cs] => do some (.series (← each fraction cs))
-  | e!["pow", a, k] => do some (.pow (← series a) (← nat k))
-  | e!["add", a, b] => do some (.combine (fun x y => x + y) (← series a) (← series b))
-  | e!["sub", a, b] => do some (.combine (fun x y => x - y) (← series a) (← series b))
-  | e!["mul", a, b] => do some (.mul (← series a) (← series b))
-  | e!["div", a, b] => do some (.div (← series a) (← series b))
-  | _ => none
-termination_by structural d => d
-
-def generating : Items → Option Values
-  | i![f, e!["coefficients" | is]] => do
-    some (Generating.reading (← series f) (← each nat is))
-  | _ => none
-
-/-! ### Words and injections that hit a number of groups -/
-
-def countingQuery : Data → Option Counting.Query
-  | e!["words", n, t] => do some ⟨.words, ← nat n, ← fraction t⟩
-  | e!["injections", n, t] => do some ⟨.injections, ← nat n, ← fraction t⟩
-  | _ => none
-
-def counting : Items → Option Values
-  | i![m, e!["groups" | gs] | qs] => do
-    some (Counting.reading (← fraction m) (← each (column w!"labels") gs)
-      (← each countingQuery qs))
-  | _ => none
-
-/-! ### Walks in a graph -/
-
-/-- A move from one node to another, and its cost. -/
-def walksMove : Data → Option (Walks.Move (Option Rat))
-  | e!["move", a, b, c] => do some ⟨← int a, ← int b, ← fraction c⟩
-  | _ => none
-
-def walksQuery : Data → Option Walks.Query
-  | e!["count"] => some .count
-  | e!["least"] => some .least
-  | e!["greatest"] => some .greatest
-  | e!["cheapest"] => some .cheapest
-  | e!["dearest"] => some .dearest
-  | e!["cost", r] => do some (.cost (← int r))
-  | e!["step", r, i] => do some (.step (← int r) (← int i))
-  | _ => none
-
-/-- After the moves and the end nodes come the start and the number of moves of a walk. -/
-def walks : Items → Option Values
-  | i![e!["moves" | ms], e!["ends" | es], s, k | qs] => do
-    some (Walks.reading (← each walksMove ms) (← each int es) (← int s) (← int k)
-      (← each walksQuery qs))
   | _ => none
 
 /-! ### Number fields and commutative rings

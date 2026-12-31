@@ -55,14 +55,14 @@ impl Outcome {
 }
 
 #[derive(Default)]
-pub(crate) struct Proofs {
-    pub(crate) coherence: String,
-    pub(crate) answer: String,
-    pub(crate) validity: String,
+pub struct Proofs {
+    pub coherence: String,
+    pub answer: String,
+    pub validity: String,
     /// That the JSON text of the answer says this answer, if Lean reads it.
-    pub(crate) answered: Option<String>,
+    pub answered: Option<String>,
 }
-pub(crate) fn common_answer(q: &str, a: &V) -> Result<String> {
+pub fn common_answer(q: &str, a: &V) -> Result<String> {
     Ok(match q {
         "classify"
             if matches!(
@@ -119,7 +119,7 @@ fn coverage(p: &V, m: &Model, obs: &V, only: Judgment) -> Result<(String, String
     };
     Ok((goal, proof))
 }
-pub(crate) fn fidelity_proof(m: &Model, p: &V) -> &'static str {
+pub fn fidelity_proof(m: &Model, p: &V) -> &'static str {
     if let Some(f) = fragments::form(&p["where"])
         && m.kind == Kind::Rational
     {
@@ -139,7 +139,7 @@ fn joint(read: &[(&str, String)], goal: &str, proof: &str) -> (String, String) {
         format!("⟨{}⟩", proofs.collect::<Vec<_>>().join(", ")),
     )
 }
-pub(crate) struct Case {
+pub struct Case {
     pub code: String,
     pub targets: Vec<String>,
     pub extra_targets: Vec<String>,
@@ -147,19 +147,13 @@ pub(crate) struct Case {
     pub bundle: V,
 }
 
-pub(crate) fn prepare(p: &V, b: V, only: Judgment, i: usize) -> Result<Case> {
+pub fn prepare(p: &V, b: V, only: Judgment, i: usize) -> Result<Case> {
     external(p)?;
     prepare_model(p, Model::new(p, false)?, b, only, i)
 }
 
 // The model is compiled from p before search and only borrowed by the proposer.
-pub(crate) fn prepare_model(
-    p: &V,
-    mut m: Model,
-    mut b: V,
-    only: Judgment,
-    i: usize,
-) -> Result<Case> {
+pub fn prepare_model(p: &V, mut m: Model, mut b: V, only: Judgment, i: usize) -> Result<Case> {
     external(&b)?;
     if let Some(f) = fragments::form(&p["where"]) {
         m.defs.insert_str(0, f.options);
@@ -402,7 +396,7 @@ pub(crate) fn prepare_model(
     })
 }
 
-pub(crate) fn batch(pairs: Vec<(V, V)>, options: Check<'_>) -> Result<Vec<Outcome>> {
+pub fn batch(pairs: Vec<(V, V)>, options: Check<'_>) -> Result<Vec<Outcome>> {
     let mut cases = collect(
         pairs
             .into_iter()
@@ -412,13 +406,13 @@ pub(crate) fn batch(pairs: Vec<(V, V)>, options: Check<'_>) -> Result<Vec<Outcom
     release(&mut cases, options)
 }
 
-pub(crate) fn fits(b: &V) -> Result<()> {
+pub fn fits(b: &V) -> Result<()> {
     let size = serde_json::to_vec(b)?.len();
     ensure!(size <= limits::BYTES, "certificate too large");
     Ok(())
 }
 
-pub(crate) fn release(cases: &mut [Case], options: Check<'_>) -> Result<Vec<Outcome>> {
+pub fn release(cases: &mut [Case], options: Check<'_>) -> Result<Vec<Outcome>> {
     ensure!(
         !options.require_coverage || matches!(options.only, All | Coverage),
         "coverage check required"

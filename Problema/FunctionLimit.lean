@@ -1,4 +1,4 @@
-import Problema.Standard
+import Problema.Rationals
 
 /-!
 Finite limits of rational functions, including distinct branches on the two

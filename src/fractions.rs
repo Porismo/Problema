@@ -6,7 +6,7 @@ use std::cmp::Ordering;
 use std::sync::{Arc, OnceLock};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct Fraction(pub(crate) Z, pub(crate) Z);
+pub struct Fraction(pub Z, pub Z);
 
 impl Ord for Fraction {
     fn cmp(&self, rhs: &Self) -> Ordering {
@@ -20,7 +20,7 @@ impl PartialOrd for Fraction {
 }
 
 impl Fraction {
-    pub(crate) fn new(n: Z, d: Z) -> Option<Self> {
+    pub fn new(n: Z, d: Z) -> Option<Self> {
         if d.is_zero() {
             return None;
         }
@@ -28,11 +28,11 @@ impl Fraction {
         Some(Self(n / &g, d / g))
     }
 
-    pub(crate) fn pair(&self) -> V {
+    pub fn pair(&self) -> V {
         j!([value(&self.0), value(&self.1)])
     }
 
-    pub(crate) fn read(row: &V) -> Result<Self> {
+    pub fn read(row: &V) -> Result<Self> {
         let [n, d] = array(row)? else {
             bail!("expected a numerator and denominator")
         };
@@ -45,12 +45,12 @@ impl Fraction {
     }
 }
 
-pub(crate) fn witness(row: &V) -> Result<String> {
+pub fn witness(row: &V) -> Result<String> {
     let Fraction(n, d) = Fraction::read(row)?;
     Ok(format!("(Rat.mk' ({n} : Int) {d} (by decide) (by decide))"))
 }
 
-pub(crate) fn eval(e: &V) -> Result<Option<Fraction>> {
+pub fn eval(e: &V) -> Result<Option<Fraction>> {
     if !e.is_array() {
         return Ok(Some(Fraction(int(e)?, Z::one())));
     }
@@ -96,22 +96,22 @@ pub(crate) fn eval(e: &V) -> Result<Option<Fraction>> {
     })
 }
 
-pub(crate) fn finite(e: &V) -> bool {
+pub fn finite(e: &V) -> bool {
     fragments::find(e).is_some()
 }
 
 /// Whether a word names a family.
-pub(crate) fn known(word: &str) -> bool {
+pub fn known(word: &str) -> bool {
     fragments::named(word).is_some()
 }
 
 /// Whether a family can read its arguments.
-pub(crate) fn readable(e: &V) -> Result<()> {
+pub fn readable(e: &V) -> Result<()> {
     (family(e)?.raw)(e).map(drop)
 }
 
 /// Whether a family can read its arguments and is small enough.
-pub(crate) fn check(e: &V) -> Result<()> {
+pub fn check(e: &V) -> Result<()> {
     readable(e)?;
     family(e)?.check_size.map_or(Ok(()), |check| check(e))
 }
@@ -120,7 +120,7 @@ fn family(e: &V) -> Result<&'static fragments::Family> {
     fragments::find(e).context("expected rational values")
 }
 
-pub(crate) fn values(e: &V) -> Result<Vec<Fraction>> {
+pub fn values(e: &V) -> Result<Vec<Fraction>> {
     Ok(distinct((family(e)?.values)(e)?))
 }
 
@@ -136,7 +136,7 @@ fn distinct(raw: Vec<Option<Fraction>>) -> Vec<Fraction> {
     xs
 }
 
-pub(crate) fn term(e: &V, depth: usize, n: &mut usize) -> Result<String> {
+pub fn term(e: &V, depth: usize, n: &mut usize) -> Result<String> {
     *n += 1;
     ensure!(depth <= 12 && *n <= 127, "rational expression too large");
     if !e.is_array() {
@@ -164,11 +164,11 @@ pub(crate) fn term(e: &V, depth: usize, n: &mut usize) -> Result<String> {
     })
 }
 
-pub(crate) fn bound(p: &V) -> Result<String> {
+pub fn bound(p: &V) -> Result<String> {
     Ok(format!("{}.eval", term(&p["bound"], 1, &mut 0)?))
 }
 
-pub(crate) fn criterion(e: &V, b: &str) -> Result<(String, String)> {
+pub fn criterion(e: &V, b: &str) -> Result<(String, String)> {
     let xs = (family(e)?.raw)(e)?;
     let ys = format!("(Fraction.domain {xs}).values");
     Ok((
@@ -179,11 +179,12 @@ pub(crate) fn criterion(e: &V, b: &str) -> Result<(String, String)> {
 
 // A grid varies the question while keeping the same finite domain. Only
 // successful preparation is shared, never a submission or a proof result.
-pub(crate) struct Prepared {
+pub struct Prepared {
     expression: V,
     symbolic: bool,
     raw: String,
-    distribution: Option<estimation::Table>,
+    #[cfg(feature = "probability")]
+    distribution: Option<crate::packs::probability::estimation::Table>,
     values: OnceLock<Vec<Fraction>>,
 }
 
@@ -192,15 +193,21 @@ impl Prepared {
         if let Some(xs) = self.values.get() {
             return Ok(xs);
         }
+        #[cfg(feature = "probability")]
         let xs = match &self.distribution {
-            Some(table) => distinct(estimation::answers(&self.expression, table)?),
+            Some(table) => distinct(crate::packs::probability::estimation::answers(
+                &self.expression,
+                table,
+            )?),
             None => values(&self.expression)?,
         };
+        #[cfg(not(feature = "probability"))]
+        let xs = values(&self.expression)?;
         Ok(self.values.get_or_init(|| xs))
     }
 }
 
-pub(crate) fn model(p: &V, symbolic: bool, cached: &mut Option<Arc<Prepared>>) -> Result<Model> {
+pub fn model(p: &V, symbolic: bool, cached: &mut Option<Arc<Prepared>>) -> Result<Model> {
     let q = string(&p["ask"])?;
     if q == "prove-le" {
         fields(p, &["where", "ask", "bound"])?;
@@ -214,22 +221,28 @@ pub(crate) fn model(p: &V, symbolic: bool, cached: &mut Option<Arc<Prepared>>) -
     {
         let f = family(e)?;
         let raw = (f.raw)(e)?;
+        #[cfg(feature = "probability")]
         let distribution = if symbolic {
             None
         } else if e[0] == "estimation" {
             // Only its table shows the size, and a large one takes seconds.
             // Keep it for the values.
-            Some(estimation::table(&e[1], &mut 0)?)
+            Some(crate::packs::probability::estimation::table(&e[1], &mut 0)?)
         } else {
             if let Some(check) = f.check_size {
                 check(e)?;
             }
             None
         };
+        #[cfg(not(feature = "probability"))]
+        if !symbolic && let Some(check) = f.check_size {
+            check(e)?;
+        }
         *cached = Some(Arc::new(Prepared {
             expression: e.clone(),
             symbolic,
             raw,
+            #[cfg(feature = "probability")]
             distribution,
             values: OnceLock::new(),
         }));
@@ -273,4 +286,59 @@ pub(crate) fn model(p: &V, symbolic: bool, cached: &mut Option<Arc<Prepared>>) -
         volume: op(&p["where"])?.1.len().max(1),
         general: None,
     })
+}
+
+// Moments, regression and projections share the same aligned, partial column grammar.
+#[cfg(any(feature = "analysis", feature = "probability"))]
+pub fn terms(xs: &[V], len: usize, size: &mut usize) -> Result<String> {
+    ensure!(xs.len() == len, "one value required per outcome");
+    let mut nodes = 0;
+    let ts = collect(xs.iter().map(|x| term(x, 1, &mut nodes)))?;
+    *size += nodes;
+    ensure!(*size <= 256, "weighted expressions too large");
+    Ok(format!("([{}].map Fraction.Term.eval)", ts.join(", ")))
+}
+
+fn bounded_ratio(a: Z, b: Z) -> Result<Fraction> {
+    let x = Fraction::new(a, b).context("zero pivot")?;
+    ensure!(
+        x.0.bits() <= 8192 && x.1.bits() <= 8192,
+        "linear system value too large"
+    );
+    Ok(x)
+}
+
+fn subtract_scaled(x: &Fraction, c: &Fraction, y: &Fraction) -> Result<Fraction> {
+    let d = &c.1 * &y.1;
+    bounded_ratio(&x.0 * &d - &c.0 * &y.0 * &x.1, &x.1 * d)
+}
+
+/// Reduce the augmented rational system `[b | A]` in place by Gauss-Jordan elimination.
+/// Each pivot column contains a single `1` after reduction and non-pivot rows have `A = 0`.
+pub fn reduce(rows: &mut [Vec<Fraction>], n: usize) -> Result<(Vec<Option<usize>>, usize)> {
+    let mut pivots = vec![None; n];
+    let mut rank = 0;
+    for (j, slot) in pivots.iter_mut().enumerate() {
+        let Some(p) = (rank..rows.len()).find(|&r| !rows[r][j + 1].0.is_zero()) else {
+            continue;
+        };
+        rows.swap(p, rank);
+        let divisor = rows[rank][j + 1].clone();
+        for v in &mut rows[rank] {
+            *v = bounded_ratio(&v.0 * &divisor.1, &v.1 * &divisor.0)?;
+        }
+        let pivot = rows[rank].clone();
+        for (i, row) in rows.iter_mut().enumerate() {
+            if i == rank || row[j + 1].0.is_zero() {
+                continue;
+            }
+            let factor = row[j + 1].clone();
+            for (x, y) in row.iter_mut().zip(&pivot) {
+                *x = subtract_scaled(x, &factor, y)?;
+            }
+        }
+        *slot = Some(rank);
+        rank += 1;
+    }
+    Ok((pivots, rank))
 }

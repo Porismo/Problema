@@ -3,14 +3,54 @@ name = "problema"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.89"
-publish = false
+description = "Parametric language and certified solver for mathematical problems with Lean 4 and Nanoda proof verification"
+license = "MIT"
+repository = "https://github.com/Porismo/Problema"
+documentation = "https://docs.rs/problema"
+readme = "README.md"
+keywords = ["mathematics", "lean", "formal-verification", "theorem-proving", "certificates"]
+categories = ["mathematics", "science", "command-line-utilities"]
+include = [
+    "/Cargo.toml",
+    "/LICENSE",
+    "/README.md",
+    "/build.rs",
+    "/lakefile.toml",
+    "/lake-manifest.json",
+    "/lean-toolchain",
+    "/nanoda.json",
+    "/Problema.lean",
+    "/Problema/**/*.lean",
+    "/src/**/*.rs",
+]
 
 [features]
-default = ["manifest"]
-# Declarations for other solvers: `problema manifest` and its library functions.
-manifest = []
-# The coverage standard: `problema measure` and the module `standard`.
-measure = []
+default = ["math", "cli"]
+# Command-line interface binary (`problema`). Omit for library-only consumers.
+cli = ["dep:clap"]
+# All reusable mathematical domain packs.
+math = ["algebra", "analysis", "geometry", "topology", "probability", "combinatorics"]
+# All domain packs plus opt-in graph/process/proof templates.
+full = ["math", "templates"]
+# Linear algebra, polynomials, rings, fields, equations, radicals, divisibility, finite groups.
+algebra = []
+# Calculus, formal series, ODE/PDE/evolution, recurrences, sign charts, integer projections.
+analysis = ["algebra"]
+# 2D/3D rational coordinate, plane, triangle, rotation, and solid geometry.
+geometry = []
+# Compactness, finite topologies, connectivity, homeomorphisms, and finite measures.
+topology = []
+# Finite probability, moments, regression, estimation, inference, and distributions.
+probability = []
+# Counting sieves and finite-domain quantified logic.
+combinatorics = []
+# Opt-in graph walks, reserve processes (energy games), inductive rules, and Horn theories.
+templates = []
+
+[[bin]]
+name = "problema"
+path = "src/main.rs"
+required-features = ["cli"]
 
 [dependencies]
 anyhow = "1"
@@ -22,18 +62,10 @@ sha2 = "0.10"
 unicode-ident = "1"
 tempfile = "3"
 wait-timeout = "0.2"
-clap = { version = "4", features = ["derive"] }
+clap = { version = "4", features = ["derive"], optional = true }
 
 [build-dependencies]
 sha2 = "0.10"
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
-
-[[example]]
-name = "nietslov"
-required-features = ["manifest"]
-
-[[test]]
-name = "manifest"
-required-features = ["manifest"]

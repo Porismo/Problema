@@ -5,24 +5,25 @@ use model::{Kind, Model, Ty};
 mod diagram;
 mod evidence;
 mod schedule;
-pub(crate) mod sets;
-pub(crate) use diagram::DiagramLimit;
-pub(crate) use evidence::{proofs, propose, propose_diagram, support};
+pub mod sets;
+pub use diagram::DiagramLimit;
+pub use evidence::propose_diagram;
+pub use evidence::{proofs, propose, support};
 
-type Id = usize;
-enum Gate {
+pub type Id = usize;
+pub enum Gate {
     Literal(bool),
     Bit(usize),
     Guard(String, Option<bool>),
     If(Id, Id, Id),
 }
 
-struct Program {
-    names: Vec<String>,
-    gates: Vec<Gate>,
-    root: Id,
-    violation: Option<Id>,
-    claim: Option<Id>,
+pub struct Program {
+    pub names: Vec<String>,
+    pub gates: Vec<Gate>,
+    pub root: Id,
+    pub violation: Option<Id>,
+    pub claim: Option<Id>,
 }
 impl Program {
     fn push(&mut self, gate: Gate) -> Id {
@@ -99,7 +100,7 @@ impl Program {
             _ => bail!("invalid propositional expression"),
         })
     }
-    fn new(p: &V) -> Result<Self> {
+    pub fn new(p: &V) -> Result<Self> {
         if has(p, "sets") {
             let pr = sets::Layout::new(p)?.program(p)?;
             ensure!(pr.gates.len() <= 8192, "set circuit too large");
@@ -136,7 +137,7 @@ impl Program {
     }
 }
 
-pub(super) fn weights(p: &V) -> Result<Vec<V>> {
+pub fn weights(p: &V) -> Result<Vec<V>> {
     if has(p, "sets") {
         return sets::Layout::new(p)?.weights(p);
     }
@@ -155,7 +156,7 @@ pub(super) fn weights(p: &V) -> Result<Vec<V>> {
 
 pub(super) const OPTIONS: &str = "set_option maxRecDepth 8192\nset_option maxHeartbeats 4000000\n";
 
-fn layout(p: &V) -> Result<Option<sets::Layout>> {
+pub fn layout(p: &V) -> Result<Option<sets::Layout>> {
     has(p, "sets").then(|| sets::Layout::new(p)).transpose()
 }
 
@@ -286,78 +287,3 @@ pub(super) fn distinguish(a: &V, b: &V) -> Result<Vec<V>> {
 }
 #[cfg(test)]
 mod tests;
-
-// Reuse the primary circuit, before diagram construction or search. Each
-// conditional has exactly one value for each input assignment.
-#[cfg(feature = "manifest")]
-pub(crate) fn manifest_space(p: &V) -> Result<manifest::Space> {
-    let pr = Program::new(p)?;
-    let mut s = if matches!(
-        p["ask"].as_str(),
-        Some("count" | "classify" | "min" | "max")
-    ) && let Some(layout) = layout(p)?
-        && let Some(space) = layout.declaration_space(p)
-    {
-        space
-    } else {
-        selector_space(&pr)?
-    };
-    if has(p, "cost") {
-        s.cost = manifest::sum(
-            weights(p)?
-                .iter()
-                .enumerate()
-                .map(|(i, w)| format!("({w})*b{i}"))
-                .collect(),
-        );
-    }
-    Ok(s)
-}
-#[cfg(feature = "manifest")]
-fn selector_space(pr: &Program) -> Result<manifest::Space> {
-    let mut s = manifest::Space::default();
-    for i in 0..pr.names.len() {
-        s.range(&format!("b{i}"), 0, 1)
-    }
-    let mut gates = vec![];
-    let mut shared = Map::new();
-    let mut nodes: Vec<String> = vec![];
-    for (i, g) in pr.gates.iter().enumerate() {
-        let node = match g {
-            Gate::Literal(b) | Gate::Guard(_, Some(b)) => u8::from(*b).to_string(),
-            Gate::Bit(k) => format!("b{}", pr.names.len() - 1 - k),
-            Gate::Guard(_, None) => bail!("unbound Boolean guard"),
-            Gate::If(x, y, z) => {
-                let (x, y, z) = (&nodes[*x], &nodes[*y], &nodes[*z]);
-                match (x.as_str(), y.as_str(), z.as_str()) {
-                    ("0", _, _) => z.clone(),
-                    ("1", _, _) => y.clone(),
-                    (_, "1", "0") => x.clone(),
-                    _ if y == z => y.clone(),
-                    _ => shared
-                        .entry((x.clone(), y.clone(), z.clone()))
-                        .or_insert_with_key(|args| {
-                            let name = format!("g{i}");
-                            gates.push((name.clone(), args.clone()));
-                            name
-                        })
-                        .clone(),
-                }
-            }
-        };
-        nodes.push(node);
-    }
-    // Always retain free input bits, even when the query does not use them.
-    // Only the functional auxiliaries can disappear without changing counts.
-    let output = &nodes[pr.violation.unwrap_or(pr.root)];
-    let mut live = Set::from([output.clone()]);
-    for (name, (x, y, z)) in gates.into_iter().rev() {
-        if live.remove(&name) {
-            s.gates.push((name, format!("{z}+{x}*({y}-{z})")));
-            live.extend([x, y, z]);
-        }
-    }
-    s.gates.reverse();
-    s.tests.push(format!("{output}=1"));
-    Ok(s)
-}

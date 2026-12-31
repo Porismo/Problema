@@ -1,116 +1,113 @@
 # Problema
 
-Problema turns one specification into a family of mathematical questions whose answers and refutations are checked by Lean and Nanoda, for mathematicians and developers who need to know that a list of solutions is complete.
+Problema is a parametric mathematical problem language and independent certification engine backed by **Lean 4** and **Nanoda**, for developers and mathematicians who need verified completeness—not unverified solver output.
 
 ## Why Problema?
 
-A solver can find a root of $x^2 = 9$. If you ask for **every** root, you also need evidence that none is missing. If you ask for **the unique** root, the question itself makes a false promise. Problema is for people who publish, grade or generate mathematical questions and have to stand behind both the question and the answer.
+A solver can return a root of $x^2 = 9$. If you ask for **every** root, you also need proof that none is missing. If you ask for **the unique** root, the question itself makes a false promise.
 
-A computer algebra system returns an answer and asks you to trust it. Problema proves three things separately: that the formal question says what the wording says (Lean reads the JSON and the English text itself), that the givens can hold, and that the answer is right. It repeats those proofs over a grid of inputs, or once for every integer value of a parameter.
+Problema certifies three obligations separately through Lean 4.37.1 and independent external kernel replay (`leanexport` + `nanoda_bin`, allowing only `Quot.sound`, `Classical.choice`, and `propext`):
 
-**What it leaves out.** Problema does not read free-form prose or solve arbitrary Lean goals. It targets [68 families of problems](docs/coverage.md). The register states which part of a family is proved for every input and [which pieces are missing](docs/coverage.md#targets-and-proofs). A failed search leaves the question open.
+1. **Fidelity & Stated:** Lean parses and checks both the compact JSON question and its controlled-English wording, proving the compiled Lean model matches the independent reference semantics.
+2. **Coverage:** Either an inhabited witness or a kernel-checked proof of emptiness.
+3. **Coherence + Validity (or Refutation):** Proves the asked quantity is well-defined and the answer satisfies it, or proves a formal refutation (exit code `2`).
 
-## Demonstration
+**Scope & honesty.** Problema operates over exact integers, rationals ($\mathbb{Q}$), polynomials, algebraic/finite rings, finite sets/relations, piecewise-rational functions, and formal power series—not free-form prose or general real/complex analysis. See the [coverage register](docs/coverage.md) (and the archived benchmark & blind DeepMind Mathematics evaluation in [Porismo/Problema-research](https://github.com/Porismo/Problema-research/tree/main/benchmarks)).
 
-[This problem](examples/roots.json) asks for every integer root of $x^2 = 9$. [This submission](examples/missing.json) lists only 3.
+## Architecture & Cargo Features
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/figures/demonstration-night.svg">
-  <img src="docs/figures/demonstration-paper.svg" width="480" alt="The parabola y = x² meets the line y = 9 above x = −3 and x = 3.">
-</picture>
+`problema` is designed as a modular Rust crate with a minimal generic core and opt-in domain packs. `build.rs` embeds and compiles **only** the Lean 4 modules reachable from the enabled Cargo features:
 
-```console
-$ problema verify examples/roots.json examples/missing.json
-VERIFIED fidelity / VERIFIED coverage inhabited / VERIFIED coherence / REFUTED validity
+| Feature | Default | Contents |
+| --- | :---: | --- |
+| *(none: `default-features = false`)* | — | Generic core engine: wire/JSON hardening, Lean + Nanoda replay, SHA-256 library cache, controlled-English fidelity, parameterized families, exact rationals (`values`), General language, typed [`Error`](src/error.rs), and open [`registry`](src/registry.rs) for custom domain extensions (~48% smaller Lean build, zero `clap` dependency) |
+| `cli` | yes | `clap` dependency and `problema` CLI binary (supports `-` for stdin) |
+| `math` | yes | All six reusable math packs below |
+| `algebra` | via `math` | Linear systems, field systems, subspaces, spectra, matrices, polynomials, ring polynomials, factorization, roots, polynomial systems, radicals, finite groups/rings/fields, symmetry, trig identities, divisibility, conics |
+| `analysis` | via `math` | Limits, continuity, derivatives, integrals, series convergence, ODE/PDE/evolution power series, sign charts, piecewise-linear functions, summations, recurrences, generating functions, integer regions/projections |
+| `geometry` | via `math` | 2D/3D rational coordinate, plane, triangle, rotation, and solid geometry |
+| `topology` | via `math` | Compactness, finite topologies, connected components, homeomorphisms, finite measures |
+| `probability` | via `math` | Finite probabilities, moments, regression, estimation, inference, distributions |
+| `combinatorics` | via `math` | Counting sieves, finite-domain quantified logic, set/relation reformulation synthesis |
+| `templates` / `full` | no | Opt-in graph walks, reserve processes (energy games), inductive rules, and Horn theories (`full` = `math` + `templates`) |
+
+Companion ecosystem packages live in their own repositories:
+- **Nietslov manifest bridge (`problema-manifest`):** [Porismo/Nietslov](https://github.com/Porismo/Nietslov/tree/main/crates/problema-manifest)
+- **Coverage standard, DeepMind blind benchmark & research archives:** [Porismo/Problema-research](https://github.com/Porismo/Problema-research)
+
+## Library Usage
+
+Add `problema` to your `Cargo.toml`—either the minimal generic core or with specific domain packs:
+
+```toml
+# Generic core + General language only (no CLI, no extra math packs)
+problema = { version = "0.1", default-features = false }
+
+# Core + selected math packs
+problema = { version = "0.1", default-features = false, features = ["algebra", "analysis"] }
 ```
 
-The question is sound and the answer is incomplete. Exit code `2` means the refutation itself was proved, with −3 as the counterexample.
+```rust,no_run
+use problema::{Check, generate, parse_json, verify};
 
-## Status
+let problem = parse_json(r#"{"where": ["square", 9], "ask": "all"}"#)?;
+let outcome = generate(&problem, true)?;
+let checked = verify(&problem, &outcome.certificate, Check::default())?;
+assert!(!checked.refuted());
+```
 
-- **Version.** 0.1.0, pre-release.
-- **Maturity.** Actively developed. The [coverage register](docs/coverage.md) states what is proved and where the limits are.
-- **Outside test.** Of 1,420 questions from DeepMind's Mathematics Dataset, drawn for a blind test, Problema [can state 95% and certifies 92%](standard/outside/README.md), each with one certificate. No certified answer differs from the published one.
-- **Platforms.** Linux and macOS, with Rust 1.100.0 and Lean 4.37.1. [CI](https://github.com/Porismo/Problema/actions/workflows/check.yml) runs on Ubuntu 24.04.
-- **Maintainer.** [Mikko Kotila](https://github.com/mikkokotila), as part of [Porismo](https://github.com/Porismo).
-- **Changes.** See the [changelog](CHANGELOG.md).
+Archived certificates remain verifiable across Lean patch upgrades by default (`provenance.axioms` is always checked strictly, while `provenance.lean` is advisory unless `Check { strict_provenance: true, .. }` or `--strict-provenance` is set).
 
-## Install
+Downstream crates can also plug in custom finite rational families and Lean theories via [`problema::registry::register_family`] and [`problema::registry::register_lean_extension`].
 
-You need Git, a C linker, [rustup](https://rustup.rs/) and [elan](https://github.com/leanprover/elan#installation). The checkout pins both toolchains.
+## CLI Install & Quickstart
+
+Prerequisites: a C linker, [rustup](https://rustup.rs/) (Rust 1.89+), and [elan](https://github.com/leanprover/elan#installation) with Lean `4.37.1` first on `PATH`.
 
 ```sh
-git clone https://github.com/Porismo/Problema.git
-cd Problema
+cargo install problema
+# or from source:
 cargo install --locked --path .
 ```
 
-The first certificate takes some minutes, because `problema` then builds its Lean library in your cache folder (about 210 MB). After that, every command starts at once. Installed this way, `problema` runs in any folder and does not need the checkout again.
-
-To change Problema itself, [build it in the checkout](docs/guide.md#run).
-
-## Quickstart
-
-Generate a certificate for both roots, then check it against the original problem.
+Generate a certificate for both roots of $x^2 = 9$, then verify it independently:
 
 ```sh
 problema generate examples/roots.json > roots-proof.json
 problema verify examples/roots.json roots-proof.json
 ```
 
-Both commands report the same result, and the `answer` field in `roots-proof.json` is `["set", -3, 3]`.
-
 ```text
 VERIFIED fidelity / VERIFIED coverage inhabited / VERIFIED coherence + validity
 ```
 
-## Usage
+Testing an incomplete submission (`["set", 3]`) proves the refutation with exit code `2`:
 
-Change `ask` in a problem file to request `one`, `unique`, `all`, `count`, `min`, `max`, `classify` or `prove`.
+```console
+$ problema verify examples/roots.json examples/missing.json
+VERIFIED fidelity / VERIFIED coverage inhabited / VERIFIED coherence / REFUTED validity
+```
 
 | To | Run |
 | --- | --- |
-| Read the question before solving it | `problema language examples/roots.json` |
-| Check whether the givens can hold | `problema cover examples/roots.json` |
-| Check every problem in a grid | `problema family examples/split.json` |
-| Prove the family for every integer parameter | `problema family examples/split.json --symbolic` |
-| Find where two questions differ | `problema compare examples/sum.json examples/diagonal.json` |
+| Read the controlled English wording | `problema language examples/roots.json` |
+| Check whether givens are satisfiable | `problema cover examples/roots.json` |
+| Certify every problem in a parameter grid | `problema family examples/split.json` |
+| Prove a family for all integer parameters | `problema family examples/split.json --symbolic` |
+| Synthesize a certified problem from a counting formula | `problema synthesize examples/reformulation/product.json` |
+| Find a distinguishing assignment between two readings | `problema compare examples/sum.json examples/diagonal.json` |
 
-One question can combine numbers, conditions, labels, finite sets, 57 families of mathematical results and other questions. [This one](examples/general/sum-free.json) asks for the largest set of numbers up to 10 in which no sum $x+y$ of members is a member.
-
-```json
-{
-  "domains": {"s": {"subset": [{"range": [1, 10]}]}},
-  "where": ["prove", {"x": {"in": ["var", "s"]}, "y": {"in": ["var", "s"]}}, true,
-    ["not", ["in", ["add", ["var", "x"], ["var", "y"]], ["var", "s"]]]],
-  "ask": "max",
-  "cost": ["size", ["var", "s"]]
-}
-```
-
-The answer is `{"s": ["set", 1, 3, 5, 7, 9]}`, with a proof that no larger set will do. [The general language](docs/guide.md#the-general-language) has more examples.
-
-The guide has [a worked example for each of 75 tasks](docs/guide.md#find-a-task), from finite sums to differential equations.
+Every file argument also accepts `-` to read from standard input.
 
 **Full documentation:** [Guide](docs/guide.md) · [Reference](docs/reference.md) · [All pages](docs/README.md)
 
-## Help
+## Contributing & License
 
-- **Questions.** Ask in [GitHub Issues](https://github.com/Porismo/Problema/issues).
-- **Bugs.** [Open an issue](https://github.com/Porismo/Problema/issues/new) with a minimal input, the command and its output.
-- **Security.** [Write to the maintainer privately](https://mikkokotila.com/contact/). Keep sensitive details out of public issues.
-
-## Contributing
-
-Contributions are welcome. Small examples of a wrong or missing result are the most useful start. The [contribution guide](CONTRIBUTING.md) covers the checks to run before you open a pull request.
-
-## License
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [CHANGELOG.md](CHANGELOG.md).
 
 [MIT License](LICENSE) © 2026 Mikko Kotila.
 
 ## Citation
-
-If you use Problema in your research, please cite it. Both forms mirror [CITATION.cff](CITATION.cff), which also feeds **Cite this repository** on GitHub. There is no DOI yet.
 
 Kotila, M. (2026). Problema (Version 0.1.0) [Computer software]. https://github.com/Porismo/Problema
 

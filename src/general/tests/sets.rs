@@ -881,7 +881,6 @@ fn refused_sets() {
             named(j!({"subset":[{"range":[1,16]}]})),
             "this base has more than 15 members, so it has too many subsets",
         ),
-        (named(j!([["set", 1], ["set", 1]])), "duplicate"),
     ] {
         let error = generate::propose(&p).expect_err(reason);
         assert!(format!("{error:#}").contains(reason), "{p}: {error:#}");

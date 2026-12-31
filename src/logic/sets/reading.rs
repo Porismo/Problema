@@ -264,7 +264,7 @@ impl Layout {
     }
 }
 
-pub(crate) fn meaning(p: &V) -> Result<String> {
+pub fn meaning(p: &V) -> Result<String> {
     named(p, "reference")
 }
 

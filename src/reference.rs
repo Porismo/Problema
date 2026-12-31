@@ -2,7 +2,7 @@
 //! compiling projections, and use primitive integer and Boolean operations.
 use super::*;
 
-pub(crate) fn atom(v: &V) -> Result<String> {
+pub fn atom(v: &V) -> Result<String> {
     if let Some(i) = index(v) {
         return Ok(format!("_p{i}"));
     }
@@ -19,7 +19,7 @@ pub(crate) fn atom(v: &V) -> Result<String> {
         }
     })
 }
-pub(crate) fn tuple(xs: &[String]) -> String {
+pub fn tuple(xs: &[String]) -> String {
     if xs.len() == 1 {
         xs[0].clone()
     } else {
@@ -118,7 +118,7 @@ fn rule(e: &V, x: &str) -> Result<String> {
 }
 // Interpret the decoded arithmetic directly as partial operations on Rat.
 // No calls to the candidate evaluator or the Term compiler.
-pub(crate) fn fraction(v: &V) -> Result<String> {
+pub fn fraction(v: &V) -> Result<String> {
     if !v.is_array() {
         return Ok(format!("(some (Rat.ofInt {}))", atom(v)?));
     }
@@ -169,7 +169,8 @@ pub(crate) fn fraction(v: &V) -> Result<String> {
 
 // Interpret the displayed events pointwise, independently of both the
 // candidate masks and the compiler. Independence uses normalized probabilities.
-pub(crate) fn probabilities(v: &V) -> Result<String> {
+#[cfg(feature = "probability")]
+pub fn probabilities(v: &V) -> Result<String> {
     fn at(e: &V) -> Result<String> {
         Ok(match op(e)? {
             ("event", ids) => {
@@ -218,7 +219,8 @@ pub(crate) fn probabilities(v: &V) -> Result<String> {
 /// evidence, a proof hint for the kernel, comes from the candidate's search.
 /// A ring bundle read directly from the JSON: integers enter extensions by
 /// the ring's own integer map.
-pub(crate) fn ring(v: &V) -> Result<String> {
+#[cfg(feature = "algebra")]
+pub fn ring(v: &V) -> Result<String> {
     let casts = |cs: &[V]| -> Result<String> {
         let xs = collect(cs.iter().map(|c| {
             Ok(format!(
@@ -254,7 +256,8 @@ pub(crate) fn ring(v: &V) -> Result<String> {
     })
 }
 
-pub(crate) fn field(v: &V) -> Result<String> {
+#[cfg(feature = "algebra")]
+pub fn field(v: &V) -> Result<String> {
     let prime = |p: &V| -> Result<String> {
         Ok(format!(
             "(Number.modulo {} (Prime.of_test (by decide +kernel)))",
@@ -293,7 +296,8 @@ pub(crate) fn field(v: &V) -> Result<String> {
     })
 }
 
-pub(crate) fn column(v: &V, name: &str) -> Result<String> {
+#[allow(dead_code)]
+pub fn column(v: &V, name: &str) -> Result<String> {
     let (tag, xs) = op(v)?;
     ensure!(tag == name, "unexpected column");
     Ok(format!(
@@ -303,7 +307,8 @@ pub(crate) fn column(v: &V, name: &str) -> Result<String> {
 }
 // Preserve the displayed order and partiality of every outcome. The
 // specification computes expectations of centered products directly.
-pub(crate) fn moments(e: &V) -> Result<String> {
+#[cfg(feature = "probability")]
+pub fn moments(e: &V) -> Result<String> {
     let [space, queries @ ..] = op(e)?.1 else {
         bail!("missing space")
     };
@@ -325,7 +330,8 @@ pub(crate) fn moments(e: &V) -> Result<String> {
 }
 
 // The direct reading inspects the actual residuals of the fitted lines.
-pub(crate) fn regression(e: &V) -> Result<String> {
+#[cfg(feature = "probability")]
+pub fn regression(e: &V) -> Result<String> {
     let [space, x, y, queries @ ..] = op(e)?.1 else {
         bail!("missing regression data")
     };
@@ -356,6 +362,7 @@ pub(crate) fn regression(e: &V) -> Result<String> {
 
 // With several predictors the specification takes the value that every
 // minimizing coefficient vector shares. Coefficient 0 is the intercept.
+#[cfg(feature = "probability")]
 fn design(space: &V, cols: &[V], y: &V, queries: &[V]) -> Result<String> {
     let point = |ts: &[V]| -> Result<String> {
         Ok(format!(
@@ -390,7 +397,8 @@ fn design(space: &V, cols: &[V], y: &V, queries: &[V]) -> Result<String> {
 
 // The independent reading expands ordered samples and tests each
 // statistic on the resulting list, before any repeated value is merged.
-pub(crate) fn estimation(e: &V) -> Result<String> {
+#[cfg(feature = "probability")]
+pub fn estimation(e: &V) -> Result<String> {
     fn sample(v: &V) -> Result<String> {
         let (tag, args) = op(v)?;
         Ok(match (tag, args) {
@@ -683,7 +691,7 @@ fn proportions(p: &V) -> Result<String> {
     ))
 }
 
-pub(crate) fn meaning(p: &V) -> Result<String> {
+pub fn meaning(p: &V) -> Result<String> {
     if ratios::several(&p["where"]) {
         return proportions(p);
     }
@@ -785,7 +793,7 @@ pub(crate) fn meaning(p: &V) -> Result<String> {
 
 // Read the parsed formula directly as Boolean conditions, without the
 // primary compiler's gates, reduction rules or node identifiers.
-pub(crate) fn proposition(expr: &V, names: &[V]) -> Result<String> {
+pub fn proposition(expr: &V, names: &[V]) -> Result<String> {
     if expr.is_boolean() {
         return Ok(expr.to_string());
     }
@@ -806,7 +814,7 @@ pub(crate) fn proposition(expr: &V, names: &[V]) -> Result<String> {
     let parts = collect(args.iter().map(|x| proposition(x, names)))?;
     connect(name, parts)
 }
-pub(crate) fn connect(name: &str, parts: Vec<String>) -> Result<String> {
+pub fn connect(name: &str, parts: Vec<String>) -> Result<String> {
     Ok(match (name, parts.as_slice()) {
         ("and" | "or", [_, _, ..]) => parts
             .into_iter()
@@ -865,7 +873,7 @@ fn propositional(p: &V) -> Result<String> {
 
 /// The topic of the Lean dictionary that reads a question, found as
 /// `Statement.topic` finds it, or `None` if Lean has no reading for it.
-pub(crate) fn topic(p: &V) -> Option<&'static str> {
+pub fn topic(p: &V) -> Option<&'static str> {
     let named = ["domains", "integers", "booleans", "sets"]
         .into_iter()
         .find(|k| has(p, k));
@@ -880,7 +888,7 @@ pub(crate) fn topic(p: &V) -> Option<&'static str> {
 }
 
 /// A Lean string literal with exactly the characters of `s`.
-pub(crate) fn literal(s: &str) -> String {
+pub fn literal(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
     out.push('"');
     for c in s.chars() {

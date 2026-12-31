@@ -1,4 +1,4 @@
-import Problema.Standard
+import Problema.Rationals
 /-!
 Walks in a graph whose moves have costs. The definition lists all walks with a given number of
 moves. The calculation never lists them. For every number of remaining moves it keeps, for each

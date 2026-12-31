@@ -19,13 +19,13 @@ const COEFFICIENT_LIMIT: i64 = 1_000_000;
 const VALUE_LIMIT: u64 = 10_000;
 
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Base {
+pub enum Base {
     Rationals,
     Modulo(Z),
 }
 
 #[derive(Clone, Debug)]
-pub(crate) enum Evidence {
+pub enum Evidence {
     Modulo(u64),
     Values(Vec<i64>),
 }
@@ -33,13 +33,13 @@ pub(crate) enum Evidence {
 /// A prime field, or a simple extension of one by a root of
 /// x^d + m[d-1] x^(d-1) + … + m[0].
 #[derive(Clone, Debug)]
-pub(crate) struct Field {
+pub struct Field {
     pub base: Base,
     pub modulus: Option<Vec<Z>>,
     pub evidence: Vec<Evidence>,
 }
 
-pub(crate) type Elem = Vec<Fraction>;
+pub type Elem = Vec<Fraction>;
 
 fn zero() -> Fraction {
     Fraction(Z::zero(), Z::one())
@@ -127,7 +127,7 @@ fn poly_sub(b: &Base, f: &[Fraction], g: &[Fraction]) -> Vec<Fraction> {
 }
 
 impl Field {
-    pub(crate) fn degree(&self) -> usize {
+    pub fn degree(&self) -> usize {
         self.modulus.as_ref().map_or(1, Vec::len)
     }
 
@@ -147,11 +147,11 @@ impl Field {
         f
     }
 
-    pub(crate) fn int(&self, n: &Z) -> Elem {
+    pub fn int(&self, n: &Z) -> Elem {
         self.pad(vec![self.base.int(n)])
     }
 
-    pub(crate) fn root(&self) -> Option<Elem> {
+    pub fn root(&self) -> Option<Elem> {
         let m = self.modulus.as_ref()?;
         Some(if m.len() == 1 {
             vec![self.base.neg(&self.base.int(&m[0]))]
@@ -160,23 +160,23 @@ impl Field {
         })
     }
 
-    pub(crate) fn is_zero(&self, a: &Elem) -> bool {
+    pub fn is_zero(&self, a: &Elem) -> bool {
         a.iter().all(|c| c.0.is_zero())
     }
 
-    pub(crate) fn add(&self, a: &Elem, c: &Elem) -> Elem {
+    pub fn add(&self, a: &Elem, c: &Elem) -> Elem {
         a.iter().zip(c).map(|(x, y)| self.base.add(x, y)).collect()
     }
 
-    pub(crate) fn neg(&self, a: &Elem) -> Elem {
+    pub fn neg(&self, a: &Elem) -> Elem {
         a.iter().map(|x| self.base.neg(x)).collect()
     }
 
-    pub(crate) fn sub(&self, a: &Elem, c: &Elem) -> Elem {
+    pub fn sub(&self, a: &Elem, c: &Elem) -> Elem {
         self.add(a, &self.neg(c))
     }
 
-    pub(crate) fn mul(&self, a: &Elem, c: &Elem) -> Elem {
+    pub fn mul(&self, a: &Elem, c: &Elem) -> Elem {
         if self.modulus.is_none() {
             return vec![self.base.mul(&a[0], &c[0])];
         }
@@ -185,7 +185,7 @@ impl Field {
         self.pad(r)
     }
 
-    pub(crate) fn inv(&self, a: &Elem) -> Option<Elem> {
+    pub fn inv(&self, a: &Elem) -> Option<Elem> {
         if self.is_zero(a) {
             return None;
         }
@@ -205,11 +205,11 @@ impl Field {
         Some(self.pad(s1.iter().map(|x| b.mul(x, &c)).collect()))
     }
 
-    pub(crate) fn div(&self, a: &Elem, c: &Elem) -> Option<Elem> {
+    pub fn div(&self, a: &Elem, c: &Elem) -> Option<Elem> {
         Some(self.mul(a, &self.inv(c)?))
     }
 
-    pub(crate) fn pow(&self, a: &Elem, k: u32) -> Elem {
+    pub fn pow(&self, a: &Elem, k: u32) -> Elem {
         let mut out = self.int(&Z::one());
         for _ in 0..k {
             out = self.mul(&out, a);
@@ -225,7 +225,7 @@ fn prime(p: u64) -> bool {
             .all(|d| !p.is_multiple_of(d))
 }
 
-pub(crate) fn coefficient(v: &V) -> Result<Z> {
+pub fn coefficient(v: &V) -> Result<Z> {
     let n = small(v)?;
     ensure!(
         n.abs() <= COEFFICIENT_LIMIT as i128,
@@ -377,7 +377,7 @@ fn refute(m: &[Z], e: usize) -> Result<Evidence> {
     Ok(Evidence::Values(ts))
 }
 
-pub(crate) fn field(v: &V) -> Result<Field> {
+pub fn field(v: &V) -> Result<Field> {
     Ok(match op(v)? {
         ("rationals", []) => Field {
             base: Base::Rationals,
@@ -435,7 +435,7 @@ pub(crate) fn field(v: &V) -> Result<Field> {
     })
 }
 
-pub(crate) fn evidence(ev: &[Evidence]) -> String {
+pub fn evidence(ev: &[Evidence]) -> String {
     let items: Vec<String> = ev
         .iter()
         .map(|e| match e {
@@ -449,7 +449,7 @@ pub(crate) fn evidence(ev: &[Evidence]) -> String {
     format!("[{}]", items.join(", "))
 }
 
-pub(crate) fn integers(m: &[Z]) -> String {
+pub fn integers(m: &[Z]) -> String {
     format!(
         "[{}]",
         m.iter().map(Z::to_string).collect::<Vec<_>>().join(", ")
@@ -457,7 +457,7 @@ pub(crate) fn integers(m: &[Z]) -> String {
 }
 
 /// The Lean field, with its primality or irreducibility proof.
-pub(crate) fn lean(f: &Field) -> String {
+pub fn lean(f: &Field) -> String {
     let prime = |p: &Z| format!("(Number.modulo {p} (Prime.of_test (by decide +kernel)))");
     match (&f.base, &f.modulus) {
         (Base::Rationals, None) => "Number.rationals".into(),
@@ -482,7 +482,7 @@ pub(crate) fn lean(f: &Field) -> String {
 }
 
 /// Scalars in the field: integers, the root and the field operations.
-pub(crate) fn eval(f: &Field, v: &V) -> Result<Option<Elem>> {
+pub fn eval(f: &Field, v: &V) -> Result<Option<Elem>> {
     if !v.is_array() {
         return Ok(Some(f.int(&Z::from(small(v)?))));
     }
@@ -508,14 +508,14 @@ pub(crate) fn eval(f: &Field, v: &V) -> Result<Option<Elem>> {
     })
 }
 
-pub(crate) fn power(k: &V) -> Result<u32> {
+pub fn power(k: &V) -> Result<u32> {
     let k = small(k)?;
     ensure!((0..=64).contains(&k), "powers are limited to 0..64");
     Ok(k as u32)
 }
 
 /// The candidate's term, counted towards the size limit.
-pub(crate) fn term(v: &V, nodes: &mut usize) -> Result<String> {
+pub fn term(v: &V, nodes: &mut usize) -> Result<String> {
     *nodes += 1;
     ensure!(*nodes <= NODE_LIMIT, "field expressions too large");
     if !v.is_array() {
@@ -538,7 +538,7 @@ pub(crate) fn term(v: &V, nodes: &mut usize) -> Result<String> {
 
 /// The meaning of a scalar, written directly as partial field operations
 /// on the field K, independently of the candidate's term.
-pub(crate) fn meaning(v: &V) -> Result<String> {
+pub fn meaning(v: &V) -> Result<String> {
     if !v.is_array() {
         return Ok(format!(
             "(some ((Lean.Grind.Ring.intCast.intCast {} : K.carrier)))",

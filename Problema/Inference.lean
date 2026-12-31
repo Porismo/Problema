@@ -1,4 +1,5 @@
-import Problema.Standard
+import Problema.Rationals
+import Problema.Estimation
 
 namespace Problema.Inference
 

@@ -2,7 +2,7 @@
 use super::*;
 
 impl Compiler<'_> {
-    pub(super) fn graph(&mut self, e: &V, depth: usize) -> Result<Table> {
+    pub fn graph(&mut self, e: &V, depth: usize) -> Result<Table> {
         let g = self.table(e, depth)?;
         ensure!(
             g.shape.1.as_ref() == Some(&g.shape.0),
@@ -11,14 +11,14 @@ impl Compiler<'_> {
         Ok(g)
     }
 
-    pub(super) fn paths(&mut self, mut g: Table, depth: usize) -> Result<Table> {
+    pub fn paths(&mut self, mut g: Table, depth: usize) -> Result<Table> {
         let n = self.layout.dims(&g.shape).0;
         self.spend(depth, n * n * n)?;
         limits::paths(&mut g.cells, n, 0, 1, |x, y, z| self.mux(x, y, z))?;
         Ok(g)
     }
 
-    pub(super) fn graph_rule(&mut self, op: &str, g: Table, depth: usize) -> Result<Id> {
+    pub fn graph_rule(&mut self, op: &str, g: Table, depth: usize) -> Result<Id> {
         let n = self.layout.dims(&g.shape).0;
         let tree_checks = if op == "tree" {
             if n == 0 {
@@ -63,7 +63,7 @@ impl Compiler<'_> {
         })
     }
 
-    pub(super) fn path(&mut self, a: &Table, g: &Table, depth: usize) -> Result<Id> {
+    pub fn path(&mut self, a: &Table, g: &Table, depth: usize) -> Result<Id> {
         ensure!(
             a.shape.1.as_ref() == Some(&g.shape.0),
             "expected a position-to-vertex relation"

@@ -325,7 +325,8 @@ impl Given {
                 .as_ref()
                 .map_err(|e| anyhow::anyhow!(e.clone()))
         };
-        let (mut code, mut facts, mut targets, mut bundles) = (String::new(), vec![], vec![], vec![]);
+        let (mut code, mut facts, mut targets, mut bundles) =
+            (String::new(), vec![], vec![], vec![]);
         for (k, i) in needed.iter().enumerate() {
             let bundle = bundle(*i)?.clone();
             let case = verify::prepare(&bundle["problem"].clone(), bundle, Judgment::All, k)?;

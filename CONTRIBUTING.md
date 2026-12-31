@@ -25,15 +25,19 @@ lake env leanchecker -v Problema
 lake env lean -DwarningAsError=true examples/Compositions.lean
 lake env lean -DwarningAsError=true tests/Composition.lean
 lake env lean -DwarningAsError=true tests/General.lean
-cargo test --locked --features measure -- --test-threads=4
-cargo run --locked --features measure -- measure --check
+cargo fmt --all --check
+for switches in "" cli algebra analysis geometry topology probability combinatorics templates math math,cli full,cli; do
+  cargo clippy --locked --all-targets --no-default-features --features "$switches" -- -D warnings
+done
+cargo test --locked --all-features -- --test-threads=4
+cargo package --locked --no-verify
 ```
 
-CI runs them once for each pull request, on the merge result, and again on
-`main`. It also [compares every published question with Nietslov](docs/guide.md#manifest),
-compiles every choice of [build switches](docs/reference.md#build-switches) and tests
-the command line with both of them off. Without `--features measure` the tests of
-the coverage standard are left out, and the rest still pass.
+CI runs these checks for each pull request, on the merge result, and again on `main`.
+The coverage standard and blind DeepMind benchmark live in
+[Porismo/Problema-research](https://github.com/Porismo/Problema-research/tree/main/benchmarks),
+and the Nietslov manifest bridge lives in
+[Porismo/Nietslov](https://github.com/Porismo/Nietslov/tree/main/crates/problema-manifest).
 
 The suite independently rechecks the library, exercises 192 integer cases,
 checks every binary Boolean relation and every three-bit truth table with a
