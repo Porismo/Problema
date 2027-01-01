@@ -946,8 +946,10 @@ impl ExportParser {
                 }
             }
         }
+        let mut sorted_targets: Vec<&String> = targets.iter().collect();
+        sorted_targets.sort();
         let mut report_axioms = serde_json::Map::new();
-        for target in targets {
+        for target in sorted_targets {
             let cid = self
                 .target_set
                 .get(target.as_str())
