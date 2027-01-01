@@ -92,7 +92,9 @@ import Problema.MeaningCore
 import Problema.MeaningRatio
 import Problema.MeaningSets
 import Problema.Meaning
+import Problema.StatedCore
 import Problema.Stated
+import Problema.Runtime
 import Problema.General
 import Problema.Walk
 import Problema.Depends

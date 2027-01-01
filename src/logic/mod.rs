@@ -31,7 +31,56 @@ impl Program {
         self.gates.push(gate);
         id
     }
-    fn expression(&mut self, e: &V, depth: usize) -> Result<Id> {
+
+    /// Remove gates unreachable from `{root, claim, violation}` while keeping
+    /// constants `0`/`1` fixed (`rfl`-preserving: only drops dead `_g*` defs).
+    pub(crate) fn compact(&mut self) {
+        let n = self.gates.len();
+        if n <= 2 {
+            return;
+        }
+        let mut live = vec![false; n];
+        live[0] = true;
+        live[1] = true;
+        live[self.root] = true;
+        if let Some(c) = self.claim {
+            live[c] = true;
+        }
+        if let Some(v) = self.violation {
+            live[v] = true;
+        }
+        for i in (2..n).rev() {
+            if live[i]
+                && let Gate::If(x, y, z) = self.gates[i]
+            {
+                live[x] = true;
+                live[y] = true;
+                live[z] = true;
+            }
+        }
+        if live.iter().all(|&b| b) {
+            return;
+        }
+        let mut remap = vec![0usize; n];
+        let mut compact = Vec::with_capacity(live.iter().filter(|&&b| b).count());
+        let old = std::mem::take(&mut self.gates);
+        for (i, gate) in old.into_iter().enumerate() {
+            if !live[i] {
+                continue;
+            }
+            remap[i] = compact.len();
+            compact.push(match gate {
+                Gate::If(x, y, z) => Gate::If(remap[x], remap[y], remap[z]),
+                other => other,
+            });
+        }
+        self.gates = compact;
+        self.root = remap[self.root];
+        self.claim = self.claim.map(|c| remap[c]);
+        self.violation = self.violation.map(|v| remap[v]);
+    }
+
+    fn expression(&mut self, e: &V, depth: usize, bit_gates: &mut [Option<Id>; 128]) -> Result<Id> {
         ensure!(
             depth <= 20 && self.gates.len() <= 2048,
             "Boolean formula too large"
@@ -47,12 +96,20 @@ impl Program {
                 .rev()
                 .position(|k| v == k)
                 .context("unknown Boolean variable")?;
-            return Ok(self.push(Gate::Bit(i)));
+            if let Some(id) = bit_gates[i] {
+                return Ok(id);
+            }
+            let id = self.push(Gate::Bit(i));
+            bit_gates[i] = Some(id);
+            return Ok(id);
         }
         if let ("le" | "lt" | "ge" | "gt", [a, b]) = (op, args) {
             return self.guard(e, op, a, b);
         }
-        let xs = collect(args.iter().map(|x| self.expression(x, depth + 1)))?;
+        let xs = collect(
+            args.iter()
+                .map(|x| self.expression(x, depth + 1, bit_gates)),
+        )?;
         self.connect(op, xs)
     }
     fn guard(&mut self, e: &V, op: &str, a: &V, b: &V) -> Result<Id> {
@@ -101,8 +158,13 @@ impl Program {
         })
     }
     pub fn new(p: &V) -> Result<Self> {
-        if has(p, "sets") {
-            let pr = sets::Layout::new(p)?.program(p)?;
+        let sets = layout(p)?;
+        Self::new_with_layout(p, sets.as_ref())
+    }
+
+    pub(crate) fn new_with_layout(p: &V, sets: Option<&sets::Layout>) -> Result<Self> {
+        if let Some(sets) = sets {
+            let pr = sets.program(p)?;
             ensure!(pr.gates.len() <= 8192, "set circuit too large");
             return Ok(pr);
         }
@@ -125,9 +187,10 @@ impl Program {
             claim: None,
             violation: None,
         };
-        program.root = program.expression(&p["where"], 1)?;
+        let mut bit_gates = [None; 128];
+        program.root = program.expression(&p["where"], 1, &mut bit_gates)?;
         if has(p, "claim") {
-            let q = program.expression(&p["claim"], 1)?;
+            let q = program.expression(&p["claim"], 1, &mut bit_gates)?;
             program.claim = Some(q);
             let no = program.push(Gate::If(q, 0, 1));
             program.violation = Some(program.push(Gate::If(program.root, no, 0)));
@@ -138,8 +201,13 @@ impl Program {
 }
 
 pub fn weights(p: &V) -> Result<Vec<V>> {
-    if has(p, "sets") {
-        return sets::Layout::new(p)?.weights(p);
+    let sets = layout(p)?;
+    weights_with_layout(p, sets.as_ref())
+}
+
+pub(crate) fn weights_with_layout(p: &V, sets: Option<&sets::Layout>) -> Result<Vec<V>> {
+    if let Some(sets) = sets {
+        return sets.weights(p);
     }
     let ("weights", xs) = op(&p["cost"])? else {
         bail!("expected weights")
@@ -174,7 +242,8 @@ pub(super) fn model(p: &V) -> Result<Model> {
         _ => bail!("invalid Boolean question"),
     }
     fields(p, &keys)?;
-    let program = Program::new(p)?;
+    let sets = layout(p)?;
+    let program = Program::new_with_layout(p, sets.as_ref())?;
     let n = program.names.len();
     let mut defs = String::from(OPTIONS);
     for (i, gate) in program.gates.iter().enumerate() {
@@ -192,7 +261,7 @@ pub(super) fn model(p: &V) -> Result<Model> {
     );
     let (query, stmt) = match q {
         "min" | "max" => {
-            let ws = collect(weights(p)?.iter().map(number))?.join(", ");
+            let ws = collect(weights_with_layout(p, sets.as_ref())?.iter().map(number))?.join(", ");
             defs += &format!(
                 "def weights : List Int := [{ws}]\ndef objective := Logic.score {n} weights\ndef cost (x : Logic.Bits {n}) := Logic.signed {} (objective x)\n",
                 q == "max"
@@ -226,7 +295,7 @@ pub(super) fn model(p: &V) -> Result<Model> {
     Ok(Model {
         kind: Kind::Logic,
         rational: None,
-        sets: layout(p)?,
+        sets,
         vars,
         defs,
         stmt,

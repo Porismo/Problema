@@ -249,7 +249,10 @@ fn query(knots: &[Knot], total: &Fraction, q: &V) -> Result<Option<Fraction>> {
             )?));
         }
         ("below" | "cdf", []) => cut(knots, &x, name == "cdf")?,
-        ("mass", []) => sub(&cut(knots, &x, true)?, &cut(knots, &x, false)?)?,
+        ("mass", []) => match knots.binary_search_by(|k| k.x.cmp(&x)) {
+            Ok(i) => sub(&knots[i].after, &knots[i].before)?,
+            Err(_) => zero(),
+        },
         ("open" | "closed" | "leftclosed" | "rightclosed", [y]) => {
             let Some(y) = fractions::eval(y)? else {
                 return Ok(None);

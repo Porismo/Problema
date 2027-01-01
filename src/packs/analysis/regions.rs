@@ -137,34 +137,54 @@ pub fn row(xs: &[V]) -> Result<Option<Vec<Z>>> {
     xs.iter().map(integer).collect()
 }
 
+#[inline]
+fn simplex_band(dim: usize, start: &Z, l: &Z, h: &Z) -> Z {
+    if start > h {
+        return Z::zero();
+    }
+    let hi = h - start;
+    let hi_term = (1..=dim).fold(Z::one(), |r, k| r * (&hi + k) / k);
+    let lo: Z = l - start - 1;
+    if lo.is_negative() {
+        hi_term
+    } else {
+        let lo_term = (1..=dim).fold(Z::one(), |r, k| r * (&lo + k) / k);
+        hi_term - lo_term
+    }
+}
+
 // The k selected caps translate a simplex by the sum of their widths
-// and contribute with sign (-1)^k. Work is independent of axis lengths.
+// and contribute with sign (-1)^k. Loopless Gray code updates start in O(1).
 pub fn count(a: &[Z], b: &[Z], l: &Z, h: &Z) -> Z {
     if l > h || a.iter().zip(b).any(|(x, y)| x > y) {
         return Z::zero();
     }
-    let simplex = |t: Z| {
-        if t.is_negative() {
-            Z::zero()
-        } else {
-            (1..=a.len()).fold(Z::one(), |r, k| r * (&t + k) / k)
-        }
-    };
+    let n = a.len();
+    if n == 0 {
+        return simplex_band(0, &Z::zero(), l, h);
+    }
+    let widths: Vec<Z> = a.iter().zip(b).map(|(x, y)| (y - x) + 1).collect();
+    let mut start: Z = a.iter().sum();
+    let mut gray = 0u32;
+    let mut odd = false;
     let mut total = Z::zero();
-    for subset in 0u32..1 << a.len() {
-        let mut start = Z::zero();
-        for j in 0..a.len() {
-            if subset & (1 << j) == 0 {
-                start += &a[j];
+    for step in 0u32..(1u32 << n) {
+        if step > 0 {
+            let bit = step.trailing_zeros() as usize;
+            let mask = 1u32 << bit;
+            gray ^= mask;
+            odd = !odd;
+            if gray & mask != 0 {
+                start += &widths[bit];
             } else {
-                start += &b[j] + 1;
+                start -= &widths[bit];
             }
         }
-        let term = simplex(h - &start) - simplex(l - start - 1);
-        if subset.count_ones().is_multiple_of(2) {
-            total += term
+        let term = simplex_band(n, &start, l, h);
+        if odd {
+            total -= term;
         } else {
-            total -= term
+            total += term;
         }
     }
     total
@@ -190,32 +210,73 @@ fn position(a: &[Z], b: &[Z], l: &Z, h: &Z, xs: &[Z]) -> Option<Z> {
 }
 
 // Find the least first-coordinate cap covering the requested rank,
-// then descend into that row with its local rank.
+// hoisting the 2^(n-1-j) suffix subset starts out of the binary search (Law 6).
 fn unrank(a: &[Z], b: &[Z], l: &Z, h: &Z, mut r: Z, axis: usize) -> Option<Z> {
     if r.is_negative() || r >= count(a, b, l, h) {
         return None;
     }
-    let mut cap = b.to_vec();
     let mut prefix = Z::zero();
     for j in 0..=axis {
         let (lo, hi) = (l - &prefix, h - &prefix);
-        let mut mass = |t: Z| {
-            cap[j] = t;
-            count(&a[j..], &cap[j..], &lo, &hi)
+        let dim = a.len() - j;
+        let tail_a = &a[j + 1..];
+        let tail_b = &b[j + 1..];
+        let m = tail_a.len();
+        let widths: Vec<Z> = tail_a
+            .iter()
+            .zip(tail_b)
+            .map(|(x, y)| (y - x) + 1)
+            .collect();
+        let mut suffix = Vec::with_capacity(1usize << m);
+        let mut start: Z = tail_a.iter().sum();
+        let mut gray = 0u32;
+        let mut odd = false;
+        let mut base_sum = Z::zero();
+        for step in 0u32..(1u32 << m) {
+            if step > 0 {
+                let bit = step.trailing_zeros() as usize;
+                let mask = 1u32 << bit;
+                gray ^= mask;
+                odd = !odd;
+                if gray & mask != 0 {
+                    start += &widths[bit];
+                } else {
+                    start -= &widths[bit];
+                }
+            }
+            let base_term = simplex_band(dim, &(&start + &a[j]), &lo, &hi);
+            if odd {
+                base_sum -= base_term;
+            } else {
+                base_sum += base_term;
+            }
+            suffix.push((start.clone(), odd));
+        }
+        let mass = |t: &Z| -> Z {
+            if t < &a[j] {
+                return Z::zero();
+            }
+            let cap_shift = t + 1;
+            let mut shifted = Z::zero();
+            for (s, is_odd) in &suffix {
+                let term = simplex_band(dim, &(s + &cap_shift), &lo, &hi);
+                if *is_odd {
+                    shifted -= term;
+                } else {
+                    shifted += term;
+                }
+            }
+            &base_sum - shifted
         };
         let (mut x, mut y) = (a[j].clone(), b[j].clone());
         while x < y {
             let mid: Z = (&x + &y) >> 1;
-            if mass(mid.clone()) > r {
-                y = mid
-            } else {
-                x = mid + 1
-            }
+            if mass(&mid) > r { y = mid } else { x = mid + 1 }
         }
         if j == axis {
             return Some(x);
         }
-        r -= mass(&x - 1);
+        r -= mass(&(&x - 1));
         prefix += x;
     }
     None

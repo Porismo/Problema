@@ -94,10 +94,11 @@ impl<'a> Clause<'a> {
     }
 }
 
-/// Candidates for names without limits.
+/// Candidates for names without limits. Rationals are built lazily only when
+/// an unbounded rational variable is actually enumerated (Law 6).
 struct Trial {
     integers: Candidates,
-    rationals: Candidates,
+    rationals: OnceCell<Candidates>,
     size: i64,
 }
 
@@ -184,14 +185,15 @@ pub(super) fn results(family: &V) -> Result<Vec<Atom>> {
 
 /// The last copy of a repeated value stays, as in `General.once`.
 pub(super) fn once(xs: Vec<Atom>) -> Vec<Atom> {
-    let mut out: Vec<Atom> = vec![];
-    for x in xs.into_iter().rev() {
-        if !out.contains(&x) {
-            out.push(x);
-        }
+    let mut seen = Set::new();
+    let mut keep = vec![false; xs.len()];
+    for (i, x) in xs.iter().enumerate().rev() {
+        keep[i] = seen.insert(x);
     }
-    out.reverse();
-    out
+    xs.into_iter()
+        .zip(keep)
+        .filter_map(|(x, k)| k.then_some(x))
+        .collect()
 }
 
 pub(super) fn integers(lo: Z, hi: Z) -> impl Iterator<Item = Z> {
@@ -239,10 +241,21 @@ fn effort(tag: &str, xs: &[Atom]) -> usize {
 }
 
 /// The values that a name can have. Lean writes down only the part of a range
-/// that it looks at.
+/// that it looks at. Subsets stream lazily by bitmask without materializing 2^n sets.
 enum List {
     All(Vec<Atom>),
     Range(Z, Z),
+    Subsets(Vec<Tuple>),
+}
+
+fn subset_at(tuples: &[Tuple], bits: usize) -> Atom {
+    Atom::set(
+        tuples
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| (bits >> i) & 1 == 1)
+            .map(|(_, m)| m.clone()),
+    )
 }
 
 impl List {
@@ -254,6 +267,10 @@ impl List {
                 search.spend(2)?;
                 Ok(Atom::integer(x))
             })),
+            List::Subsets(tuples) => {
+                let count = 1usize << tuples.len();
+                Box::new((0..count).map(move |bits| Ok(subset_at(&tuples, bits))))
+            }
         }
     }
 
@@ -262,6 +279,7 @@ impl List {
             List::All(xs) => xs.len(),
             List::Range(lo, hi) if hi < lo => 0,
             List::Range(lo, hi) => usize::try_from(hi - lo + 1).unwrap_or(usize::MAX),
+            List::Subsets(tuples) => 1usize << tuples.len(),
         }
     }
 
@@ -271,6 +289,9 @@ impl List {
             List::Range(lo, hi) => integers(lo.clone(), hi.clone())
                 .map(Atom::integer)
                 .collect(),
+            List::Subsets(tuples) => (0..1usize << tuples.len())
+                .map(|bits| subset_at(tuples, bits))
+                .collect(),
         }
     }
 
@@ -278,6 +299,9 @@ impl List {
         match (self, v) {
             (List::All(xs), v) => xs.contains(v),
             (List::Range(lo, hi), Atom::Number(n)) => n.whole() && *lo <= n.0 && n.0 <= *hi,
+            (List::Subsets(tuples), Atom::Set(s)) => {
+                s.iter().all(|m| tuples.binary_search(m).is_ok())
+            }
             _ => false,
         }
     }
@@ -569,6 +593,21 @@ impl<'a> Search<'a> {
                 (Some(_), Some(_)) => Some(T(false)),
                 _ => None,
             },
+            (_, [a]) => {
+                let Some(v0) = self.part(a, row)? else {
+                    return Ok(None);
+                };
+                self.apply(tag, &[v0])?
+            }
+            (_, [a, b]) => {
+                let Some(v0) = self.part(a, row)? else {
+                    return Ok(None);
+                };
+                let Some(v1) = self.part(b, row)? else {
+                    return Ok(None);
+                };
+                self.apply(tag, &[v0, v1])?
+            }
             (_, xs) => {
                 let mut values = Vec::with_capacity(xs.len());
                 for x in xs {
@@ -727,7 +766,9 @@ impl<'a> Search<'a> {
             Values::From(call) => self.apart(self.call(call, row)?)?,
             Values::Subset(axes) => {
                 let lists = axes.iter().map(|axis| self.values(axis, row));
-                self.subsets(&lists.collect::<Settled<Vec<_>>>()?)?
+                let tuples = self.subset_tuples(&lists.collect::<Settled<Vec<_>>>()?)?;
+                self.spend(1usize << tuples.len())?;
+                return Ok(List::Subsets(tuples));
             }
             Values::In(e) => match self.eval(e, row)? {
                 Some(Atom::Set(s)) => {
@@ -742,9 +783,9 @@ impl<'a> Search<'a> {
         Ok(List::All(xs))
     }
 
-    /// All sets of tuples with one part from each list. The first member is the
-    /// first one to change, as in `General.Members.subsets`.
-    fn subsets(&self, lists: &[List]) -> Result<Vec<Atom>> {
+    /// Sorted base tuples from which `List::Subsets` lazily generates every subset
+    /// in the exact order of `General.Members.subsets`.
+    fn subset_tuples(&self, lists: &[List]) -> Result<Vec<Tuple>> {
         for list in lists {
             self.spend(list.len())?;
         }
@@ -767,16 +808,7 @@ impl<'a> Search<'a> {
             });
             tuples = longer.collect();
         }
-        let tuples: Vec<_> = tuples.into_iter().collect();
-        let set = |bits: usize| {
-            let members = tuples.iter().enumerate();
-            Atom::set(
-                members
-                    .filter(|(i, _)| bits >> i & 1 == 1)
-                    .map(|(_, m)| m.clone()),
-            )
-        };
-        Ok((0..1 << tuples.len()).map(set).collect())
+        Ok(tuples.into_iter().collect())
     }
 
     /// Whether a value is in a domain, like `General.admits`.
@@ -1156,16 +1188,22 @@ impl Trial {
         xs.sort_by_key(|x| (x.abs(), x.is_negative()));
         xs.dedup();
         let integers: Vec<_> = xs.into_iter().map(Fraction::integer).collect();
-        let mut rationals = integers.clone();
-        for d in 2..=size.min(16) {
-            let parts = (-size..=size).filter(|n| n.gcd(&d) == 1);
-            rationals.extend(parts.map(|n| Fraction(n.into(), d.into())));
-        }
         Self {
             integers: Candidates::new(integers),
-            rationals: Candidates::new(rationals),
+            rationals: OnceCell::new(),
             size,
         }
+    }
+
+    fn rationals(&self) -> &Candidates {
+        self.rationals.get_or_init(|| {
+            let mut rationals = self.integers.0.clone();
+            for d in 2..=self.size.min(16) {
+                let parts = (-self.size..=self.size).filter(|n| n.gcd(&d) == 1);
+                rationals.extend(parts.map(|n| Fraction(n.into(), d.into())));
+            }
+            Candidates::new(rationals)
+        })
     }
 
     /// The first integers from the ends of an interval on, then the other
@@ -1180,7 +1218,7 @@ impl Trial {
         let all = if whole {
             &self.integers
         } else {
-            &self.rationals
+            self.rationals()
         };
         let mut known = Set::new();
         near.chain(all.within(i).cloned())
@@ -1326,25 +1364,50 @@ impl Question {
         };
         let known = self.given.mark();
         let mut error = None;
-        let mut best: Option<Row> = None;
+        let mut best: Option<(Row, Vec<Fraction>)> = None;
         // The best of all solutions, or of those with a small cost.
         for k in 0..64 {
-            if k > 0 && self.trials.get() == 0 {
+            let left = self.trials.get();
+            if k > 0 && left == 0 {
                 break;
             }
             let bound: Z = Z::one() << (k - 1).max(0);
             let bound = [Fraction::integer(if least { bound } else { -bound })];
             let small = [Clause::better(cost, least, &bound)];
             // Lean repeats neither, except if there are no solutions at all.
-            let (more, work): (&[Clause], _) = if k == 0 { (&[], WORK) } else { (&small, TRIAL) };
-            match self.all(more, work) {
+            let (more, work): (&[Clause], _) = if k == 0 {
+                (&[], WORK)
+            } else {
+                (&small, TRIAL.min(left))
+            };
+            let search = self.search(work);
+            let mut rows = vec![];
+            let open = self.visit(&search, more, None, true, &mut |_, row| {
+                rows.push(row.clone());
+                Ok(false)
+            });
+            let spent = work - search.work.left();
+            if k > 0 {
+                self.trials.set(left.saturating_sub(spent));
+            }
+            let result = match open {
+                Ok(None) => {
+                    self.work.set(spent);
+                    Ok(rows)
+                }
+                Ok(Some(why)) => Err(anyhow::anyhow!(why)),
+                Err(e) => Err(e),
+            };
+            match result {
                 Ok(rows) if rows.is_empty() && k == 0 => return Ok(None),
                 Ok(rows) => {
                     for row in rows {
-                        let than = best.as_ref().map(&price).transpose()?;
                         let one = price(&row)?;
-                        if than.is_none_or(|b| if least { one < b } else { one > b }) {
-                            best = Some(row);
+                        if best
+                            .as_ref()
+                            .is_none_or(|(_, b)| if least { one < *b } else { one > *b })
+                        {
+                            best = Some((row, one));
                         }
                     }
                 }
@@ -1362,10 +1425,14 @@ impl Question {
         }
         // Without limits, begin with any solution and look for better ones.
         self.given.back(known);
-        let mut row = match best {
-            Some(row) => row,
+        let (mut row, mut row_cost) = match best {
+            Some(pair) => pair,
             None => match self.some(p, &[], 1) {
-                Ok(mut rows) if !rows.is_empty() => rows.remove(0),
+                Ok(mut rows) if !rows.is_empty() => {
+                    let r = rows.remove(0);
+                    let c = price(&r)?;
+                    (r, c)
+                }
                 Ok(_) => return Ok(None),
                 Err(e) => return Err(error.unwrap_or(e)),
             },
@@ -1375,7 +1442,7 @@ impl Question {
         // then it gets smaller each time.
         let (mut jump, mut grows) = (Z::zero(), true);
         for _ in 0..STEPS {
-            let mut than = price(&row)?;
+            let mut than = row_cost.clone();
             if let Some(first) = than.first_mut() {
                 let jump = if least { -&jump } else { jump.clone() };
                 *first = first.plus(&Fraction::integer(jump));
@@ -1385,6 +1452,7 @@ impl Question {
             match self.some(p, &[Clause::better(cost, least, &than)], 1) {
                 Ok(mut rows) if !rows.is_empty() => {
                     row = rows.remove(0);
+                    row_cost = price(&row)?;
                     jump = if grows { jump * 16 + 15 } else { jump / 2 };
                 }
                 Ok(_) if jump.is_zero() => return Ok(Some(row)),
@@ -1781,15 +1849,39 @@ pub(super) fn rows(p: &V, q: &Question, rule: bool) -> Result<Vec<V>> {
 /// Put the rows of an answer into the order of the search. Lean compares two
 /// lists. A wrong answer stays as it is.
 pub(super) fn arrange(q: &Question, mut xs: Vec<V>) -> Result<Vec<V>> {
-    let mut place = HashMap::new();
+    let mut place: Map<Vec<Option<Atom>>, usize> = Map::new();
     q.visit(&q.search(WORK), &[], None, true, &mut |_, row| {
-        place.insert(q.object(row).to_string(), place.len());
+        let tuple: Vec<Option<Atom>> = q.names.values().map(|&i| row[i].clone()).collect();
+        let next = place.len();
+        place.insert(tuple, next);
         Ok(false)
     })?;
-    let key = |x: &V| place.get(&x.to_string()).copied();
-    if xs.iter().all(|x| key(x).is_some()) {
-        xs.sort_by_key(key);
+    let mut keys = Vec::with_capacity(xs.len());
+    for x in &xs {
+        let Some(obj) = x.as_object() else {
+            return Ok(xs);
+        };
+        if obj.len() != q.names.len() {
+            return Ok(xs);
+        }
+        let mut tuple = Vec::with_capacity(q.names.len());
+        for name in q.names.keys() {
+            let Some(val) = obj.get(name) else {
+                return Ok(xs);
+            };
+            let Ok(atom) = Atom::read(val) else {
+                return Ok(xs);
+            };
+            tuple.push(Some(atom));
+        }
+        let Some(&pos) = place.get(&tuple) else {
+            return Ok(xs);
+        };
+        keys.push(pos);
     }
+    let mut paired: Vec<(usize, V)> = keys.into_iter().zip(xs).collect();
+    paired.sort_by_key(|(pos, _)| *pos);
+    xs = paired.into_iter().map(|(_, v)| v).collect();
     Ok(xs)
 }
 

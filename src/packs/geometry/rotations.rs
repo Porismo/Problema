@@ -217,7 +217,7 @@ pub fn values(e: &V) -> Result<Vec<Option<Fraction>>> {
     roots.retain(|x| {
         (x != &lo || !matches!(kind, "open" | "leftopen"))
             && (x != &hi || !matches!(kind, "open" | "rightopen"))
-            && phases.iter().all(|(a, b)| agrees(x, a, b))
+            && phases[1..].iter().all(|(a, b)| agrees(x, a, b))
     });
     Ok(roots.into_iter().map(Some).collect())
 }

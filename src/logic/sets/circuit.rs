@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::HashMap;
 pub mod graph;
 pub mod network;
 
@@ -11,6 +12,7 @@ pub struct Compiler<'a> {
     pub layout: &'a Layout,
     pub program: Program,
     pub work: usize,
+    gate_cache: HashMap<(Id, Id, Id), Id>,
 }
 
 impl Layout {
@@ -28,6 +30,7 @@ impl Layout {
                 violation: None,
             },
             work: 0,
+            gate_cache: HashMap::new(),
         }
     }
 
@@ -35,7 +38,7 @@ impl Layout {
         Ok(self.compiler().table(e, 1)?.shape)
     }
 
-    pub(in crate::logic) fn program(&self, p: &V) -> Result<Program> {
+    pub(crate) fn program(&self, p: &V) -> Result<Program> {
         let mut c = self.compiler();
         c.program.root = c.rule(&p["where"], 1)?;
         if let Some(claim) = p.get("claim") {
@@ -44,6 +47,7 @@ impl Layout {
             let bad = c.mux(q, 0, 1)?;
             c.program.violation = Some(c.mux(c.program.root, bad, 0)?);
         }
+        c.program.compact();
         Ok(c.program)
     }
 }
@@ -58,11 +62,18 @@ impl Compiler<'_> {
         Ok(())
     }
     fn mux(&mut self, x: Id, y: Id, z: Id) -> Result<Id> {
-        ensure!(self.program.gates.len() < 8192, "set circuit too large");
         Ok(match x {
             0 => z,
             1 => y,
-            _ => self.program.push(Gate::If(x, y, z)),
+            _ => {
+                if let Some(&id) = self.gate_cache.get(&(x, y, z)) {
+                    return Ok(id);
+                }
+                ensure!(self.program.gates.len() < 8192, "set circuit too large");
+                let id = self.program.push(Gate::If(x, y, z));
+                self.gate_cache.insert((x, y, z), id);
+                id
+            }
         })
     }
     fn any(&mut self, xs: &[Id]) -> Result<Id> {

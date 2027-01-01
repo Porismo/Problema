@@ -188,13 +188,58 @@ fn evaluate(e: &V, n: i128, point: bool) -> Result<Option<Fraction>> {
                     den,
                 ),
                 (false, Some(q)) => {
-                    let mut num = Z::zero();
-                    let mut power = Z::one();
-                    for i in 0..n {
-                        num = num * &q.1 + sample(i) * &power;
-                        power *= &q.0;
+                    if n == 0 {
+                        ratio(Z::zero(), Z::one())
+                    } else if q.0.is_zero() {
+                        ratio(sample(0), den)
+                    } else if q.0 == q.1 {
+                        ratio(
+                            polynomial(n, (0..scaled.len()).map(|i| sample(i as i128)).collect()),
+                            den,
+                        )
+                    } else {
+                        // Closed-form finite-difference geometric sum in O(d^2 + log n):
+                        // P(i) = sum_k c_k C(i, k), (q - 1) G_k(n) = C(n, k) q^n - q G_{k-1}(n).
+                        let mut diffs: Vec<Z> =
+                            (0..scaled.len()).map(|i| sample(i as i128)).collect();
+                        let mut c_newton = Vec::with_capacity(diffs.len());
+                        while let Some(first) = diffs.first() {
+                            c_newton.push(first.clone());
+                            diffs = diffs.windows(2).map(|w| &w[1] - &w[0]).collect();
+                        }
+                        let qn_num = q.0.pow(n as u32);
+                        let qn_den = q.1.pow(n as u32);
+                        let qm1_num = &q.0 - &q.1;
+                        let mut gk = Fraction::new((&qn_num - &qn_den) * &q.1, &qn_den * &qm1_num)
+                            .context("invalid geometric ratio")?;
+                        let mut binom = Z::one();
+                        let mut total = Fraction(Z::zero(), Z::one());
+                        for (k, ck) in c_newton.iter().enumerate() {
+                            if k > 0 {
+                                binom = if i128::from(k as u64) > n {
+                                    Z::zero()
+                                } else {
+                                    binom * (n + 1 - k as i128) / (k as i128)
+                                };
+                                // rhs = binom * q^n - q * g_{k-1}
+                                let t1_num = &binom * &qn_num;
+                                let t2_num = &q.0 * &gk.0;
+                                let t2_den = &q.1 * &gk.1;
+                                let rhs_num = t1_num * &t2_den - t2_num * &qn_den;
+                                let rhs_den = &qn_den * t2_den;
+                                gk = Fraction::new(rhs_num * &q.1, rhs_den * &qm1_num)
+                                    .context("invalid geometric step")?;
+                            }
+                            if !ck.is_zero() && !gk.0.is_zero() {
+                                total = Fraction::new(
+                                    &total.0 * &gk.1 + ck * &gk.0 * &total.1,
+                                    &total.1 * &gk.1,
+                                )
+                                .context("invalid geometric sum")?;
+                            }
+                        }
+                        ratio(total.0, total.1 * den)
                     }
-                    ratio(num, den * q.1.pow((n as u32).saturating_sub(1)))
                 }
             }
         }

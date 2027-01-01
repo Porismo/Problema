@@ -178,6 +178,23 @@ pub fn values(e: &V) -> Result<Vec<Option<Fraction>>> {
         };
         work += (1 + 2 * nums.len() * dens.len()) * (cs.len() + b.len() + d.len());
         ensure!(work <= 1024, "equation evaluation exceeds 1024 terms");
+        // Screen candidates with O(d) modular Horner on `cs = a*d - c*b` before
+        // evaluating quotients, rejecting non-roots in O(d) register ops.
+        const M: u64 = 2_147_483_647;
+        let m_z = Z::from(M);
+        let cs_mod_rev: Vec<u64> = cs
+            .iter()
+            .rev()
+            .map(|c| c.mod_floor(&m_z).to_u64().unwrap())
+            .collect();
+        let mod_zero = |a_m: u64, b_m: u64| -> bool {
+            let (mut val, mut pow) = (0u64, 1u64);
+            for &c in &cs_mod_rev {
+                val = (c * pow + a_m * val) % M;
+                pow = (pow * b_m) % M;
+            }
+            val == 0
+        };
         let mut check = |x: Fraction| {
             if let Some(y) = quotient(&a, &b, &x)
                 && quotient(&c, &d, &x) == Some(y)
@@ -185,12 +202,21 @@ pub fn values(e: &V) -> Result<Vec<Option<Fraction>>> {
                 out.push(Some(x));
             }
         };
-        check(Fraction(Z::zero(), Z::one()));
+        if cs[0].is_zero() {
+            check(Fraction(Z::zero(), Z::one()));
+        }
         for i in nums {
+            let a_m = u64::from(i) % M;
+            let neg_a_m = if a_m == 0 { 0 } else { M - a_m };
             for &j in &dens {
                 if i.gcd(&j) == 1 {
-                    check(Fraction(i.into(), j.into()));
-                    check(Fraction(-Z::from(i), j.into()));
+                    let b_m = u64::from(j) % M;
+                    if mod_zero(a_m, b_m) {
+                        check(Fraction(i.into(), j.into()));
+                    }
+                    if mod_zero(neg_a_m, b_m) {
+                        check(Fraction(-Z::from(i), j.into()));
+                    }
                 }
             }
         }

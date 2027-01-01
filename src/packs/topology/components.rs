@@ -225,8 +225,12 @@ pub fn values(e: &V) -> Result<Vec<Option<Fraction>>> {
                 out.push(scalar(usize::from(valid)));
             }
             ("component", [x]) => {
-                let block = blocks[point(x, n)?];
-                out.extend((0..n).filter(|&j| block & (1 << j) != 0).map(scalar));
+                let mut block = blocks[point(x, n)?];
+                while block != 0 {
+                    let j = block.trailing_zeros() as usize;
+                    out.push(scalar(j));
+                    block &= block - 1;
+                }
             }
             ("representatives", []) => out.extend(roots.iter().copied().map(scalar)),
             ("sizes", []) => out.extend(

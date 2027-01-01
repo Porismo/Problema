@@ -149,16 +149,35 @@ pub fn values(e: &V) -> Result<Vec<Option<Fraction>>> {
             else {
                 continue;
             };
-            for i in 0..width(n)? {
-                let z = &start + i;
-                if args.iter().all(|x| {
-                    if name == "commondivisors" {
-                        divides(&z, x)
-                    } else {
-                        divides(x, &z)
+            let w = width(n)?;
+            if w == 0 {
+                continue;
+            }
+            if name == "commondivisors" {
+                let g = args.iter().fold(Z::zero(), |acc, x| acc.gcd(x));
+                for i in 0..w {
+                    let z = &start + i;
+                    if divides(&z, &g) {
+                        results.push(Some(integral(z)));
                     }
-                }) {
-                    results.push(Some(integral(z)));
+                }
+            } else if args.iter().any(Zero::is_zero) {
+                let end = &start + w;
+                if !start.is_positive() && end.is_positive() {
+                    results.push(Some(integral(Z::zero())));
+                }
+            } else {
+                let l = args.iter().fold(Z::one(), |acc, x| acc.lcm(x));
+                let end = &start + w;
+                let rem = start.mod_floor(&l);
+                let mut z = if rem.is_zero() {
+                    start
+                } else {
+                    start + (&l - rem)
+                };
+                while z < end {
+                    results.push(Some(integral(z.clone())));
+                    z += &l;
                 }
             }
         } else {

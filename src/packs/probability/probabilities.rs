@@ -93,18 +93,18 @@ pub fn mask(e: &V) -> Result<u64> {
     })
 }
 
-fn mass(weights: &[Fraction], bits: u64) -> Fraction {
-    let mut sum = Fraction(Z::zero(), Z::one());
-    for (i, w) in weights.iter().enumerate() {
-        if bits & (1u64 << i) != 0 {
-            sum = Fraction::new(&sum.0 * &w.1 + &w.0 * &sum.1, sum.1 * &w.1)
-                .expect("product of positive denominators");
-        }
+fn mass(weights: &[Z], full: u64, bits: u64) -> Z {
+    let mut sum = Z::zero();
+    let mut m = bits & full;
+    while m != 0 {
+        let i = m.trailing_zeros() as usize;
+        sum += &weights[i];
+        m &= m - 1;
     }
     sum
 }
 
-fn query(ws: &[Fraction], q: &V) -> Result<Option<Fraction>> {
+fn query(ws: &[Z], full: u64, q: &V) -> Result<Option<Fraction>> {
     let (a, b, g) = match op(q)? {
         ("chance", [a]) => (a, None, None),
         ("chance", [a, g]) => (a, None, Some(g)),
@@ -113,20 +113,20 @@ fn query(ws: &[Fraction], q: &V) -> Result<Option<Fraction>> {
         _ => bail!("invalid probability query"),
     };
     let given = g.map(mask).transpose()?.unwrap_or(u64::MAX);
-    let total = mass(ws, given);
-    if total.0.is_zero() {
+    let total = mass(ws, full, given);
+    if total.is_zero() {
         return Ok(None);
     }
     let left = mask(a)? & given;
-    let x = mass(ws, left);
+    let x = mass(ws, full, left);
     if let Some(b) = b {
         let right = mask(b)? & given;
-        let y = mass(ws, right);
-        let z = mass(ws, left & right);
-        let independent = z.0 * total.0 * x.1 * y.1 == x.0 * y.0 * z.1 * total.1;
+        let y = mass(ws, full, right);
+        let z = mass(ws, full, left & right);
+        let independent = z * total == x * y;
         Ok(Some(Fraction(Z::from(independent), Z::one())))
     } else {
-        Ok(Fraction::new(x.0 * total.1, x.1 * total.0))
+        Ok(Fraction::new(x, total))
     }
 }
 
@@ -134,12 +134,20 @@ pub fn values(e: &V) -> Result<Vec<Option<Fraction>>> {
     let [space, qs @ ..] = op(e)?.1 else {
         bail!("expected weights")
     };
-    let mut weights = Vec::new();
+    let mut raw = Vec::new();
+    let mut den = Z::one();
     for v in op(space)?.1 {
         let Some(w) = fractions::eval(v)?.filter(|x| !x.0.is_negative()) else {
             return Ok(vec![]);
         };
-        weights.push(w);
+        den = den.lcm(&w.1);
+        raw.push(w);
     }
-    collect(qs.iter().map(|q| query(&weights, q)))
+    let full = if raw.len() == 64 {
+        u64::MAX
+    } else {
+        (1u64 << raw.len()) - 1
+    };
+    let weights: Vec<Z> = raw.into_iter().map(|w| w.0 * (&den / w.1)).collect();
+    collect(qs.iter().map(|q| query(&weights, full, q)))
 }

@@ -228,8 +228,10 @@ def questions (seen : List Nat) : List Data → List Nat
   | .list xs :: ds =>
     match asked xs with
     | some fs =>
-      if seen.any (Nat.beq (Word.pack (question fs))) then questions seen ds
-      else question fs ++ questions (Word.pack (question fs) :: seen) ds
+      let text := question fs
+      let key := Word.pack text
+      if seen.any (Nat.beq key) then questions seen ds
+      else text ++ questions (key :: seen) ds
     | none => questions seen ds
   | _ :: ds => questions seen ds
 

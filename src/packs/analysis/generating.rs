@@ -176,13 +176,20 @@ pub fn evaluate(e: &V, n: usize) -> Result<Option<Vec<Fraction>>> {
             row
         }
         ("pow", [x, k]) => {
-            let Some(base) = evaluate(x, n)? else {
+            let Some(mut base) = evaluate(x, n)? else {
                 return Ok(None);
             };
             let mut out = vec![Fraction(Z::zero(), Z::one()); n];
             out[0].0 = Z::one();
-            for _ in 0..exponent(k)? {
-                out = product(&base, &out)?;
+            let mut exp = exponent(k)?;
+            while exp > 0 {
+                if exp & 1 == 1 {
+                    out = product(&base, &out)?;
+                }
+                exp >>= 1;
+                if exp > 0 {
+                    base = product(&base, &base)?;
+                }
             }
             out
         }

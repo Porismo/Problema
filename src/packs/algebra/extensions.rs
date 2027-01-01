@@ -224,33 +224,85 @@ impl Table {
     }
 
     pub fn valid(&self) -> bool {
-        (0..self.n).all(|a| {
-            self.add(a, 0) == a
-                && self.mul(a, 1) == a
-                && (0..self.n).any(|b| self.add(a, b) == 0)
-                && (a == 0 || (0..self.n).any(|b| self.mul(a, b) == 1))
-                && (0..self.n).all(|b| {
-                    self.add(a, b) == self.add(b, a)
-                        && self.mul(a, b) == self.mul(b, a)
-                        && (0..self.n).all(|c| {
-                            self.add(self.add(a, b), c) == self.add(a, self.add(b, c))
-                                && self.mul(self.mul(a, b), c) == self.mul(a, self.mul(b, c))
-                                && self.mul(a, self.add(b, c))
-                                    == self.add(self.mul(a, b), self.mul(a, c))
-                        })
+        // Every finite field has prime-power order n >= 2.
+        let n = self.n;
+        if n < 2 {
+            return false;
+        }
+        let mut m = n;
+        let mut p = 2;
+        while p * p <= m {
+            if m.is_multiple_of(p) {
+                while m.is_multiple_of(p) {
+                    m /= p;
+                }
+                if m != 1 {
+                    return false;
+                }
+                break;
+            }
+            p += 1;
+        }
+        // Check O(n) identity & inverse axioms, then O(n^2) commutativity, then O(n^3).
+        for a in 0..n {
+            if self.add(a, 0) != a
+                || self.mul(a, 1) != a
+                || !(0..n).any(|b| self.add(a, b) == 0)
+                || (a != 0 && !(0..n).any(|b| self.mul(a, b) == 1))
+            {
+                return false;
+            }
+        }
+        for a in 0..n {
+            for b in (a + 1)..n {
+                if self.add(a, b) != self.add(b, a) || self.mul(a, b) != self.mul(b, a) {
+                    return false;
+                }
+            }
+        }
+        (0..n).all(|a| {
+            (0..n).all(|b| {
+                (0..n).all(|c| {
+                    self.add(self.add(a, b), c) == self.add(a, self.add(b, c))
+                        && self.mul(self.mul(a, b), c) == self.mul(a, self.mul(b, c))
+                        && self.mul(a, self.add(b, c)) == self.add(self.mul(a, b), self.mul(a, c))
                 })
+            })
         })
     }
 
     fn subfield(&self, s: &[usize]) -> bool {
-        s.contains(&0)
-            && s.contains(&1)
-            && s.iter().all(|&a| {
-                s.iter().any(|&b| self.add(a, b) == 0)
-                    && (a == 0 || s.iter().any(|&b| self.mul(a, b) == 1))
-                    && s.iter()
-                        .all(|&b| s.contains(&self.add(a, b)) && s.contains(&self.mul(a, b)))
-            })
+        let mask = s.iter().fold(0u64, |m, &x| m | (1u64 << x));
+        if mask & 0b11 != 0b11 {
+            return false;
+        }
+        let mut a_bits = mask;
+        while a_bits != 0 {
+            let a = a_bits.trailing_zeros() as usize;
+            a_bits &= a_bits - 1;
+            let mut has_neg = false;
+            let mut has_inv = a == 0;
+            let mut b_bits = mask;
+            while b_bits != 0 {
+                let b = b_bits.trailing_zeros() as usize;
+                b_bits &= b_bits - 1;
+                let sum = self.add(a, b);
+                let prod = self.mul(a, b);
+                if mask & (1u64 << sum) == 0 || mask & (1u64 << prod) == 0 {
+                    return false;
+                }
+                if sum == 0 {
+                    has_neg = true;
+                }
+                if prod == 1 {
+                    has_inv = true;
+                }
+            }
+            if !has_neg || !has_inv {
+                return false;
+            }
+        }
+        true
     }
 
     fn embedding(&self, g: &Table, u: &[usize]) -> bool {

@@ -247,6 +247,8 @@ pub fn answers(e: &V, xs: &Table) -> Result<Vec<Option<Fraction>>> {
         return Ok(vec![]);
     }
     let total: Z = xs.values().sum();
+    let mut cached_mean: Option<Fraction> = None;
+    let mut cached_var: Option<Fraction> = None;
     let mut answers = Vec::new();
     for q in qs {
         let (name, args) = op(q)?;
@@ -254,32 +256,64 @@ pub fn answers(e: &V, xs: &Table) -> Result<Vec<Option<Fraction>>> {
             answers.extend(xs.keys().cloned().map(Some));
             continue;
         }
-        let m = || mean(xs, &total, |v| Ok(v.clone()));
-        let target = match args {
-            [] if name == "expectation" => {
-                answers.push(Some(m()?));
-                continue;
+        let get_mean = |slot: &mut Option<Fraction>| -> Result<Fraction> {
+            if let Some(m) = slot {
+                return Ok(m.clone());
             }
-            [] if name == "variance" => m()?,
-            [t] => {
-                let Some(v) = fractions::eval(t)? else {
-                    continue;
-                };
-                v
-            }
-            _ => bail!("invalid estimation query"),
+            let m = mean(xs, &total, |v| Ok(v.clone()))?;
+            *slot = Some(m.clone());
+            Ok(m)
+        };
+        if name == "expectation" && args.is_empty() {
+            answers.push(Some(get_mean(&mut cached_mean)?));
+            continue;
+        }
+        if name == "variance" && args.is_empty() {
+            let v = match &cached_var {
+                Some(v) => v.clone(),
+                None => {
+                    let m = get_mean(&mut cached_mean)?;
+                    let v = mean(xs, &total, |x| {
+                        let d = combine("sub", x, &m)?;
+                        combine("mul", &d, &d)
+                    })?;
+                    cached_var = Some(v.clone());
+                    v
+                }
+            };
+            answers.push(Some(v));
+            continue;
+        }
+        let [t] = args else {
+            bail!("invalid estimation query")
+        };
+        let Some(target) = fractions::eval(t)? else {
+            continue;
         };
         answers.push(Some(match name {
-            "bias" => combine("sub", &m()?, &target)?,
+            "bias" => combine("sub", &get_mean(&mut cached_mean)?, &target)?,
             "mass" => ratio(xs.get(&target).cloned().unwrap_or_default(), total.clone())?,
             "cdf" => ratio(xs.range(..=target).map(|(_, w)| w).sum(), total.clone())?,
-            "variance" | "mse" | "mae" => mean(xs, &total, |x| {
+            "mse" => {
+                // Exact bias-variance decomposition: MSE(t) = Var(X) + (E[X] - t)^2.
+                let m = get_mean(&mut cached_mean)?;
+                let var = match &cached_var {
+                    Some(v) => v.clone(),
+                    None => {
+                        let v = mean(xs, &total, |x| {
+                            let d = combine("sub", x, &m)?;
+                            combine("mul", &d, &d)
+                        })?;
+                        cached_var = Some(v.clone());
+                        v
+                    }
+                };
+                let bias = combine("sub", &m, &target)?;
+                combine("add", &var, &combine("mul", &bias, &bias)?)?
+            }
+            "mae" => mean(xs, &total, |x| {
                 let v = combine("sub", x, &target)?;
-                if name == "mae" {
-                    Ok(Fraction(v.0.abs(), v.1))
-                } else {
-                    combine("mul", &v, &v)
-                }
+                Ok(Fraction(v.0.abs(), v.1))
             })?,
             _ => bail!("invalid estimation query"),
         }));

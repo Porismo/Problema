@@ -96,25 +96,98 @@ pub fn natural(v: &V) -> Result<Option<Z>> {
     )
 }
 
+// Precompute |union of groups in mask| once for all 2^G subsets (G <= 7) using
+// dense bitmasks instead of allocating a BTreeSet per subset per query.
+fn union_sizes(m: &Z, groups: &[Vec<Z>]) -> Vec<usize> {
+    let g = groups.len();
+    let mut labels: Map<&Z, usize> = Map::new();
+    let mut per_group: Vec<Vec<usize>> = Vec::with_capacity(g);
+    for group in groups {
+        let mut ids = Vec::new();
+        for x in group {
+            if x < m {
+                let next = labels.len();
+                let id = *labels.entry(x).or_insert(next);
+                ids.push(id);
+            }
+        }
+        per_group.push(ids);
+    }
+    let total_labels = labels.len();
+    let masks = 1usize << g;
+    if total_labels <= 128 {
+        let mut g_masks = vec![0u128; g];
+        for (i, ids) in per_group.iter().enumerate() {
+            let mut bits = 0u128;
+            for &id in ids {
+                bits |= 1u128 << id;
+            }
+            g_masks[i] = bits;
+        }
+        let mut unions = vec![0u128; masks];
+        let mut sizes = vec![0usize; masks];
+        for mask in 1..masks {
+            let low = mask.trailing_zeros() as usize;
+            let u = unions[mask & (mask - 1)] | g_masks[low];
+            unions[mask] = u;
+            sizes[mask] = u.count_ones() as usize;
+        }
+        sizes
+    } else {
+        let words = total_labels.div_ceil(64);
+        let mut g_masks = vec![vec![0u64; words]; g];
+        for (i, ids) in per_group.iter().enumerate() {
+            for &id in ids {
+                g_masks[i][id / 64] |= 1u64 << (id % 64);
+            }
+        }
+        let mut unions = vec![vec![0u64; words]; masks];
+        let mut sizes = vec![0usize; masks];
+        for mask in 1..masks {
+            let low = mask.trailing_zeros() as usize;
+            let prev = mask & (mask - 1);
+            let mut count = 0usize;
+            for w in 0..words {
+                let v = unions[prev][w] | g_masks[low][w];
+                unions[mask][w] = v;
+                count += v.count_ones() as usize;
+            }
+            sizes[mask] = count;
+        }
+        sizes
+    }
+}
+
 // An object missing r groups contributes C(r,h) times to the intersections
 // of h miss events. Invert that triangular system at the requested r.
-fn count(m: &Z, groups: &[Vec<Z>], mode: &str, k: u32, hits: &Z) -> Z {
-    let Some(missed) = (groups.len() - hits).to_u32() else {
+fn count_with_sizes(m: &Z, g: usize, excluded_sizes: &[usize], mode: &str, k: u32, hits: &Z) -> Z {
+    let Some(missed) = (Z::from(g) - hits).to_u32() else {
         return Z::zero();
     };
+    let mut binom = vec![0i64; g + 1];
+    for (h, slot) in binom.iter_mut().enumerate().skip(missed as usize) {
+        let h_u = h as u32;
+        let coeff = (1..=missed).fold(1i64, |a, j| a * i64::from(h_u + 1 - j) / i64::from(j));
+        *slot = if (h_u - missed).is_multiple_of(2) {
+            coeff
+        } else {
+            -coeff
+        };
+    }
+    // Group masks by excluded size so n^k / falling factorial is evaluated once per size.
+    let mut buckets: Map<usize, i64> = Map::new();
+    for (mask, &excl) in excluded_sizes.iter().enumerate() {
+        let h = mask.count_ones() as usize;
+        if h >= missed as usize {
+            *buckets.entry(excl).or_default() += binom[h];
+        }
+    }
     let mut result = Z::zero();
-    for mask in 0u32..1 << groups.len() {
-        let h = mask.count_ones();
-        if h < missed {
+    for (excl, coeff) in buckets {
+        if coeff == 0 {
             continue;
         }
-        let excluded: Set<_> = groups
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| mask & (1 << i) != 0)
-            .flat_map(|(_, g)| g.iter().filter(|x| *x < m))
-            .collect();
-        let n = m - excluded.len();
+        let n = m - excl;
         let total = if mode == "words" {
             n.pow(k)
         } else if n < Z::from(k) {
@@ -122,14 +195,15 @@ fn count(m: &Z, groups: &[Vec<Z>], mode: &str, k: u32, hits: &Z) -> Z {
         } else {
             (0..k).map(|i| &n - i).product()
         };
-        let coefficient = (1..=missed).fold(1, |a, j| a * (h + 1 - j) / j);
-        if (h - missed).is_multiple_of(2) {
-            result += total * coefficient;
-        } else {
-            result -= total * coefficient;
-        }
+        result += total * coeff;
     }
     result
+}
+
+#[cfg(test)]
+fn count(m: &Z, groups: &[Vec<Z>], mode: &str, k: u32, hits: &Z) -> Z {
+    let sizes = union_sizes(m, groups);
+    count_with_sizes(m, groups.len(), &sizes, mode, k, hits)
 }
 
 pub fn values(e: &V) -> Result<Vec<Option<Fraction>>> {
@@ -156,12 +230,13 @@ pub fn values(e: &V) -> Result<Vec<Option<Fraction>>> {
         };
         labels.push(row);
     }
+    let sizes = union_sizes(&m, &labels);
     collect(qs.iter().map(|q| {
         let (mode, k, t) = query(q)?;
         let Some(hits) = natural(t)? else {
             return Ok(None);
         };
-        let value = count(&m, &labels, mode, k, &hits);
+        let value = count_with_sizes(&m, labels.len(), &sizes, mode, k, &hits);
         ensure!(value.bits() <= 8192, "count too large");
         Ok(Some(Fraction(value, Z::one())))
     }))

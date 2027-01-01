@@ -90,6 +90,32 @@ fn combine(x: Fraction, y: Fraction, subtract: bool) -> Result<Fraction> {
     Ok(r)
 }
 
+pub(crate) fn eval_interval(
+    cs: &[Fraction],
+    a: &Fraction,
+    b: &Fraction,
+    init: Fraction,
+) -> Result<Fraction> {
+    let d = a.1.lcm(&b.1);
+    let left = &a.0 * (&d / &a.1);
+    let right = &b.0 * (&d / &b.1);
+    let mut left_pow = Z::one();
+    let mut right_pow = Z::one();
+    let mut d_pow = Z::one();
+    let mut sum = init;
+    for (i, v) in cs.iter().enumerate() {
+        left_pow *= &left;
+        right_pow *= &right;
+        d_pow *= &d;
+        if !v.0.is_zero() {
+            let k = (i + 1) as u32;
+            let moment = Fraction(&v.0 * (&right_pow - &left_pow), &v.1 * k * &d_pow);
+            sum = combine(sum, moment, false)?;
+        }
+    }
+    Ok(sum)
+}
+
 fn evaluate(q: &V) -> Result<Option<Fraction>> {
     match op(q)? {
         (op @ ("add" | "sub"), [x, y]) => {
@@ -105,26 +131,20 @@ fn evaluate(q: &V) -> Result<Option<Fraction>> {
             let (Some(x), Some(b)) = (fractions::eval(x)?, fractions::eval(y)?) else {
                 return Ok(None);
             };
+            let Some(coeffs) = cs
+                .iter()
+                .map(fractions::eval)
+                .collect::<Result<Option<Vec<_>>>>()?
+            else {
+                return Ok(None);
+            };
             let zero = Fraction(Z::zero(), Z::one());
-            let (a, mut sum) = if name == "integral" {
+            let (a, init) = if name == "integral" {
                 (x, zero)
             } else {
                 (zero, x)
             };
-            let d = a.1.lcm(&b.1);
-            let left = a.0 * (&d / a.1);
-            let right = b.0 * (&d / b.1);
-            for (i, c) in cs.iter().enumerate() {
-                let Some(v) = fractions::eval(c)? else {
-                    return Ok(None);
-                };
-                if !v.0.is_zero() {
-                    let k = (i + 1) as u32;
-                    let moment = Fraction(v.0 * (right.pow(k) - left.pow(k)), v.1 * k * d.pow(k));
-                    sum = combine(sum, moment, false)?;
-                }
-            }
-            Ok(Some(sum))
+            Ok(Some(eval_interval(&coeffs, &a, &b, init)?))
         }
         _ => bail!("unknown integral expression"),
     }

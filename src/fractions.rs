@@ -19,10 +19,37 @@ impl PartialOrd for Fraction {
     }
 }
 
+fn gcd_u64(mut a: u64, mut b: u64) -> u64 {
+    while b != 0 {
+        let r = a % b;
+        a = b;
+        b = r;
+    }
+    a
+}
+
 impl Fraction {
     pub fn new(n: Z, d: Z) -> Option<Self> {
         if d.is_zero() {
             return None;
+        }
+        if n.is_zero() {
+            return Some(Self(Z::zero(), Z::one()));
+        }
+        if d.is_one() {
+            return Some(Self(n, d));
+        }
+        if let (Some(ni), Some(di)) = (n.to_i64(), d.to_i64())
+            && ni != i64::MIN
+            && di != i64::MIN
+        {
+            let g = gcd_u64(ni.unsigned_abs(), di.unsigned_abs()) as i64;
+            let (mut nr, mut dr) = (ni / g, di / g);
+            if dr < 0 {
+                nr = -nr;
+                dr = -dr;
+            }
+            return Some(Self(Z::from(nr), Z::from(dr)));
         }
         let g = n.gcd(&d) * d.signum();
         Some(Self(n / &g, d / g))
@@ -85,15 +112,46 @@ pub fn eval(e: &V) -> Result<Option<Fraction>> {
     let Some(y) = eval(&e[2])? else {
         return Ok(None);
     };
-    Ok(match name {
-        "add" => Fraction::new(&x.0 * &y.1 + &y.0 * &x.1, x.1 * y.1),
-        "sub" => Fraction::new(&x.0 * &y.1 - &y.0 * &x.1, x.1 * y.1),
-        "mul" => Fraction::new(x.0 * y.0, x.1 * y.1),
-        "div" => Fraction::new(x.0 * y.1, x.1 * y.0),
+    let out = match name {
+        "add" => {
+            ensure!(
+                x.0.bits() + y.1.bits() <= 16384 && y.0.bits() + x.1.bits() <= 16384,
+                "rational expression value too large"
+            );
+            Fraction::new(&x.0 * &y.1 + &y.0 * &x.1, &x.1 * &y.1)
+        }
+        "sub" => {
+            ensure!(
+                x.0.bits() + y.1.bits() <= 16384 && y.0.bits() + x.1.bits() <= 16384,
+                "rational expression value too large"
+            );
+            Fraction::new(&x.0 * &y.1 - &y.0 * &x.1, &x.1 * &y.1)
+        }
+        "mul" => {
+            ensure!(
+                x.0.bits() + y.0.bits() <= 16384 && x.1.bits() + y.1.bits() <= 16384,
+                "rational expression value too large"
+            );
+            Fraction::new(x.0 * y.0, x.1 * y.1)
+        }
+        "div" => {
+            ensure!(
+                x.0.bits() + y.1.bits() <= 16384 && x.1.bits() + y.0.bits() <= 16384,
+                "rational expression value too large"
+            );
+            Fraction::new(x.0 * y.1, x.1 * y.0)
+        }
         "min" => Some(x.min(y)),
         "max" => Some(x.max(y)),
         _ => bail!("invalid rational operator"),
-    })
+    };
+    if let Some(ref q) = out {
+        ensure!(
+            q.0.bits() <= 8192 && q.1.bits() <= 8192,
+            "rational expression value too large"
+        );
+    }
+    Ok(out)
 }
 
 pub fn finite(e: &V) -> bool {
@@ -221,6 +279,7 @@ pub fn model(p: &V, symbolic: bool, cached: &mut Option<Arc<Prepared>>) -> Resul
     {
         let f = family(e)?;
         let raw = (f.raw)(e)?;
+        let precomputed = OnceLock::new();
         #[cfg(feature = "probability")]
         let distribution = if symbolic {
             None
@@ -230,13 +289,25 @@ pub fn model(p: &V, symbolic: bool, cached: &mut Option<Arc<Prepared>>) -> Resul
             Some(crate::packs::probability::estimation::table(&e[1], &mut 0)?)
         } else {
             if let Some(check) = f.check_size {
-                check(e)?;
+                // Built-in families' `check_size` validates by evaluating `values(e)`.
+                // Compute once and cache in `Prepared.values` instead of solving twice (Law 6).
+                if fragments::builtin_named(f.tag).is_some() {
+                    let xs = distinct((f.values)(e)?);
+                    let _ = precomputed.set(xs);
+                } else {
+                    check(e)?;
+                }
             }
             None
         };
         #[cfg(not(feature = "probability"))]
         if !symbolic && let Some(check) = f.check_size {
-            check(e)?;
+            if fragments::builtin_named(f.tag).is_some() {
+                let xs = distinct((f.values)(e)?);
+                let _ = precomputed.set(xs);
+            } else {
+                check(e)?;
+            }
         }
         *cached = Some(Arc::new(Prepared {
             expression: e.clone(),
@@ -244,7 +315,7 @@ pub fn model(p: &V, symbolic: bool, cached: &mut Option<Arc<Prepared>>) -> Resul
             raw,
             #[cfg(feature = "probability")]
             distribution,
-            values: OnceLock::new(),
+            values: precomputed,
         }));
     }
     let raw = &cached.as_ref().unwrap().raw;
@@ -313,9 +384,125 @@ fn subtract_scaled(x: &Fraction, c: &Fraction, y: &Fraction) -> Result<Fraction>
     bounded_ratio(&x.0 * &d - &c.0 * &y.0 * &x.1, &x.1 * d)
 }
 
-/// Reduce the augmented rational system `[b | A]` in place by Gauss-Jordan elimination.
-/// Each pivot column contains a single `1` after reduction and non-pivot rows have `A = 0`.
+/// Fraction-free Bareiss (1968) Gauss-Jordan elimination over cleared integer rows.
+/// Returns `Ok(Some((pivots, rank)))` on success, or `Ok(None)` if cleared integers exceed
+/// the fast-path bit budget (in which case the caller falls back to rational Gauss-Jordan).
+fn reduce_bareiss(
+    rows: &mut [Vec<Fraction>],
+    n: usize,
+) -> Result<Option<(Vec<Option<usize>>, usize)>> {
+    const BAREISS_BITS: u64 = 16384;
+    let m = rows.len();
+    let cols = n + 1;
+    let mut a = vec![Z::zero(); m * cols];
+    for (i, row) in rows.iter().enumerate() {
+        let mut scale = Z::one();
+        for q in row {
+            if !q.0.is_zero() && !q.1.is_one() {
+                scale = scale.lcm(&q.1);
+                if scale.bits() > BAREISS_BITS {
+                    return Ok(None);
+                }
+            }
+        }
+        let base = i * cols;
+        for (c, q) in row.iter().enumerate() {
+            if !q.0.is_zero() {
+                let v = if q.1 == scale {
+                    q.0.clone()
+                } else {
+                    &q.0 * (&scale / &q.1)
+                };
+                if v.bits() > BAREISS_BITS {
+                    return Ok(None);
+                }
+                a[base + c] = v;
+            }
+        }
+    }
+
+    let mut pivots = vec![None; n];
+    let mut rank = 0usize;
+    let mut prev_pivot = Z::one();
+    for (j, slot) in pivots.iter_mut().enumerate() {
+        let col = j + 1;
+        let Some(p) = (rank..m).find(|&r| !a[r * cols + col].is_zero()) else {
+            continue;
+        };
+        if p != rank {
+            for c in 0..cols {
+                a.swap(p * cols + c, rank * cols + c);
+            }
+        }
+        let piv = a[rank * cols + col].clone();
+        let unit_prev = prev_pivot.is_one();
+        for i in 0..m {
+            if i == rank {
+                continue;
+            }
+            let f = a[i * cols + col].clone();
+            let f_zero = f.is_zero();
+            if f_zero && piv == prev_pivot {
+                continue;
+            }
+            let row_i = i * cols;
+            let row_r = rank * cols;
+            for c in 0..cols {
+                if c == col {
+                    a[row_i + c] = Z::zero();
+                    continue;
+                }
+                let x = &a[row_i + c];
+                let y = &a[row_r + c];
+                let num = if f_zero || y.is_zero() {
+                    if x.is_zero() {
+                        continue;
+                    }
+                    &piv * x
+                } else if x.is_zero() {
+                    -(&f * y)
+                } else {
+                    &piv * x - &f * y
+                };
+                let next = if unit_prev { num } else { num / &prev_pivot };
+                if next.bits() > BAREISS_BITS {
+                    return Ok(None);
+                }
+                a[row_i + c] = next;
+            }
+        }
+        prev_pivot = piv;
+        *slot = Some(rank);
+        rank += 1;
+    }
+
+    let mut reduced = Vec::with_capacity(m);
+    for i in 0..m {
+        let base = i * cols;
+        let mut row = Vec::with_capacity(cols);
+        for c in 0..cols {
+            let v = &a[base + c];
+            if v.is_zero() {
+                row.push(Fraction(Z::zero(), Z::one()));
+            } else {
+                row.push(bounded_ratio(v.clone(), prev_pivot.clone())?);
+            }
+        }
+        reduced.push(row);
+    }
+    for (dst, src) in rows.iter_mut().zip(reduced) {
+        *dst = src;
+    }
+    Ok(Some((pivots, rank)))
+}
+
+/// Reduce the augmented rational system `[b | A]` in place by exact Gauss-Jordan elimination.
+/// Uses fraction-free Bareiss elimination (Law 8) first, falling back to rational elimination
+/// only if intermediate cleared integers exceed `16384` bits.
 pub fn reduce(rows: &mut [Vec<Fraction>], n: usize) -> Result<(Vec<Option<usize>>, usize)> {
+    if let Some(res) = reduce_bareiss(rows, n)? {
+        return Ok(res);
+    }
     let mut pivots = vec![None; n];
     let mut rank = 0;
     for (j, slot) in pivots.iter_mut().enumerate() {
@@ -325,7 +512,9 @@ pub fn reduce(rows: &mut [Vec<Fraction>], n: usize) -> Result<(Vec<Option<usize>
         rows.swap(p, rank);
         let divisor = rows[rank][j + 1].clone();
         for v in &mut rows[rank] {
-            *v = bounded_ratio(&v.0 * &divisor.1, &v.1 * &divisor.0)?;
+            if !v.0.is_zero() {
+                *v = bounded_ratio(&v.0 * &divisor.1, &v.1 * &divisor.0)?;
+            }
         }
         let pivot = rows[rank].clone();
         for (i, row) in rows.iter_mut().enumerate() {
@@ -334,7 +523,9 @@ pub fn reduce(rows: &mut [Vec<Fraction>], n: usize) -> Result<(Vec<Option<usize>
             }
             let factor = row[j + 1].clone();
             for (x, y) in row.iter_mut().zip(&pivot) {
-                *x = subtract_scaled(x, &factor, y)?;
+                if !y.0.is_zero() {
+                    *x = subtract_scaled(x, &factor, y)?;
+                }
             }
         }
         *slot = Some(rank);

@@ -181,7 +181,7 @@ pub(super) fn derive(seed: &V, steps: &V, binding: &Map<String, V>) -> Result<Re
         Model::new(&resolve(&p)?, true)?;
     }
     ensure!(
-        serde_json::to_vec(&p)?.len() <= limits::BYTES,
+        verify::fits_limit(&p, limits::BYTES)?,
         "expanded problem too large"
     );
     Ok(Recipe { problem: p, links })

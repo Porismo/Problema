@@ -86,20 +86,37 @@ fn reduced(n: Z, d: Z) -> Result<Fraction> {
     Ok(v)
 }
 
-// Sum c_i (i)_k x^(i-k) over one common denominator.
-fn at(cs: &[Fraction], k: usize, x: &Fraction) -> Result<Fraction> {
-    let degree = cs.len().saturating_sub(1);
-    let common = cs.iter().skip(k).fold(Z::one(), |d, c| d.lcm(&c.1));
-    let mut n = Z::zero();
-    for (i, c) in cs.iter().enumerate().skip(k) {
-        let factor = (i - k + 1..=i).fold(Z::one(), |v, j| v * j);
-        n += &c.0
-            * (&common / &c.1)
-            * factor
-            * x.0.pow((i - k) as u32)
-            * x.1.pow((degree - i) as u32);
+// Sum c_i (i)_k x^(i-k) over one common denominator using O(d) running powers.
+pub(crate) fn eval_derivative(cs: &[Fraction], k: usize, x: &Fraction) -> Result<Fraction> {
+    if k >= cs.len() {
+        return Ok(Fraction(Z::zero(), Z::one()));
     }
-    reduced(n, common * x.1.pow(degree.saturating_sub(k) as u32))
+    let degree = cs.len() - 1;
+    let common = cs.iter().skip(k).fold(Z::one(), |d, c| d.lcm(&c.1));
+    let mut factor = (1..=k).fold(Z::one(), |v, j| v * j);
+    let mut x1_pows = Vec::with_capacity(degree - k + 1);
+    x1_pows.push(Z::one());
+    for _ in 0..(degree - k) {
+        let next = x1_pows.last().unwrap() * &x.1;
+        x1_pows.push(next);
+    }
+    let mut x0_pow = Z::one();
+    let mut n = Z::zero();
+    for (offset, c) in cs.iter().skip(k).enumerate() {
+        let i = k + offset;
+        if offset > 0 {
+            factor = factor * i / offset;
+            x0_pow *= &x.0;
+        }
+        if !c.0.is_zero() {
+            n += &c.0 * (&common / &c.1) * &factor * &x0_pow * &x1_pows[degree - i];
+        }
+    }
+    reduced(n, common * &x1_pows[degree - k])
+}
+
+fn at(cs: &[Fraction], k: usize, x: &Fraction) -> Result<Fraction> {
+    eval_derivative(cs, k, x)
 }
 
 fn tangent(cs: &[Fraction], a: &Fraction, b: &Fraction) -> Result<Fraction> {
@@ -122,21 +139,23 @@ fn turning(cs: &[Fraction], x: &Fraction) -> Result<Option<bool>> {
     Ok(None)
 }
 
-// Only location and extremum queries need the divisor search.
-fn stationary(terms: &[V]) -> Result<Vec<Fraction>> {
-    let mut d = vec![j!("values")];
-    d.extend(
-        terms
-            .iter()
-            .enumerate()
-            .skip(1)
-            .map(|(i, c)| j!(["mul", i, c])),
-    );
-    Ok(
-        crate::packs::algebra::polyroots::values(&j!(["polyroots", ["rational", d]]))?
-            .into_iter()
-            .flatten()
-            .collect(),
+// Only location and extremum queries need the divisor search. Call the typed
+// polynomial root finder directly without AST-JSON round-tripping (Law 9).
+fn stationary(cs: &[Fraction]) -> Result<Vec<Fraction>> {
+    let deriv: Vec<Fraction> = cs
+        .iter()
+        .enumerate()
+        .skip(1)
+        .map(|(i, c)| {
+            Fraction::new(&c.0 * i, c.1.clone()).context("invalid derivative coefficient")
+        })
+        .collect::<Result<_>>()?;
+    let (mut trials, mut work) = (0, 0);
+    crate::packs::algebra::polyroots::rational_roots_from_coeffs(
+        &deriv,
+        false,
+        &mut trials,
+        &mut work,
     )
 }
 
@@ -166,7 +185,7 @@ pub fn values(e: &V) -> Result<Vec<Option<Fraction>>> {
             (kind @ ("stationary" | "minima" | "maxima" | "minvalues" | "maxvalues"), []) => {
                 let roots = match &points {
                     Some(xs) => xs,
-                    None => points.insert(stationary(terms)?),
+                    None => points.insert(stationary(&cs)?),
                 };
                 for x in roots {
                     if kind == "stationary" {

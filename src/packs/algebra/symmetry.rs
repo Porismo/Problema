@@ -70,43 +70,54 @@ pub fn reading(e: &V) -> Result<String> {
     Ok(format!("(Symmetry.reading [{}])", rows.join(", ")))
 }
 
-// Each cycle must be monochromatic. Accumulate transformations with
-// equal cycle counts before raising the palette size to their powers.
+fn totient(mut n: usize) -> usize {
+    let mut result = n;
+    let mut p = 2;
+    while p * p <= n {
+        if n.is_multiple_of(p) {
+            while n.is_multiple_of(p) {
+                n /= p;
+            }
+            result -= result / p;
+        }
+        p += 1;
+    }
+    if n > 1 {
+        result -= result / n;
+    }
+    result
+}
+
+// Polya-Burnside closed form over C_n / D_n: O(sqrt(n)) divisor sum
+// instead of simulating all 2n permutations in O(n^2).
 fn orbits(n: usize, colors: &Z, mirrors: bool) -> Z {
     if n == 0 {
         return Z::one();
     }
-    let mut frequency = vec![0usize; n + 1];
-    let mut seen = vec![false; n];
-    for flip in 0..=usize::from(mirrors) {
-        for a in 0..n {
-            seen.fill(false);
-            let mut cycles = 0;
-            for i in 0..n {
-                if seen[i] {
-                    continue;
-                }
-                cycles += 1;
-                let mut j = i;
-                while !seen[j] {
-                    seen[j] = true;
-                    j = if flip == 1 {
-                        (a + n - j) % n
-                    } else {
-                        (a + j) % n
-                    };
-                }
+    let mut total = Z::zero();
+    let mut d = 1;
+    while d * d <= n {
+        if n.is_multiple_of(d) {
+            total += colors.pow(d as u32) * totient(n / d);
+            let q = n / d;
+            if q != d {
+                total += colors.pow(q as u32) * totient(d);
             }
-            frequency[cycles] += 1;
         }
+        d += 1;
     }
-    let total: Z = frequency
-        .iter()
-        .enumerate()
-        .filter(|(_, f)| **f != 0)
-        .map(|(i, f)| colors.pow(i as u32) * *f)
-        .sum();
-    total / frequency.iter().sum::<usize>()
+    if mirrors {
+        if n.is_multiple_of(2) {
+            let half = n / 2;
+            total += colors.pow(half as u32) * half;
+            total += colors.pow((half + 1) as u32) * half;
+        } else {
+            total += colors.pow(n.div_ceil(2) as u32) * n;
+        }
+        total / (2 * n)
+    } else {
+        total / n
+    }
 }
 
 fn evaluate(q: &V) -> Result<Option<Z>> {

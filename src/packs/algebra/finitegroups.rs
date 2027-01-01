@@ -210,17 +210,23 @@ pub fn labels(xs: &[V], n: usize) -> Result<Option<Vec<usize>>> {
     Ok(Some(a))
 }
 
-fn generate(g: &[Vec<usize>], e: usize, mut s: Set<usize>) -> Set<usize> {
-    s.insert(e);
+fn generate_mask(g: &[Vec<usize>], e: usize, init: u64) -> u64 {
+    let mut mask = init | (1u64 << e);
     loop {
-        let old = s.clone();
-        for &x in &old {
-            for &y in &old {
-                s.insert(g[x][y]);
+        let old = mask;
+        let mut xs = old;
+        while xs != 0 {
+            let x = xs.trailing_zeros() as usize;
+            xs &= xs - 1;
+            let mut ys = old;
+            while ys != 0 {
+                let y = ys.trailing_zeros() as usize;
+                ys &= ys - 1;
+                mask |= 1u64 << g[x][y];
             }
         }
-        if old.len() == s.len() {
-            return s;
+        if mask == old {
+            return mask;
         }
     }
 }
@@ -259,20 +265,45 @@ pub fn values(e: &V) -> Result<Vec<Option<Fraction>>> {
                     }
                     continue;
                 };
-                let s = xs.into_iter().collect::<Set<_>>();
+                let s_mask = xs.into_iter().fold(0u64, |m, x| m | (1u64 << x));
                 if tag == "subgroup" {
-                    let closed = s.contains(&e)
-                        && s.iter().all(|&x| {
-                            s.iter().all(|&y| s.contains(&g[x][y]))
-                                && s.iter().any(|&y| g[x][y] == e)
-                        });
+                    let mut closed = s_mask & (1u64 << e) != 0;
+                    if closed {
+                        let mut x_bits = s_mask;
+                        'check: while x_bits != 0 {
+                            let x = x_bits.trailing_zeros() as usize;
+                            x_bits &= x_bits - 1;
+                            let mut has_inv = false;
+                            let mut y_bits = s_mask;
+                            while y_bits != 0 {
+                                let y = y_bits.trailing_zeros() as usize;
+                                y_bits &= y_bits - 1;
+                                let p = g[x][y];
+                                if s_mask & (1u64 << p) == 0 {
+                                    closed = false;
+                                    break 'check;
+                                }
+                                if p == e {
+                                    has_inv = true;
+                                }
+                            }
+                            if !has_inv {
+                                closed = false;
+                                break;
+                            }
+                        }
+                    }
                     out.push(scalar(usize::from(closed)));
                 } else {
-                    let subgroup = generate(&g, e, s);
+                    let mut subgroup = generate_mask(&g, e, s_mask);
                     if tag == "generated" {
-                        out.extend(subgroup.into_iter().map(scalar));
+                        while subgroup != 0 {
+                            let i = subgroup.trailing_zeros() as usize;
+                            subgroup &= subgroup - 1;
+                            out.push(scalar(i));
+                        }
                     } else {
-                        out.push(scalar(subgroup.len()));
+                        out.push(scalar(subgroup.count_ones() as usize));
                     }
                 }
             }
@@ -289,7 +320,12 @@ pub fn values(e: &V) -> Result<Vec<Option<Fraction>>> {
                 } else if valid && tag == "kernel" {
                     out.extend((0..n).filter(|&x| f[x] == u).map(scalar));
                 } else if valid {
-                    out.extend(f.into_iter().collect::<Set<_>>().into_iter().map(scalar));
+                    let mut img = f.into_iter().fold(0u64, |m, y| m | (1u64 << y));
+                    while img != 0 {
+                        let i = img.trailing_zeros() as usize;
+                        img &= img - 1;
+                        out.push(scalar(i));
+                    }
                 }
             }
             _ => bail!("invalid group query"),

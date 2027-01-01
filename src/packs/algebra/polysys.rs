@@ -192,25 +192,53 @@ impl Budget {
         let numerators = self.divisors(low)?;
         self.tests += (1 + 2 * numerators.len() * denominators.len()) * cs.len();
         ensure!(self.tests <= 1024, "over 1024 root test terms");
+        const M: u64 = 2_147_483_647;
+        let m_z = Z::from(M);
+        let cs_mod_rev: Vec<u64> = cs
+            .iter()
+            .rev()
+            .map(|c| c.mod_floor(&m_z).to_u64().unwrap())
+            .collect();
+        let mod_zero = |a_m: u64, b_m: u64| -> bool {
+            let (mut val, mut pow) = (0u64, 1u64);
+            for &c in &cs_mod_rev {
+                val = (c * pow + a_m * val) % M;
+                pow = (pow * b_m) % M;
+            }
+            val == 0
+        };
+        let exact_zero = |num: &Z, den: &Z| -> bool {
+            let (mut val, mut pow) = (Z::zero(), Z::one());
+            for c in cs.iter().rev() {
+                val = c * &pow + num * val;
+                pow *= den;
+            }
+            val.is_zero()
+        };
         let mut out = vec![];
         if cs[0].is_zero() {
             out.push(Fraction(Z::zero(), Z::one()));
         }
         for a in numerators {
+            let a_m = u64::from(a) % M;
+            let neg_a_m = if a_m == 0 { 0 } else { M - a_m };
             for &b in &denominators {
                 if a.gcd(&b) != 1 {
                     continue;
                 }
-                let den = Z::from(b);
-                for num in [Z::from(a), -Z::from(a)] {
-                    // Evaluate the power sum after multiplying by b^degree.
-                    let v: Z = cs
-                        .iter()
-                        .enumerate()
-                        .map(|(i, c)| c * num.pow(i as u32) * den.pow((row.len() - i) as u32))
-                        .sum();
-                    if v.is_zero() {
-                        out.push(Fraction(num, den.clone()));
+                let b_m = u64::from(b) % M;
+                let pos_ok = mod_zero(a_m, b_m);
+                let neg_ok = mod_zero(neg_a_m, b_m);
+                if pos_ok || neg_ok {
+                    let (az, bz) = (Z::from(a), Z::from(b));
+                    if pos_ok && exact_zero(&az, &bz) {
+                        out.push(Fraction(az.clone(), bz.clone()));
+                    }
+                    if neg_ok {
+                        let neg_az = -az;
+                        if exact_zero(&neg_az, &bz) {
+                            out.push(Fraction(neg_az, bz));
+                        }
                     }
                 }
             }

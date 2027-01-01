@@ -360,19 +360,40 @@ pub fn expand(e: &V, n: usize) -> Result<Option<Table>> {
 }
 
 fn evaluate(table: &Table, xs: &[V]) -> Result<Option<Fraction>> {
-    let mut point = vec![];
+    let mut point = Vec::with_capacity(xs.len());
     for x in xs {
         let Some(v) = fractions::eval(x)? else {
             return Ok(None);
         };
         point.push(v);
     }
+    let mut max_exp = vec![0usize; point.len()];
+    for key in table.keys() {
+        for (m, &e) in max_exp.iter_mut().zip(key) {
+            *m = (*m).max(e);
+        }
+    }
+    let one = integer_ratio(1);
+    let mut pows = Vec::with_capacity(point.len());
+    for (x, &deg) in point.iter().zip(&max_exp) {
+        let mut row = Vec::with_capacity(deg + 1);
+        row.push(one.clone());
+        if deg >= 1 {
+            row.push(x.clone());
+            for e in 2..=deg {
+                let prev = &row[e - 1];
+                row.push(Fraction(&prev.0 * &x.0, &prev.1 * &x.1));
+            }
+        }
+        pows.push(row);
+    }
     let mut result = integer_ratio(0);
     for (key, c) in table {
         let mut term = c.clone();
-        for (&k, x) in key.iter().zip(&point) {
-            let power = Fraction(x.0.pow(k as u32), x.1.pow(k as u32));
-            term = mul(&term, &power)?;
+        for (&k, row) in key.iter().zip(&pows) {
+            if k > 0 {
+                term = mul(&term, &row[k])?;
+            }
         }
         result = add(&result, &term)?;
     }

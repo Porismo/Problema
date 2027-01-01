@@ -227,15 +227,18 @@ fn predicate(p: &V, n: usize) -> Result<u64> {
 pub fn values(e: &V) -> Result<Vec<Option<Fraction>>> {
     let (n, rs, qs) = system(e)?;
     let mut clauses = vec![];
+    let mut rules_by_head: Vec<Vec<u64>> = vec![vec![]; n];
     for r in rs {
         let ("rule", [x, b, guard @ ..]) = op(r)? else {
             bail!("invalid rule")
         };
         ensure!(guard.len() <= 1, "too many guards");
-        let head = 1u64 << atom(x, n)?;
+        let head_idx = atom(x, n)?;
+        let head = 1u64 << head_idx;
         let premises = mask(indices(b, "premises", n)?);
         if guard.is_empty() || positive(&guard[0])? {
             clauses.push((head, premises));
+            rules_by_head[head_idx].push(premises);
         }
     }
     let consequence = |s: u64| {
@@ -286,9 +289,8 @@ pub fn values(e: &V) -> Result<Vec<Option<Fraction>>> {
             ("proof", [x, s]) => {
                 let mut known = 0;
                 let valid = indices(s, "steps", n)?.into_iter().all(|i| {
-                    let bit = 1 << i;
-                    let supported = consequence(known) & bit != 0;
-                    known |= bit;
+                    let supported = rules_by_head[i].iter().any(|&body| body & !known == 0);
+                    known |= 1u64 << i;
                     supported
                 });
                 valid && known & (1 << atom(x, n)?) != 0

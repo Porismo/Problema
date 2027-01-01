@@ -171,6 +171,15 @@ theorem split {j k : Nat} (eq : p = fork n l h) (lo : Tally n l j) (hi : Tally n
   rw [size_congr n _ (fun x => low (l := l) (h := h) x e),
       size_congr n _ (fun x => high (l := l) (h := h) x e), lo, hi]
 
+/-- Collapse `s` skipped variables into a single `2^s` tally scaling step (O(1) proof size). -/
+theorem skipTally (s : Nat) {n k : Nat} {p : Test} (ok : Tally n p k) :
+    Tally (n + s) p (k * 2 ^ s) := by
+  induction s with
+  | zero => simpa using ok
+  | succ s ih =>
+    have h := split (skip (n + s) p) ih ih
+    simpa [Nat.add_assoc, Nat.pow_succ, Nat.mul_assoc, Nat.mul_two, Nat.mul_add] using h
+
 theorem zero : Tally 0 (const false) 0 := fun _ => rfl
 theorem unit : Tally 0 (const true) 1 := fun _ => rfl
 

@@ -248,14 +248,15 @@ pub struct Space {
 
 impl Space {
     pub fn new(n: usize, sets: &[V]) -> Result<Self> {
-        let full = (1 << n) - 1;
+        let full = if n == 64 { u64::MAX } else { (1u64 << n) - 1 };
         let mut neighborhoods = vec![full; n];
         for s in sets {
-            let g = points_mask(s, n)?;
-            for (i, u) in neighborhoods.iter_mut().enumerate() {
-                if has_point(g, i) {
-                    *u &= g;
-                }
+            let mut g = points_mask(s, n)?;
+            let mask = g;
+            while g != 0 {
+                let i = g.trailing_zeros() as usize;
+                neighborhoods[i] &= mask;
+                g &= g - 1;
             }
         }
         Ok(Self {
@@ -265,9 +266,16 @@ impl Space {
     }
 
     fn interior(&self, a: u64) -> u64 {
-        mask(self.neighborhoods.len(), |i| {
-            self.neighborhoods[i] & !a == 0
-        })
+        let mut out = 0u64;
+        let mut bits = a;
+        while bits != 0 {
+            let i = bits.trailing_zeros() as usize;
+            if self.neighborhoods[i] & !a == 0 {
+                out |= 1u64 << i;
+            }
+            bits &= bits - 1;
+        }
+        out
     }
 
     pub fn select(&self, v: &V, depth: usize) -> Result<Option<u64>> {

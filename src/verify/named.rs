@@ -57,21 +57,37 @@ pub(super) fn finite(p: &V, b: &V, m: &Model, only: Judgment) -> Result<Proofs> 
         );
         // Canonicalize sets in the order of the declared axes, retaining
         // out-of-domain entries so that incorrect supersets cannot pass.
+        // Pre-index each axis once to avoid O(N²) linear position scans (Law 1/Law 9).
         let mut rows = Set::new();
-        let fractions = if m.kind == Kind::Rational {
-            Some(m.rational.as_ref().unwrap().values()?)
-        } else {
-            None
-        };
-        for row in xs {
-            let witness = w(row)?;
-            let ranks: Vec<_> = if let Some(qs) = &fractions {
-                let x = fractions::Fraction::read(row)?;
-                vec![qs.iter().position(|q| q == &x).unwrap_or(qs.len())]
+        let fraction_ranks: Option<(Map<fractions::Fraction, usize>, usize)> =
+            if m.kind == Kind::Rational {
+                let qs = m.rational.as_ref().unwrap().values()?;
+                let map = qs.iter().enumerate().map(|(i, q)| (q.clone(), i)).collect();
+                Some((map, qs.len()))
             } else {
+                None
+            };
+        let axis_ranks: Vec<(&str, std::collections::HashMap<&V, usize>, usize)> =
+            if fraction_ranks.is_none() {
                 m.axes
                     .iter()
-                    .map(|(k, axis)| axis.iter().position(|v| v == &row[k]).unwrap_or(axis.len()))
+                    .map(|(k, axis)| {
+                        let map = axis.iter().enumerate().map(|(i, v)| (v, i)).collect();
+                        (k.as_str(), map, axis.len())
+                    })
+                    .collect()
+            } else {
+                vec![]
+            };
+        for row in xs {
+            let witness = w(row)?;
+            let ranks: Vec<_> = if let Some((map, len)) = &fraction_ranks {
+                let x = fractions::Fraction::read(row)?;
+                vec![map.get(&x).copied().unwrap_or(*len)]
+            } else {
+                axis_ranks
+                    .iter()
+                    .map(|(k, map, len)| map.get(&row[*k]).copied().unwrap_or(*len))
                     .collect()
             };
             rows.insert((ranks, witness));

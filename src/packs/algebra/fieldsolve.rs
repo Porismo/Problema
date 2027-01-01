@@ -155,7 +155,9 @@ pub fn reduce(f: &Field, rows: &mut [Vec<Elem>], n: usize) -> (Vec<Option<usize>
         rows.swap(p, rank);
         let inverse = f.inv(&rows[rank][j + 1]).expect("nonzero pivot");
         for v in &mut rows[rank] {
-            *v = f.mul(v, &inverse);
+            if !f.is_zero(v) {
+                *v = f.mul(v, &inverse);
+            }
         }
         let pivot = rows[rank].clone();
         for (i, row) in rows.iter_mut().enumerate() {
@@ -164,7 +166,9 @@ pub fn reduce(f: &Field, rows: &mut [Vec<Elem>], n: usize) -> (Vec<Option<usize>
             }
             let factor = row[j + 1].clone();
             for (x, y) in row.iter_mut().zip(&pivot) {
-                *x = f.sub(x, &f.mul(&factor, y));
+                if !f.is_zero(y) {
+                    *x = f.sub(x, &f.mul(&factor, y));
+                }
             }
         }
         *slot = Some(rank);

@@ -149,24 +149,31 @@ pub fn values(e: &V) -> Result<Vec<Option<Fraction>>> {
         return Ok(vec![]);
     }
     let generators = collect(gs.iter().map(|g| mask(g, n)))?;
-    let mut atoms = Map::<u32, (u32, Z)>::new();
+    let mut sig_map = Map::<u32, usize>::new();
+    let mut atoms: Vec<(u32, Z)> = Vec::new();
+    let mut atom_of = vec![0usize; n];
     for (i, w) in ws.iter().enumerate() {
         let signature = generators.iter().fold(0, |k, g| (k << 1) | ((g >> i) & 1));
-        let (points, mass) = atoms.entry(signature).or_default();
-        *points |= 1 << i;
-        *mass += w;
+        let idx = *sig_map.entry(signature).or_insert_with(|| {
+            let k = atoms.len();
+            atoms.push((0, Z::zero()));
+            k
+        });
+        atoms[idx].0 |= 1 << i;
+        atoms[idx].1 += w;
+        atom_of[i] = idx;
     }
     let indicator = |b: bool| Some(Fraction(Z::from(b), Z::one()));
     collect(qs.iter().map(|q| match op(q)? {
         (name @ ("event" | "mass" | "inner" | "outer"), [v]) => {
             let a = mask(v, n)?;
-            let event = atoms.values().all(|(p, _)| p & a == 0 || p & !a == 0);
+            let event = atoms.iter().all(|(p, _)| p & a == 0 || p & !a == 0);
             match name {
                 "event" => Ok(indicator(event)),
                 "mass" if !event => Ok(None),
                 _ => {
                     let sum = atoms
-                        .values()
+                        .iter()
                         .filter_map(|(p, w)| {
                             let take = if name == "outer" {
                                 p & a != 0
@@ -182,29 +189,27 @@ pub fn values(e: &V) -> Result<Vec<Option<Fraction>>> {
         }
         ("atom", [x]) => {
             let i = point(x, n)?;
-            let sum = atoms
-                .values()
-                .filter_map(|(p, w)| (p & (1 << i) != 0).then_some(w))
-                .sum();
-            ratio(sum, dw.clone())
+            ratio(atoms[atom_of[i]].1.clone(), dw.clone())
         }
         (name @ ("measurable" | "integrate"), [v]) => {
             let Some((xs, dx)) = column(v, "values", n)? else {
                 return Ok(None);
             };
             let mut sum = Z::zero();
-            for (p, w) in atoms.values() {
-                let x = &xs[p.trailing_zeros() as usize];
-                if xs
-                    .iter()
-                    .enumerate()
-                    .any(|(i, y)| p & (1 << i) != 0 && y != x)
-                {
-                    return Ok(if name == "measurable" {
-                        indicator(false)
-                    } else {
-                        None
-                    });
+            for (p, w) in &atoms {
+                let first = p.trailing_zeros() as usize;
+                let x = &xs[first];
+                let mut rest = p & (p - 1);
+                while rest != 0 {
+                    let i = rest.trailing_zeros() as usize;
+                    if &xs[i] != x {
+                        return Ok(if name == "measurable" {
+                            indicator(false)
+                        } else {
+                            None
+                        });
+                    }
+                    rest &= rest - 1;
                 }
                 sum += x * w;
             }

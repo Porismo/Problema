@@ -83,7 +83,8 @@ noncomputable def compareParts (a b : Atom) : Ordering :=
       (fun _ => .lt) fun _ => .lt)
     (fun x => b.rec (fun _ => .gt) (fun _ => .gt)
       (fun y => if% x then if% y then .eq else .gt else if% y then .lt else .eq) fun _ => .lt)
-    fun v => b.rec (fun _ => .gt) (fun _ => .gt) (fun _ => .gt) fun w => compareWords v v w
+    fun v => b.rec (fun _ => .gt) (fun _ => .gt) (fun _ => .gt) fun w =>
+      compareWords (Nat.add (Nat.div (Nat.log2 v) 8) 1) v w
 
 /-- How two tuples compare. -/
 noncomputable def order (a : Tuple) : Tuple → Ordering :=
@@ -123,10 +124,11 @@ theorem letters_cons {w : Nat} (h : w ≠ 0) :
     letters w = (Nat.cast (w % 256) : Rat) :: letters (w / 256) := by
   rw [letters, Word.bytes_eq, ite_eq_right h, List.map_cons]
 
-theorem compareWords_tells : (n : Nat) → (v w : Nat) → v ≤ n →
+theorem compareWords_tells : (n : Nat) → (v w : Nat) → v < 256 ^ n →
     Tells (fun v w => letters v < letters w) v w (compareWords n v w)
   | 0, v, w, h => by
-    cases Nat.le_zero.mp h
+    have hv : v = 0 := by simp only [Nat.pow_zero] at h; omega
+    subst hv
     show Tells _ _ _ (Bool.rec _ _ (Nat.beq w 0))
     cases e : Nat.beq w 0 with
     | true => exact (Nat.eq_of_beq_eq_true e).symm
@@ -162,8 +164,9 @@ theorem compareWords_tells : (n : Nat) → (v w : Nat) → v ≤ n →
     cases e : Nat.beq (v % 256) (w % 256) with
     | true =>
       have e := Nat.eq_of_beq_eq_true e
-      have less : v / 256 ≤ n := Nat.le_of_lt_succ
-        (Nat.lt_of_lt_of_le (Nat.div_lt_self (Nat.pos_of_ne_zero hv) (by decide)) h)
+      have less : v / 256 < 256 ^ n := by
+        rw [Nat.pow_succ, Nat.mul_comm] at h
+        exact Nat.div_lt_of_lt_mul h
       refine (compareWords_tells n (v / 256) (w / 256) less).of_iff (fun h => ?_)
         (fun h => by rw [← Nat.div_add_mod v 256, h, e, Nat.div_add_mod]) fun h => ?_
       · rw [letters_cons hv, letters_cons hw, e]
@@ -239,7 +242,14 @@ theorem part_tells (a b : Atom) :
     cases b with
     | int _ | ratio _ | bit _ => exact List.Lex.rel (by decide)
     | word w =>
-      have tells := compareWords_tells v v w (Nat.le_refl v)
+      have bound : v < 256 ^ (v.log2 / 8 + 1) := by
+        have h1 : v < 2 ^ (v.log2 + 1) := Nat.lt_log2_self
+        have h2 : 2 ^ (v.log2 + 1) ≤ 2 ^ (8 * (v.log2 / 8 + 1)) :=
+          Nat.pow_le_pow_right (by decide) (by omega)
+        have h3 : 2 ^ (8 * (v.log2 / 8 + 1)) = 256 ^ (v.log2 / 8 + 1) := by
+          rw [Nat.pow_mul]
+        omega
+      have tells := compareWords_tells (Nat.add (Nat.div (Nat.log2 v) 8) 1) v w bound
       refine tells.of_iff (fun h => ?_) (congrArg _) fun h => ?_ <;> exact List.Lex.cons h
 
 /-- The comparison of two tuples is right. So one of two different tuples stands before the

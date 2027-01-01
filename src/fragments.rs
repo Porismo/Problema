@@ -594,7 +594,10 @@ fn adjoined(e: &V) -> usize {
 }
 
 pub fn builtin_named(tag: &str) -> Option<&'static Family> {
-    FAMILIES.iter().find(|f| f.tag == tag)
+    static INDEX: std::sync::OnceLock<std::collections::HashMap<&'static str, &'static Family>> =
+        std::sync::OnceLock::new();
+    let map = INDEX.get_or_init(|| FAMILIES.iter().map(|f| (f.tag, f)).collect());
+    map.get(tag).copied()
 }
 
 pub fn find(e: &V) -> Option<&'static Family> {
@@ -623,8 +626,16 @@ pub fn form(e: &V) -> Option<&'static Form> {
 
 /// Whether a line opens the wording of a registered family.
 pub fn opens(line: &str) -> bool {
+    if FAMILIES
+        .iter()
+        .flat_map(|f| f.forms)
+        .any(|f| f.wording == line)
+    {
+        return true;
+    }
     registry::families()
         .into_iter()
+        .skip(FAMILIES.len())
         .flat_map(|f| f.forms)
         .any(|f| f.wording == line)
 }

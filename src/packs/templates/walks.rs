@@ -231,25 +231,27 @@ pub fn graph(e: &V) -> Result<Option<Graph>> {
         );
     }
     let mut names = vec![int(q.start)?];
+    let mut index: std::collections::HashMap<Z, usize> =
+        std::collections::HashMap::from([(names[0].clone(), 0)]);
     for [_, target, _] in &q.moves {
         let target = int(target)?;
-        if !names.contains(&target) {
+        if !index.contains_key(&target) {
+            let id = names.len();
+            index.insert(target.clone(), id);
             names.push(target);
         }
     }
-    let ends = collect(q.ends.iter().map(int))?;
+    let ends: std::collections::HashSet<Z> = collect(q.ends.iter().map(int))?.into_iter().collect();
     let node = |n: &Z| Node {
         end: ends.contains(n),
         edges: vec![],
     };
     let mut nodes: Vec<_> = names.iter().map(node).collect();
-    let place = |v: &V| -> Result<Option<usize>> {
-        let n = int(v)?;
-        Ok(names.iter().position(|m| *m == n))
-    };
     for (position, ([source, target, _], cost)) in q.moves.iter().zip(costs).enumerate() {
         // No walk reaches a source that is neither the start nor a target.
-        if let (Some(source), Some(target)) = (place(source)?, place(target)?) {
+        let s = int(source)?;
+        let t = int(target)?;
+        if let (Some(&source), Some(&target)) = (index.get(&s), index.get(&t)) {
             let cost = cost.0 * (&denominator / cost.1);
             ensure!(cost.bits() <= BITS, "the cost of a move is too large");
             nodes[source].edges.push(Edge {
@@ -344,6 +346,43 @@ impl Graph {
         Ok(tables)
     }
 
+    /// Compute only the final table using two ping-pong buffers (O(V) memory)
+    /// when no query needs intermediate step tables for walk unranking.
+    pub fn final_walks(&self) -> Result<Walks> {
+        let Some(steps) = self.steps else {
+            return Ok(Walks::default());
+        };
+        let mut prev: Vec<Walks> = self
+            .nodes
+            .iter()
+            .map(|node| match node.end {
+                true => Walks {
+                    count: Z::one(),
+                    least: Some((Z::zero(), Z::zero())),
+                    greatest: Some((Z::zero(), Z::zero())),
+                },
+                false => Walks::default(),
+            })
+            .collect();
+        let mut next: Vec<Walks> = vec![Walks::default(); self.nodes.len()];
+        for _ in 0..steps {
+            for (slot, node) in next.iter_mut().zip(&self.nodes) {
+                let mut all = Walks::default();
+                for edge in &node.edges {
+                    all.add(edge, &prev[edge.target]);
+                }
+                ensure!(
+                    all.count.bits() <= BITS,
+                    "too many walks: their number has more than {BITS} bits. Use fewer steps or \
+                     moves"
+                );
+                *slot = all;
+            }
+            std::mem::swap(&mut prev, &mut next);
+        }
+        Ok(prev.into_iter().next().unwrap_or_default())
+    }
+
     /// The steps of the walk with this number, if there is one. The walks with the same beginning
     /// follow each other, so the counts of the moves before it say which move is next.
     pub fn find(&self, tables: &[Vec<Walks>], number: &Z) -> Option<Vec<Step<'_>>> {
@@ -374,32 +413,67 @@ pub fn values(e: &V) -> Result<Vec<Option<Fraction>>> {
     let Some(graph) = graph(e)? else {
         return Ok(vec![]);
     };
-    let tables = graph.tables()?;
-    let all = tables.last().map(|t| t[0].clone()).unwrap_or_default();
+    let q_parsed = question(e)?;
+    let needs_tables = q_parsed
+        .queries
+        .iter()
+        .any(|q| matches!(op(q), Ok(("cost" | "step", _))));
+    let tables = if needs_tables {
+        Some(graph.tables()?)
+    } else {
+        None
+    };
+    let all = match &tables {
+        Some(t) => t.last().map(|r| r[0].clone()).unwrap_or_default(),
+        None => graph.final_walks()?,
+    };
     let cost = |n: Z| Fraction::new(n, graph.denominator.clone());
     let whole = |n: Z| Some(Fraction(n, Z::one()));
-    let walk = |number: &V| -> Result<_> { Ok(graph.find(&tables, &int(number)?)) };
-    collect(question(e)?.queries.iter().map(|q| {
-        Ok(match op(q)? {
+    let mut walk_cache: Map<Z, Option<(Vec<usize>, Z)>> = Map::new();
+    let mut out = Vec::with_capacity(q_parsed.queries.len());
+    for q in q_parsed.queries {
+        let val = match op(q)? {
             ("count", _) => whole(all.count.clone()),
             ("least", _) => all.least.clone().and_then(|(n, _)| cost(n)),
             ("greatest", _) => all.greatest.clone().and_then(|(n, _)| cost(n)),
             ("cheapest", _) => all.least.clone().and_then(|(_, i)| whole(i)),
             ("dearest", _) => all.greatest.clone().and_then(|(_, i)| whole(i)),
-            ("cost", [r]) => walk(r)?.and_then(|w| cost(w.iter().map(|s| &s.edge.cost).sum())),
+            ("cost", [r]) => {
+                let rank = int(r)?;
+                let entry = walk_cache.entry(rank.clone()).or_insert_with(|| {
+                    graph.find(tables.as_deref().unwrap(), &rank).map(|w| {
+                        let total: Z = w.iter().map(|s| &s.edge.cost).sum();
+                        let pos: Vec<usize> = w.into_iter().map(|s| s.edge.position).collect();
+                        (pos, total)
+                    })
+                });
+                entry.as_ref().and_then(|(_, total)| cost(total.clone()))
+            }
             ("step", [r, i]) => {
+                let rank = int(r)?;
                 let place = int(i)?.to_usize();
-                let step = walk(r)?.and_then(|w| Some(w.get(place?)?.edge.position));
-                step.and_then(|position| whole(position.into()))
+                let entry = walk_cache.entry(rank.clone()).or_insert_with(|| {
+                    graph.find(tables.as_deref().unwrap(), &rank).map(|w| {
+                        let total: Z = w.iter().map(|s| &s.edge.cost).sum();
+                        let pos: Vec<usize> = w.into_iter().map(|s| s.edge.position).collect();
+                        (pos, total)
+                    })
+                });
+                entry
+                    .as_ref()
+                    .and_then(|(pos, _)| pos.get(place?).copied())
+                    .and_then(|position| whole(position.into()))
             }
             _ => bail!("unknown query about walks"),
-        })
-    }))
+        };
+        out.push(val);
+    }
+    Ok(out)
 }
 
 pub fn check_size(e: &V) -> Result<()> {
     if let Some(graph) = graph(e)? {
-        graph.tables()?;
+        graph.final_walks()?;
     }
     Ok(())
 }

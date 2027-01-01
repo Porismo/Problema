@@ -92,9 +92,80 @@ theorem strip_append (w k : List Nat) : strip w (w ++ k) = some k := by
 
 namespace Json
 
+/-- Structurally recursive decimal digit helper (zero `WellFounded.fix` in kernel). -/
+private def digitsAux : Nat → Nat → List Nat → List Nat
+  | 0, _, acc => acc
+  | fuel + 1, n, acc =>
+    if n < 10 then (48 + n) :: acc
+    else digitsAux fuel (n / 10) ((48 + n % 10) :: acc)
+
 /-- Decimal digits, the highest first. -/
-def digits (n : Nat) : List Nat :=
-  if n < 10 then [48 + n] else digits (n / 10) ++ [48 + n % 10]
+def digits (n : Nat) : List Nat := digitsAux (n.log2 + 1) n []
+
+private theorem digitsAux_eq (fuel n : Nat) (acc : List Nat) (h0 : 0 < fuel) (h : n < 2 ^ fuel) :
+    digitsAux fuel n acc =
+      (if n < 10 then [48 + n] else digitsAux (fuel - 1) (n / 10) [] ++ [48 + n % 10]) ++ acc := by
+  induction fuel generalizing n acc with
+  | zero => omega
+  | succ fuel ih =>
+    rw [digitsAux]
+    split
+    · rfl
+    · have h2 : n / 10 < 2 ^ fuel := by
+        have : 2 ^ (fuel + 1) = 2 * 2 ^ fuel := by rw [Nat.pow_succ, Nat.mul_comm]
+        omega
+      have hf : 0 < fuel := by
+        cases fuel with
+        | zero => simp only [Nat.pow_zero] at h2; omega
+        | succ _ => omega
+      have step := ih (n / 10) ((48 + n % 10) :: acc) hf h2
+      have base := ih (n / 10) [] hf h2
+      simp only [Nat.add_sub_cancel, List.append_nil] at base ⊢
+      rw [step, base, List.append_assoc, List.singleton_append]
+
+private theorem digitsAux_fuel (f1 f2 n : Nat) (acc : List Nat)
+    (h01 : 0 < f1) (h02 : 0 < f2) (h1 : n < 2 ^ f1) (h2 : n < 2 ^ f2) :
+    digitsAux f1 n acc = digitsAux f2 n acc := by
+  induction f1 generalizing f2 n acc with
+  | zero => omega
+  | succ f1 ih =>
+    cases f2 with
+    | zero => omega
+    | succ f2 =>
+      rw [digitsAux, digitsAux]
+      split
+      · rfl
+      · have p1 : 2 ^ (f1 + 1) = 2 * 2 ^ f1 := by rw [Nat.pow_succ, Nat.mul_comm]
+        have p2 : 2 ^ (f2 + 1) = 2 * 2 ^ f2 := by rw [Nat.pow_succ, Nat.mul_comm]
+        have h1' : n / 10 < 2 ^ f1 := by omega
+        have h2' : n / 10 < 2 ^ f2 := by omega
+        have hf1 : 0 < f1 := by
+          cases f1 with
+          | zero => simp only [Nat.pow_zero] at h1'; omega
+          | succ _ => omega
+        have hf2 : 0 < f2 := by
+          cases f2 with
+          | zero => simp only [Nat.pow_zero] at h2'; omega
+          | succ _ => omega
+        exact ih f2 (n / 10) _ hf1 hf2 h1' h2'
+
+theorem digits_eq (n : Nat) :
+    digits n = if n < 10 then [48 + n] else digits (n / 10) ++ [48 + n % 10] := by
+  have hn : n < 2 ^ (n.log2 + 1) := Nat.lt_log2_self
+  have h := digitsAux_eq (n.log2 + 1) n [] (Nat.succ_pos _) hn
+  rw [digits, h, List.append_nil]
+  split
+  · rfl
+  · simp only [Nat.add_sub_cancel, digits]
+    have h1 : n / 10 < 2 ^ n.log2 := by
+      have : 2 ^ (n.log2 + 1) = 2 * 2 ^ n.log2 := by rw [Nat.pow_succ, Nat.mul_comm]
+      omega
+    have hf1 : 0 < n.log2 := by
+      cases hk : n.log2 with
+      | zero => rw [hk, Nat.pow_zero] at h1; omega
+      | succ _ => omega
+    have h2 : n / 10 < 2 ^ ((n / 10).log2 + 1) := Nat.lt_log2_self
+    rw [digitsAux_fuel n.log2 ((n / 10).log2 + 1) (n / 10) [] hf1 (Nat.succ_pos _) h1 h2]
 
 def number : Int → List Nat
   | .ofNat n => digits n
@@ -208,7 +279,7 @@ def Stop : List Nat → Prop
 theorem natural_digits (n : Nat) (k : List Nat) : natural 0 (digits n ++ k) = natural n k := by
   induction n using Nat.strongRecOn generalizing k with
   | ind n ih =>
-    rw [digits]
+    rw [digits_eq]
     split
     · rw [List.cons_append, List.nil_append, natural, ite_eq_left (by omega)]
       congr 1; omega
@@ -233,7 +304,7 @@ theorem string_escape (w k : List Nat) : string false (escape w ++ 34 :: k) = so
 theorem digits_head (n : Nat) : ∃ c cs, digits n = c :: cs ∧ 48 ≤ c ∧ c ≤ 57 := by
   induction n using Nat.strongRecOn with
   | ind n ih =>
-    rw [digits]
+    rw [digits_eq]
     split
     · exact ⟨_, _, rfl, by omega, by omega⟩
     · obtain ⟨c, cs, h, hc⟩ := ih (n / 10) (by omega)

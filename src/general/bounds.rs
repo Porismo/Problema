@@ -175,28 +175,70 @@ impl Form {
         };
         let (tops, bottoms) = (divisors(low), divisors(high));
         // It looks at two pairs of divisors in one step. A pair in lowest terms
-        // takes three steps for each coefficient.
+        // takes three steps for each coefficient. Count pairs before allocating
+        // BigInt Fractions so over-budget polynomials bail in O(1) memory (Law 11).
         if !work.divide(tops.len() * bottoms.len() / 2) {
             return None;
         }
-        let mut out = vec![Fraction::integer(0)];
-        for a in &tops {
-            for b in bottoms.iter().filter(|b| a.gcd(b) == 1) {
-                let (a, b) = (Z::from(*a), Z::from(*b));
-                out.extend([Fraction(a.clone(), b.clone()), Fraction(-a, b)]);
+        let mut pairs = Vec::new();
+        for &a in &tops {
+            for &b in &bottoms {
+                if a.gcd(&b) == 1 {
+                    pairs.push((a, b));
+                }
             }
         }
-        if !work.divide(out.len() / 2 * cs.len() * 3) {
+        if !work.divide(pairs.len() * cs.len() * 3) {
             return None;
         }
-        out.retain(|x| {
+        // Screen candidates in 64-bit modular arithmetic (M = 2^31 - 1) before
+        // allocating any BigInt Fraction, then verify survivors in exact Z.
+        const M: u64 = 2_147_483_647;
+        let m_z = Z::from(M);
+        let cs_mod_rev: Vec<u64> = cs
+            .iter()
+            .rev()
+            .map(|c| c.mod_floor(&m_z).to_u64().unwrap())
+            .collect();
+        let mod_zero = |a_m: u64, b_m: u64| -> bool {
+            let (mut val, mut pow) = (0u64, 1u64);
+            for &c in &cs_mod_rev {
+                val = (c * pow + a_m * val) % M;
+                pow = (pow * b_m) % M;
+            }
+            val == 0
+        };
+        let exact_zero = |num: &Z, den: &Z| -> bool {
             let (mut value, mut power) = (Z::zero(), Z::one());
             for c in cs.iter().rev() {
-                value = c * &power + &x.0 * value;
-                power *= &x.1;
+                value = c * &power + num * value;
+                power *= den;
             }
             value.is_zero()
-        });
+        };
+        let mut out = Vec::new();
+        if cs.first().is_none_or(Z::is_zero) {
+            out.push(Fraction::integer(0));
+        }
+        for (a, b) in pairs {
+            let a_m = u64::from(a) % M;
+            let b_m = u64::from(b) % M;
+            let neg_a_m = if a_m == 0 { 0 } else { M - a_m };
+            let pos_ok = mod_zero(a_m, b_m);
+            let neg_ok = mod_zero(neg_a_m, b_m);
+            if pos_ok || neg_ok {
+                let (az, bz) = (Z::from(a), Z::from(b));
+                if pos_ok && exact_zero(&az, &bz) {
+                    out.push(Fraction(az.clone(), bz.clone()));
+                }
+                if neg_ok {
+                    let neg_az = -az;
+                    if exact_zero(&neg_az, &bz) {
+                        out.push(Fraction(neg_az, bz));
+                    }
+                }
+            }
+        }
         Some(out)
     }
 }

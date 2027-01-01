@@ -97,21 +97,8 @@ fn combine(x: Fraction, y: Fraction, subtract: bool) -> Result<Fraction> {
     reduced(x.0 * &y.1 + n * &x.1, x.1 * y.1)
 }
 
-// The caller has checked that the initial data, coefficients and point exist.
-fn at(p: &V, k: usize, x: &V) -> Result<Fraction> {
-    let e = j!(["derivatives", p, ["differentiate", k, x]]);
-    derivatives::values(&e)?
-        .pop()
-        .flatten()
-        .context("missing polynomial value")
-}
-
-fn integral(p: &V, a: &V, t: &V) -> Result<Fraction> {
-    let e = j!(["integrals", ["integral", a, t, p]]);
-    integrals::values(&e)?
-        .pop()
-        .flatten()
-        .context("missing transport integral")
+fn eval_poly(v: &V) -> Result<Option<Vec<Fraction>>> {
+    polynomial(v)?.iter().map(fractions::eval).collect()
 }
 
 pub fn values(e: &V) -> Result<Vec<Option<Fraction>>> {
@@ -121,32 +108,39 @@ pub fn values(e: &V) -> Result<Vec<Option<Fraction>>> {
     let (("transport", [v, q]), ("initial", [a, p])) = (op(eq)?, op(data)?) else {
         bail!("missing transport data")
     };
-    for c in polynomial(v)?
-        .iter()
-        .chain(polynomial(q)?)
-        .chain(polynomial(p)?)
-        .chain([a])
-    {
-        if fractions::eval(c)?.is_none() {
-            return Ok(vec![]);
-        }
-    }
+    let (Some(v_cs), Some(q_cs), Some(p_cs), Some(a_val)) = (
+        eval_poly(v)?,
+        eval_poly(q)?,
+        eval_poly(p)?,
+        fractions::eval(a)?,
+    ) else {
+        return Ok(vec![]);
+    };
+    let zero = Fraction(Z::zero(), Z::one());
     collect(qs.iter().map(|query| {
         let (kind, [x, t]) = op(query)? else {
             bail!("missing observation point")
         };
-        let (Some(x), Some(_)) = (fractions::eval(x)?, fractions::eval(t)?) else {
+        let (Some(x), Some(t)) = (fractions::eval(x)?, fractions::eval(t)?) else {
             return Ok(None);
         };
-        let foot = combine(x, integral(v, a, t)?, true)?;
-        let z = j!(["div", value(foot.0), value(foot.1)]);
+        let drift = integrals::eval_interval(&v_cs, &a_val, &t, zero.clone())?;
+        let foot = combine(x, drift, true)?;
         Ok(Some(match kind {
-            "value" => combine(at(p, 0, &z)?, integral(q, a, t)?, false)?,
-            "partialx" => at(p, 1, &z)?,
+            "value" => combine(
+                derivatives::eval_derivative(&p_cs, 0, &foot)?,
+                integrals::eval_interval(&q_cs, &a_val, &t, zero.clone())?,
+                false,
+            )?,
+            "partialx" => derivatives::eval_derivative(&p_cs, 1, &foot)?,
             "partialt" => {
-                let s = at(v, 0, t)?;
-                let dx = at(p, 1, &z)?;
-                combine(at(q, 0, t)?, reduced(s.0 * dx.0, s.1 * dx.1)?, true)?
+                let s = derivatives::eval_derivative(&v_cs, 0, &t)?;
+                let dx = derivatives::eval_derivative(&p_cs, 1, &foot)?;
+                combine(
+                    derivatives::eval_derivative(&q_cs, 0, &t)?,
+                    reduced(s.0 * dx.0, s.1 * dx.1)?,
+                    true,
+                )?
             }
             _ => bail!("invalid transport observation"),
         }))

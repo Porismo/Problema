@@ -143,8 +143,76 @@ pub struct Case {
     pub code: String,
     pub targets: Vec<String>,
     pub extra_targets: Vec<String>,
+    pub imports: Vec<&'static str>,
     pub status: String,
     pub bundle: V,
+}
+
+fn case_imports(p: &V, m: &Model, has_given: bool) -> Vec<&'static str> {
+    if !registry::lean_extensions().is_empty() {
+        return vec!["Problema.Runtime"];
+    }
+    match m.kind {
+        Kind::Scalar => vec![
+            "Problema.StatedCore",
+            "Problema.Quadratic",
+            "Problema.Power",
+            "Problema.Unions",
+            "Problema.Arithmetic",
+        ],
+        Kind::Finite => vec![
+            "Problema.StatedCore",
+            "Problema.Family",
+            "Problema.Arithmetic",
+        ],
+        Kind::System => vec![
+            "Problema.StatedCore",
+            "Problema.Reduction",
+            "Problema.Arithmetic",
+        ],
+        Kind::Logic if m.sets.is_none() => vec![
+            "Problema.StatedCore",
+            "Problema.MeaningSets",
+            "Problema.Family",
+            "Problema.Arithmetic",
+            "Problema.Encoding",
+        ],
+        Kind::Logic => vec![
+            "Problema.StatedCore",
+            "Problema.MeaningSets",
+            "Problema.SetProof",
+            "Problema.Arithmetic",
+            "Problema.Family",
+            "Problema.Encoding",
+            "Problema.Reduction",
+            "Problema.Reformulation",
+            "Problema.Residual",
+            "Problema.Prices",
+            "Problema.MatchingCount",
+            "Problema.DagCount",
+            "Problema.WordCount",
+        ],
+        Kind::Ratio => vec![
+            "Problema.StatedCore",
+            "Problema.MeaningRatio",
+            "Problema.Family",
+            "Problema.Arithmetic",
+        ],
+        Kind::Rational => {
+            if p["where"][0] == "values" {
+                vec![
+                    "Problema.StatedCore",
+                    "Problema.Family",
+                    "Problema.Rationals",
+                    "Problema.Arithmetic",
+                ]
+            } else {
+                vec!["Problema.Stated", "Problema.Family", "Problema.Arithmetic"]
+            }
+        }
+        Kind::General if has_given => vec!["Problema.Runtime"],
+        Kind::General => vec!["Problema.Posed", "Problema.Answers", "Problema.StatedCore"],
+    }
 }
 
 pub fn prepare(p: &V, b: V, only: Judgment, i: usize) -> Result<Case> {
@@ -382,6 +450,7 @@ pub fn prepare_model(p: &V, mut m: Model, mut b: V, only: Judgment, i: usize) ->
     if unread {
         status += " / UNPROVED wording: Lean has no reading for this family";
     }
+    let imports = case_imports(p, &m, !extra_targets.is_empty() || has(&b, "given"));
     let code = format!(
         "namespace {prefix}\n{}{}\nend {prefix}\n",
         m.defs,
@@ -391,6 +460,7 @@ pub fn prepare_model(p: &V, mut m: Model, mut b: V, only: Judgment, i: usize) ->
         code,
         targets,
         extra_targets,
+        imports,
         status,
         bundle: b,
     })
@@ -406,9 +476,38 @@ pub fn batch(pairs: Vec<(V, V)>, options: Check<'_>) -> Result<Vec<Outcome>> {
     release(&mut cases, options)
 }
 
+/// Zero-allocation byte-limit check for JSON values (`Law 11`).
+pub fn fits_limit(v: &V, limit: usize) -> Result<bool> {
+    struct CountingWriter {
+        count: usize,
+        limit: usize,
+    }
+    impl std::io::Write for CountingWriter {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.count = self.count.saturating_add(buf.len());
+            if self.count > self.limit {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::WriteZero,
+                    "size limit exceeded",
+                ))
+            } else {
+                Ok(buf.len())
+            }
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut w = CountingWriter { count: 0, limit };
+    match serde_json::to_writer(&mut w, v) {
+        Ok(()) => Ok(true),
+        Err(e) if e.is_io() && w.count > limit => Ok(false),
+        Err(e) => Err(e.into()),
+    }
+}
+
 pub fn fits(b: &V) -> Result<()> {
-    let size = serde_json::to_vec(b)?.len();
-    ensure!(size <= limits::BYTES, "certificate too large");
+    ensure!(fits_limit(b, limits::BYTES)?, "certificate too large");
     Ok(())
 }
 
@@ -417,7 +516,19 @@ pub fn release(cases: &mut [Case], options: Check<'_>) -> Result<Vec<Outcome>> {
         !options.require_coverage || matches!(options.only, All | Coverage),
         "coverage check required"
     );
-    let mut source = replay::HEADER.to_owned();
+    let mut imports: Vec<&str> = Vec::new();
+    for case in cases.iter() {
+        for &imp in &case.imports {
+            if !imports.contains(&imp) {
+                imports.push(imp);
+            }
+        }
+    }
+    let mut source = if imports.is_empty() {
+        replay::HEADER.to_owned()
+    } else {
+        replay::header_for(&imports)
+    };
     let mut names = vec![];
     for case in cases.iter() {
         fits(&case.bundle)?;

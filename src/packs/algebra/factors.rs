@@ -156,10 +156,15 @@ pub fn divide(p: &Poly, d: &Poly) -> Result<(Poly, Poly)> {
     let mut q = vec![whole(0); (p.len() + 1).saturating_sub(d.len())];
     for i in (0..q.len()).rev() {
         let top = r.pop().context("missing leading coefficient")?;
+        if top.0.is_zero() {
+            continue;
+        }
         q[i] = ratio(&top.0 * &lead.1, &top.1 * &lead.0)?;
         let neg = Fraction(-&q[i].0, q[i].1.clone());
         for (c, b) in r[i..].iter_mut().zip(d) {
-            *c = accumulate(&neg, b, c)?;
+            if !b.0.is_zero() {
+                *c = accumulate(&neg, b, c)?;
+            }
         }
     }
     trim(&mut r);
@@ -173,17 +178,27 @@ fn value_at(p: &Poly, x: &Fraction) -> Result<Fraction> {
 }
 
 fn order(p: &Poly, x: &Fraction) -> Result<Option<Fraction>> {
-    let mut row = p.clone();
+    if p.is_empty() {
+        return Ok(None);
+    }
+    // Clear denominators once and evaluate derivatives in Z[x] (exact homogeneous Horner).
+    let common = p.iter().fold(Z::one(), |d, c| d.lcm(&c.1));
+    let mut cs: Vec<Z> = p.iter().map(|c| &c.0 * (&common / &c.1)).collect();
     for k in 0..p.len() {
-        if !value_at(&row, x)?.0.is_zero() {
+        let (mut val, mut pow) = (Z::zero(), Z::one());
+        for c in cs.iter().rev() {
+            val = c * &pow + &x.0 * val;
+            pow *= &x.1;
+        }
+        if !val.is_zero() {
             return Ok(Some(whole(k)));
         }
-        row = collect(
-            row.into_iter()
-                .enumerate()
-                .skip(1)
-                .map(|(i, c)| ratio(c.0 * i, c.1)),
-        )?;
+        cs = cs
+            .into_iter()
+            .enumerate()
+            .skip(1)
+            .map(|(i, c)| c * i)
+            .collect();
     }
     Ok(None)
 }
@@ -194,8 +209,13 @@ pub fn multiply(p: &Poly, q: &Poly) -> Result<Poly> {
     }
     let mut product = vec![whole(0); p.len() + q.len() - 1];
     for (i, a) in p.iter().enumerate() {
+        if a.0.is_zero() {
+            continue;
+        }
         for (j, b) in q.iter().enumerate() {
-            product[i + j] = accumulate(a, b, &product[i + j])?;
+            if !b.0.is_zero() {
+                product[i + j] = accumulate(a, b, &product[i + j])?;
+            }
         }
     }
     Ok(product)

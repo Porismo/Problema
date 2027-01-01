@@ -133,7 +133,15 @@ impl Ring {
     pub fn add(&self, a: &Elem, c: &Elem) -> Elem {
         match self {
             Ring::Integers => vec![whole(&a[0].0 + &c[0].0)],
-            Ring::Residues(m) => vec![whole((&a[0].0 + &c[0].0).mod_floor(m))],
+            Ring::Residues(m) => {
+                if let (Some(m_u), Some(x), Some(y)) =
+                    (m.to_u64(), a[0].0.to_u64(), c[0].0.to_u64())
+                {
+                    let s = (u128::from(x) + u128::from(y)) % u128::from(m_u);
+                    return vec![whole(Z::from(s as u64))];
+                }
+                vec![whole((&a[0].0 + &c[0].0).mod_floor(m))]
+            }
             Ring::Field(f) => f.add(a, c),
             Ring::Extend(b, _) => {
                 let (x, y) = (self.parts(a), self.parts(c));
@@ -145,7 +153,13 @@ impl Ring {
     pub fn neg(&self, a: &Elem) -> Elem {
         match self {
             Ring::Integers => vec![whole(-&a[0].0)],
-            Ring::Residues(m) => vec![whole((-&a[0].0).mod_floor(m))],
+            Ring::Residues(m) => {
+                if let (Some(m_u), Some(x)) = (m.to_u64(), a[0].0.to_u64()) {
+                    let r = x % m_u;
+                    return vec![whole(Z::from(if r == 0 { 0 } else { m_u - r }))];
+                }
+                vec![whole((-&a[0].0).mod_floor(m))]
+            }
             Ring::Field(f) => f.neg(a),
             Ring::Extend(b, _) => self.parts(a).iter().flat_map(|u| b.neg(u)).collect(),
         }
@@ -158,7 +172,15 @@ impl Ring {
     pub fn mul(&self, a: &Elem, c: &Elem) -> Elem {
         match self {
             Ring::Integers => vec![whole(&a[0].0 * &c[0].0)],
-            Ring::Residues(m) => vec![whole((&a[0].0 * &c[0].0).mod_floor(m))],
+            Ring::Residues(m) => {
+                if let (Some(m_u), Some(x), Some(y)) =
+                    (m.to_u64(), a[0].0.to_u64(), c[0].0.to_u64())
+                {
+                    let p = (u128::from(x % m_u) * u128::from(y % m_u)) % u128::from(m_u);
+                    return vec![whole(Z::from(p as u64))];
+                }
+                vec![whole((&a[0].0 * &c[0].0).mod_floor(m))]
+            }
             Ring::Field(f) => f.mul(a, c),
             Ring::Extend(b, m) => {
                 let d = m.len();
@@ -217,10 +239,20 @@ impl Ring {
         }
     }
 
-    pub fn pow(&self, a: &Elem, k: u32) -> Elem {
+    pub fn pow(&self, a: &Elem, mut k: u32) -> Elem {
         let mut out = self.int(&Z::one());
-        for _ in 0..k {
-            out = self.mul(&out, a);
+        if k == 0 {
+            return out;
+        }
+        let mut base = a.clone();
+        while k > 0 {
+            if k & 1 == 1 {
+                out = self.mul(&out, &base);
+            }
+            k >>= 1;
+            if k > 0 {
+                base = self.mul(&base, &base);
+            }
         }
         out
     }
@@ -788,12 +820,19 @@ pub fn expand(r: &Ring, e: &V, n: usize) -> Result<Option<Table>> {
             }
         }
         Ok(("pow", [p, k])) => {
-            let Some(base) = child(p)? else {
+            let Some(mut base) = child(p)? else {
                 return Ok(None);
             };
             let mut out = Table::from([(unit(), r.int(&Z::one()))]);
-            for _ in 0..power(k)? {
-                out = product(r, &out, &base)?;
+            let mut exp = power(k)?;
+            while exp > 0 {
+                if exp & 1 == 1 {
+                    out = product(r, &out, &base)?;
+                }
+                exp >>= 1;
+                if exp > 0 {
+                    base = product(r, &base, &base)?;
+                }
             }
             out
         }
@@ -808,13 +847,35 @@ pub fn expand(r: &Ring, e: &V, n: usize) -> Result<Option<Table>> {
     }))
 }
 
-/// The value of a table at a point.
+/// The value of a table at a point, with precomputed per-variable power tables.
 pub fn at(r: &Ring, table: &Table, point: &[Elem]) -> Result<Elem> {
+    let mut max_exp = vec![0usize; point.len()];
+    for k in table.keys() {
+        for (m, &e) in max_exp.iter_mut().zip(k) {
+            *m = (*m).max(e);
+        }
+    }
+    let one = r.int(&Z::one());
+    let mut pows = Vec::with_capacity(point.len());
+    for (x, &deg) in point.iter().zip(&max_exp) {
+        let mut row = Vec::with_capacity(deg + 1);
+        row.push(one.clone());
+        if deg >= 1 {
+            row.push(x.clone());
+            for e in 2..=deg {
+                let next = r.mul(&row[e - 1], x);
+                row.push(next);
+            }
+        }
+        pows.push(row);
+    }
     let mut total = r.zero();
     for (k, c) in table {
         let mut term = c.clone();
-        for (x, &e) in point.iter().zip(k) {
-            term = bounded(r.mul(&term, &r.pow(x, e as u32)))?;
+        for (row, &e) in pows.iter().zip(k) {
+            if e > 0 {
+                term = bounded(r.mul(&term, &row[e]))?;
+            }
         }
         total = bounded(r.add(&total, &term))?;
     }
@@ -855,27 +916,104 @@ pub fn values(e: &V) -> Result<Vec<Option<Fraction>>> {
                     out.push(None);
                     continue;
                 };
+                if t == table {
+                    out.push(indicator(true));
+                    continue;
+                }
+                let mut diff = table.clone();
+                for (k, v) in t {
+                    accumulate(r, &mut diff, k, r.neg(&v))?;
+                }
+                if diff.is_empty() {
+                    out.push(indicator(true));
+                    continue;
+                }
+                // Over a finite field F_q, P vanishes identically on F_q^n iff
+                // its Frobenius reduction modulo (x_i^q - x_i) is the zero polynomial.
+                if let Ring::Field(f) = r
+                    && matches!(f.base, Base::Modulo(_))
+                {
+                    let order = r
+                        .order()
+                        .context("functional identity needs a finite ring")?;
+                    let agree = match order.to_usize().filter(|&q| q <= TOTAL_DEGREE) {
+                        Some(q) => {
+                            let mut reduced = Table::new();
+                            for (mut k, v) in diff {
+                                for e in &mut k {
+                                    if *e >= q {
+                                        *e = ((*e - 1) % (q - 1)) + 1;
+                                    }
+                                }
+                                accumulate(r, &mut reduced, k, v)?;
+                            }
+                            reduced.is_empty()
+                        }
+                        None => false,
+                    };
+                    out.push(indicator(agree));
+                    continue;
+                }
                 let elements = r
                     .elements()
                     .context("functional identity needs a finite ring")?;
-                let mut points: Vec<Vec<Elem>> = vec![vec![]];
-                for _ in 0..n {
-                    points = points
+                let mut agree = true;
+                if n == 0 {
+                    agree = diff.is_empty();
+                } else if !elements.is_empty() {
+                    let max_deg = diff
+                        .keys()
+                        .flat_map(|k| k.iter().copied())
+                        .max()
+                        .unwrap_or(0);
+                    let one = r.int(&Z::one());
+                    let elem_pows: Vec<Vec<Elem>> = elements
                         .iter()
-                        .flat_map(|p| {
-                            elements.iter().map(move |x| {
-                                let mut q = p.clone();
-                                q.push(x.clone());
-                                q
-                            })
+                        .map(|x| {
+                            let mut row = Vec::with_capacity(max_deg + 1);
+                            row.push(one.clone());
+                            if max_deg >= 1 {
+                                row.push(x.clone());
+                                for e in 2..=max_deg {
+                                    let next = r.mul(&row[e - 1], x);
+                                    row.push(next);
+                                }
+                            }
+                            row
                         })
                         .collect();
-                }
-                let mut agree = true;
-                for p in &points {
-                    if at(r, &table, p)? != at(r, &t, p)? {
-                        agree = false;
-                        break;
+                    let mut idx = vec![0usize; n];
+                    loop {
+                        let mut total = r.zero();
+                        for (k, c) in &diff {
+                            let mut term = c.clone();
+                            for (&v, &e) in idx.iter().zip(k) {
+                                if e > 0 {
+                                    term = bounded(r.mul(&term, &elem_pows[v][e]))?;
+                                }
+                            }
+                            total = bounded(r.add(&total, &term))?;
+                        }
+                        if !r.is_zero(&total) {
+                            agree = false;
+                            break;
+                        }
+                        let mut pos = n;
+                        while pos > 0 {
+                            pos -= 1;
+                            idx[pos] += 1;
+                            if idx[pos] < elements.len() {
+                                break;
+                            }
+                            idx[pos] = 0;
+                            if pos == 0 {
+                                pos = usize::MAX;
+                                break;
+                            }
+                        }
+                        if pos == usize::MAX {
+                            break;
+                        }
                     }
                 }
                 out.push(indicator(agree));

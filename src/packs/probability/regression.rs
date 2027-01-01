@@ -249,19 +249,13 @@ fn inner(a: &[Fraction], b: &[Fraction]) -> Fraction {
         .fold(zero(), |s, (x, y)| sum(&s, &times(x, y)))
 }
 
-// Rank of the rows [0 | z] after exact elimination.
-fn rank(rows: &[Vec<Fraction>], n: usize) -> Result<usize> {
-    let mut rows: Vec<Vec<Fraction>> = rows
-        .iter()
-        .map(|z| [zero()].into_iter().chain(z.iter().cloned()).collect())
-        .collect();
-    Ok(fractions::reduce(&mut rows, n)?.1)
-}
-
 struct Design {
     n: usize,
-    support: Vec<Vec<Fraction>>,
     rank: usize,
+    pivots: Vec<Option<usize>>,
+    free_cols: Vec<usize>,
+    /// RREF rows of the normal matrix `G = X^T W X` (columns 1..=n).
+    rref: Vec<Vec<Fraction>>,
     coefficients: Vec<Fraction>,
     mse: Fraction,
     rss: Fraction,
@@ -269,12 +263,40 @@ struct Design {
 }
 
 impl Design {
-    // A linear result is shared by every minimizer exactly when its
-    // gradient lies in the row space of the positive-weight design.
-    fn shared(&self, g: &[Fraction]) -> Result<bool> {
-        let mut rows = self.support.clone();
-        rows.push(g.to_vec());
-        Ok(rank(&rows, self.n)? == self.rank)
+    // A linear result is shared by every minimizer iff its gradient lies in
+    // rowspace(X_support) = rowspace(X^T W X). Checked directly against the
+    // precomputed RREF of G in O(r*(n - r)) (and O(1) when full rank).
+    fn shared(&self, g: &[Fraction]) -> bool {
+        if self.rank == self.n {
+            return true;
+        }
+        for &k in &self.free_cols {
+            let mut expected = zero();
+            for (j, slot) in self.pivots.iter().enumerate() {
+                if let Some(r) = *slot
+                    && !g[j].0.is_zero()
+                    && !self.rref[r][k + 1].0.is_zero()
+                {
+                    expected = sum(&expected, &times(&g[j], &self.rref[r][k + 1]));
+                }
+            }
+            if g[k] != expected {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn shared_unit(&self, j: usize) -> bool {
+        if self.rank == self.n {
+            return true;
+        }
+        let Some(r) = self.pivots[j] else {
+            return false;
+        };
+        self.free_cols
+            .iter()
+            .all(|&k| self.rref[r][k + 1].0.is_zero())
     }
 
     fn point(&self, ts: &[V]) -> Result<Option<Vec<Fraction>>> {
@@ -285,20 +307,15 @@ impl Design {
             };
             g.push(v);
         }
-        Ok(self.shared(&g)?.then_some(g))
+        Ok(self.shared(&g).then_some(g))
     }
 
     fn query(&self, q: &V) -> Result<Option<Fraction>> {
-        let unit = |j: usize| {
-            let mut g = vec![zero(); self.n];
-            g[j] = Fraction(Z::one(), Z::one());
-            g
-        };
         Ok(match op(q)? {
-            ("intercept", []) => self.shared(&unit(0))?.then(|| self.coefficients[0].clone()),
+            ("intercept", []) => self.shared_unit(0).then(|| self.coefficients[0].clone()),
             ("coefficient", [j]) => {
                 let j = index(j, self.n - 1)?;
-                self.shared(&unit(j))?.then(|| self.coefficients[j].clone())
+                self.shared_unit(j).then(|| self.coefficients[j].clone())
             }
             ("predict", ts) => self.point(ts)?.map(|g| inner(&g, &self.coefficients)),
             ("residual", [ts @ .., v]) => {
@@ -355,23 +372,25 @@ fn fit_design(space: &V, cols: &[V], y: &V) -> Result<Option<Design>> {
             .collect()
     };
     let m = weights.len();
-    let support: Vec<Vec<Fraction>> = (0..m)
-        .filter(|&i| !weights[i].0.is_zero())
-        .map(row)
-        .collect();
-    // The augmented normal equations [h | G].
+    // Build the symmetric augmented normal equations [h | G], upper triangle only.
     let mut normal = vec![vec![zero(); n + 1]; n];
     for i in (0..m).filter(|&i| !weights[i].0.is_zero()) {
         let z = row(i);
         for (l, eq) in normal.iter_mut().enumerate() {
             let wz = times(&weights[i], &z[l]);
             eq[0] = sum(&eq[0], &times(&wz, &ys[i]));
-            for (j, zj) in z.iter().enumerate() {
+            for (j, zj) in z.iter().enumerate().skip(l) {
                 eq[j + 1] = sum(&eq[j + 1], &times(&wz, zj));
             }
         }
     }
-    let (pivots, _) = fractions::reduce(&mut normal, n)?;
+    for l in 0..n {
+        for j in (l + 1)..n {
+            normal[j][l + 1] = normal[l][j + 1].clone();
+        }
+    }
+    let (pivots, rank) = fractions::reduce(&mut normal, n)?;
+    let free_cols: Vec<usize> = (0..n).filter(|&j| pivots[j].is_none()).collect();
     let coefficients: Vec<Fraction> = pivots
         .iter()
         .map(|p| p.map_or_else(zero, |r| normal[r][0].clone()))
@@ -389,11 +408,12 @@ fn fit_design(space: &V, cols: &[V], y: &V) -> Result<Option<Design>> {
         let r = Fraction::new(&mse.0 * &spread.1, &mse.1 * &spread.0).expect("nonzero spread");
         difference(&Fraction(Z::one(), Z::one()), &r)
     });
-    let rank = rank(&support, n)?;
     Ok(Some(Design {
         n,
-        support,
         rank,
+        pivots,
+        free_cols,
+        rref: normal,
         rss: times(&total, &mse),
         coefficients,
         mse,
